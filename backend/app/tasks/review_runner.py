@@ -9,7 +9,7 @@ from app.tasks.task_repository import claim_review_task, finish_review_task
 from app.tasks.review_batches import ReviewBatchError, build_review_batches
 
 
-def _review_text(model: str, changes: str) -> str:
+def _review_text(model: str, changes: str, *, max_tokens: int = 2048) -> str:
     return complete_nvidia_text(
         model=model,
         messages=[
@@ -24,7 +24,7 @@ def _review_text(model: str, changes: str) -> str:
             },
             {"role": "user", "content": changes},
         ],
-        max_tokens=2048,
+        max_tokens=max_tokens,
         enable_thinking=False,
     )
 
@@ -88,7 +88,7 @@ def run_review_task(
             if not pull_request.diff.strip():
                 error_code = "empty_diff"
             else:
-                review = _review_text(model, pull_request.diff)
+                review = _review_text(model, pull_request.diff, max_tokens=4096)
                 report = (
                     f"## PR #{task.pull_number} 리뷰\n\n"
                     f"- Base: `{pull_request.base_sha}`\n"
