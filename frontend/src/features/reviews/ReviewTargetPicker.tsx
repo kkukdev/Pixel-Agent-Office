@@ -5,6 +5,7 @@ import { useApiList } from '../../shared/api/useApiList'
 
 type Project = { project_id: string }
 type PullRequest = { number: number; title: string }
+type PermissionMode = 'A' | 'B' | 'C'
 
 
 function PullRequestPicker({
@@ -59,6 +60,7 @@ export function ReviewTargetPicker({
 
     const [projectId, setProjectId] = useState('')
     const [pullNumber, setPullNumber] = useState('')
+    const [permissionMode, setPermissionMode] = useState<PermissionMode>('B')
     const [isSubmitting, setIsSubmitting] = useState(false)
     const [taskId, setTaskId] = useState('')
     const [submitError, setSubmitError] = useState('')
@@ -67,6 +69,7 @@ export function ReviewTargetPicker({
 
     function changePull(value: string) {
         setPullNumber(value)
+        setPermissionMode('B')
         setTaskId('')
         setSubmitError('')
     }
@@ -90,7 +93,7 @@ export function ReviewTargetPicker({
                         'Content-Type': 'application/json',
                         'X-Office-Action': 'review-create',
                     },
-                    body: JSON.stringify({ pull_number: number }),
+                    body: JSON.stringify({ pull_number: number, permission_mode: permissionMode }),
                 },
             )
 
@@ -152,6 +155,22 @@ export function ReviewTargetPicker({
                     onPullChange={changePull}
                     isSubmitting={isSubmitting}
                 />
+            )}
+
+            {pullNumber && (
+                <div>
+                    <label htmlFor="review-permission-mode">권한 모드</label>
+                    <select
+                        id="review-permission-mode"
+                        value={permissionMode}
+                        disabled={isSubmitting || Boolean(taskId)}
+                        onChange={(event) => setPermissionMode(event.target.value as PermissionMode)}
+                    >
+                        <option value="A">A · 승인형</option>
+                        <option value="B">B · 반자율형</option>
+                        <option value="C">C · 자율형</option>
+                    </select>
+                </div>
             )}
 
             {projectId && (

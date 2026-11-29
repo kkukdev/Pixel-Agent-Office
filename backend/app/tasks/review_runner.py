@@ -20,6 +20,7 @@ from app.tasks.task_repository import (
     requeue_expired_review_tasks,
     save_review_checkpoint,
 )
+from app.tasks.tool_permissions import ReviewToolPermissionError, require_review_tool_permission
 
 
 def _review_text(
@@ -27,6 +28,7 @@ def _review_text(
     model: str,
     changes: str,
     *,
+    requested_repo_id: int,
     part_index: int,
     base_sha: str,
     head_sha: str,
@@ -35,6 +37,12 @@ def _review_text(
     """
     같은 입력의 응답을 재사용하고, 새 응답은 부분별로 저장
     """
+    require_review_tool_permission(
+        "nvidia.generate_review",
+        permission_mode=task.permission_mode,
+        target_repo_id=task.target_repo_id,
+        requested_repo_id=requested_repo_id,
+    )
     messages: list[ChatMessage] = [
         {
             "role": "system",
@@ -123,6 +131,16 @@ def _run_claimed_review_task(
 
     # GitHub와 NVIDIA를 호출하는 동안에는 DB 쓰기 트랜잭션을 닫음
     try:
+        repository = load_allowed_repositories().get(project_id)
+        if repository is None:
+            raise ReviewToolPermissionError("허용 목록에 등록되지 않은 프로젝트입니다.")
+
+        require_review_tool_permission(
+            "github.read_pull_request_diff",
+            permission_mode=task.permission_mode,
+            target_repo_id=task.target_repo_id,
+            requested_repo_id=repository.repo_id,
+        )
         try:
             pull_request = read_pull_request_diff(
                 project_id,
@@ -136,6 +154,12 @@ def _run_claimed_review_task(
             ):
                 raise
 
+            require_review_tool_permission(
+                "github.read_pull_request_files",
+                permission_mode=task.permission_mode,
+                target_repo_id=task.target_repo_id,
+                requested_repo_id=repository.repo_id,
+            )
             pull_request_files = read_pull_request_files(
                 project_id,
                 task.pull_number,
@@ -159,6 +183,7 @@ def _run_claimed_review_task(
                         task,
                         model,
                         batch,
+                        requested_repo_id=repository.repo_id,
                         part_index=index,
                         base_sha=pull_request_files.base_sha,
                         head_sha=pull_request_files.head_sha,
@@ -174,6 +199,7 @@ def _run_claimed_review_task(
                     task,
                     model,
                     pull_request.diff,
+                    requested_repo_id=repository.repo_id,
                     part_index=0,
                     base_sha=pull_request.base_sha,
                     head_sha=pull_request.head_sha,
@@ -187,6 +213,8 @@ def _run_claimed_review_task(
                 )
     except ReviewLeaseLostError:
         raise
+    except ReviewToolPermissionError:
+        error_code = "permission_denied"
     except ReviewBatchError as error:
         error_code = error.code
     except LLMProviderError as error:

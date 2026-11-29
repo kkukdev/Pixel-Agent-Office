@@ -27,6 +27,7 @@ from app.tasks.task_repository import (
     count_active_reviews,
     update_queued_task_priority,
 )
+from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
 app = FastAPI(title="Pixel Agent Office API")
@@ -57,6 +58,10 @@ class ReviewRequest(BaseModel):
         le=2**63 - 1,
         description="리뷰할 GitHub PR 번호",
     )
+    permission_mode: PermissionMode = Field(
+        default=DEFAULT_PERMISSION_MODE,
+        description="리뷰 작업에 저장할 권한 모드",
+    )
 
 
 class ReviewAccepted(BaseModel):
@@ -71,6 +76,7 @@ class TaskSummary(BaseModel):
 
 class TaskDetail(TaskSummary):
     priority: int
+    permission_mode: PermissionMode
     result_markdown: str | None
     error_code: str | None = Field(
         description="실패 원인 코드. 저장된 오류 코드가 없으면 null.",
@@ -354,7 +360,9 @@ def register_review(
     if not exists:
         raise HTTPException(status_code=404, detail="해당 PR을 찾을 수 없습니다.")
 
-    task_id = create_review_task(repository.repo_id, request.pull_number)
+    task_id = create_review_task(
+        repository.repo_id, request.pull_number, permission_mode=request.permission_mode
+    )
 
     return ReviewAccepted(task_id=UUID(task_id))
 

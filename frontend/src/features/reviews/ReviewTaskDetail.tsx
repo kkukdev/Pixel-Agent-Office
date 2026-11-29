@@ -7,6 +7,7 @@ type ReviewTask = {
     task_id: string
     status: string
     priority: number
+    permission_mode: string
     result_markdown: string | null
     error_code: string | null
 }
@@ -65,6 +66,7 @@ export function ReviewTaskDetail({
                     task?.task_id !== taskId
                     || typeof task.status !== 'string'
                     || !Number.isSafeInteger(task.priority)
+                    || !['A', 'B', 'C'].includes(task.permission_mode)
                     || (task.result_markdown !== null && typeof task.result_markdown !== 'string')
                     || (task.error_code !== null && typeof task.error_code !== 'string')
                 ) {
@@ -153,6 +155,7 @@ export function ReviewTaskDetail({
             {detail.status === 'ready' && (
                 <>
                     <p role="status">상태 {statusLabels[detail.task.status] ?? detail.task.status}</p>
+                    <p>권한 모드 {detail.task.permission_mode}</p>
                     {detail.task.status === 'queued' && (
                         <form
                             className="task-priority-form"

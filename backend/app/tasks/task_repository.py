@@ -8,9 +8,15 @@ from dataclasses import dataclass
 
 from app.database import engine
 from app.tasks.scheduler_settings import DEFAULT_MAX_CONCURRENT_TASKS
+from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
-def _insert_queued_task(connection: Connection, target_repo_id: int) -> str:
+def _insert_queued_task(
+    connection: Connection,
+    target_repo_id: int,
+    *,
+    permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+) -> str:
     """
     열려 있는 트랜잭션에 작업과 최초 상태 이력을 추가
     """
@@ -21,17 +27,20 @@ def _insert_queued_task(connection: Connection, target_repo_id: int) -> str:
         text("""
             INSERT INTO tasks (
                 task_id,
-                target_repo_id
+                target_repo_id,
+                permission_mode
             )
             VALUES (
                 :task_id,
-                :target_repo_id
+                :target_repo_id,
+                :permission_mode
             )
             RETURNING status
         """),
         {
             "task_id": task_id,
             "target_repo_id": target_repo_id,
+            "permission_mode": permission_mode,
         },
     ).scalar_one()
 
@@ -71,12 +80,17 @@ def create_task(target_repo_id: int) -> str:
     return task_id
 
 
-def create_review_task(target_repo_id: int, pull_number: int) -> str:
+def create_review_task(
+    target_repo_id: int,
+    pull_number: int,
+    *,
+    permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+) -> str:
     """
     작업, 최초 상태 이력, 리뷰 대상 PR을 한 트랜잭션에 저장
     """
     with engine.begin() as connection:
-        task_id = _insert_queued_task(connection, target_repo_id)
+        task_id = _insert_queued_task(connection, target_repo_id, permission_mode=permission_mode)
 
         connection.execute(
             text("""
@@ -107,6 +121,7 @@ class ClaimedReviewTask:
     target_repo_id: int
     pull_number: int
     lease_token: str
+    permission_mode: PermissionMode
 
 
 def claim_review_task(
@@ -179,7 +194,7 @@ def _claim_review_task(
                     FROM github_review_runs AS r
                     WHERE r.task_id = tasks.task_id
                 )
-            RETURNING task_id, target_repo_id
+            RETURNING task_id, target_repo_id, permission_mode
         """).bindparams(bindparam("allowed_repo_ids", expanding=True)),
         {
             "task_id": task_id,
@@ -227,6 +242,7 @@ def _claim_review_task(
         target_repo_id=task["target_repo_id"],
         pull_number=pull_number,
         lease_token=lease_token,
+        permission_mode=task["permission_mode"],
     )
 
 
@@ -431,7 +447,8 @@ def get_task(task_id: str) -> RowMapping | None:
     with engine.connect() as connection:
         return connection.execute(
             text("""
-                SELECT task_id, target_repo_id, status, priority, result_markdown, error_code
+                SELECT task_id, target_repo_id, status, priority, permission_mode,
+                       result_markdown, error_code
                 FROM tasks
                 WHERE task_id = :task_id
             """),
