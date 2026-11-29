@@ -1,14 +1,20 @@
 import './App.css'
 
-import { useState, useCallback } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 
 import { GitHubAccount } from './features/auth/GitHubAccount'
 import { OfficeCanvas } from './features/office/OfficeCanvas'
 import { ReviewTargetPicker } from './features/reviews/ReviewTargetPicker'
 import { TaskList } from './features/tasks/TaskList'
 
-import type { OfficeControls } from './engine/world/createOfficeLayout'
+import type { OfficeControls, DeveloperSeatStatus } from './engine/world/createOfficeLayout'
 import { useTaskEvents } from './shared/api/useTaskEvents'
+
+
+type DeveloperWorkload = {
+    queued: number
+    running: number
+}
 
 
 function App() {
@@ -16,6 +22,7 @@ function App() {
   const [officeControls, setOfficeControls] = useState<OfficeControls | null>(null)
   const [isGitHubConnected, setIsGitHubConnected] = useState(false)
   const [lastRegisteredTaskId, setLastRegisteredTaskId] = useState<string | null>(null)
+  const [developerWorkload, setDeveloperWorkload] = useState<DeveloperWorkload | null>(null)
 
   const { connectionStatus, eventRevision } = useTaskEvents(isGitHubConnected)
   const seatOptions = officeControls?.seatOptions ?? []
@@ -24,6 +31,57 @@ function App() {
       setIsGitHubConnected(connected)
       if (!connected) setLastRegisteredTaskId(null)
   }, [])
+
+
+  useEffect(() => {
+      if (!isGitHubConnected || connectionStatus !== 'connected') {
+          setDeveloperWorkload(null)
+          return
+      }
+
+      const controller = new AbortController()
+
+      async function loadDeveloperStatus() {
+          try {
+              const response = await fetch('/api/office/developer-status', {
+                  signal: controller.signal,
+                  cache: 'no-store',
+              })
+
+              if (!response.ok) throw new Error('Developer 상태 조회 실패')
+
+              const workload: DeveloperWorkload = await response.json()
+              if (
+                  !workload
+                  || !Number.isSafeInteger(workload.queued)
+                  || !Number.isSafeInteger(workload.running)
+                  || workload.queued < 0
+                  || workload.running < 0
+              ) {
+                  throw new Error('Developer 상태 응답 형식 오류')
+              }
+
+              if (!controller.signal.aborted) setDeveloperWorkload(workload)
+          } catch {
+              if (!controller.signal.aborted) setDeveloperWorkload(null)
+          }
+      }
+
+      void loadDeveloperStatus()
+      return () => controller.abort()
+  }, [isGitHubConnected, connectionStatus, eventRevision])
+
+  let developerStatus: DeveloperSeatStatus = 'unknown'
+
+  if (isGitHubConnected && connectionStatus === 'connected' && developerWorkload) {
+      if (developerWorkload.running > 0) developerStatus = 'running'
+      else if (developerWorkload.queued > 0) developerStatus = 'queued'
+      else developerStatus = 'idle'
+  }
+
+  useEffect(() => {
+      officeControls?.setDeveloperStatus?.(developerStatus)
+  }, [officeControls, developerStatus])
 
   return (
     <main className="pixel-agent-office">
@@ -35,6 +93,15 @@ function App() {
       <div className="office-layout">
         <section className="office-panel" aria-labelledby="office-title">
           <h2 id="office-title">오피스</h2>
+
+          {isGitHubConnected && (
+            <p role="status">
+              {developerStatus !== 'unknown' && developerWorkload
+                ? `Developer · 대기 ${developerWorkload.queued}건 · 실행 ${developerWorkload.running}건`
+                : 'Developer 상태 미확인'}
+            </p>
+          )}
+
           <OfficeCanvas onSeatSelect={setSelectedSeatId} onOfficeReady={setOfficeControls} />
         </section>
 

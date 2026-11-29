@@ -303,3 +303,21 @@ def list_task_status_events(after_id: int) -> Sequence[RowMapping]:
             """),
             {"after_id": after_id},
         ).mappings().all()
+
+
+def count_active_reviews() -> tuple[int, int]:
+    """
+    대기 중과 실행 중인 GitHub PR 리뷰 수를 반환
+    """
+    with engine.connect() as connection:
+        queued, running = connection.execute(
+            text("""
+                SELECT
+                    COUNT(CASE WHEN t.status = 'queued' THEN 1 END),
+                    COUNT(CASE WHEN t.status = 'running' THEN 1 END)
+                FROM tasks AS t
+                JOIN github_review_runs AS r ON r.task_id = t.task_id
+                WHERE t.status IN ('queued', 'running')
+            """)
+        ).one()
+        return queued, running

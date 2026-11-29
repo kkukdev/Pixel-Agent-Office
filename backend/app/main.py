@@ -23,6 +23,7 @@ from app.tasks.task_repository import (
     list_task_status_events,
     list_tasks,
     read_task_snapshot,
+    count_active_reviews,
 )
 
 
@@ -73,12 +74,27 @@ class TaskDetail(TaskSummary):
     )
 
 
+class DeveloperReviewStatus(BaseModel):
+    queued: int
+    running: int
+
+
 @app.get("/api/health", summary="API 서버 상태 확인")
 def health_check() -> dict[str, str]:
     """
     API 서버가 HTTP 요청에 응답하는지 확인
     """
     return {"status": "ok"}
+
+
+@app.get(
+    "/api/office/developer-status",
+    dependencies=[Depends(require_github_session)],
+    summary="Developer 리뷰 상태 조회",
+)
+def read_developer_status() -> DeveloperReviewStatus:
+    queued, running = count_active_reviews()
+    return DeveloperReviewStatus(queued=queued, running=running)
 
 
 @app.get(

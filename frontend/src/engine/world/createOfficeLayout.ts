@@ -7,9 +7,12 @@ import { createOfficeCharacter } from './createOfficeCharacter'
 import type { OfficeFacing, OfficeSeatOption } from './officeSeat'
 
 
+export type DeveloperSeatStatus = 'unknown' | 'idle' | 'queued' | 'running'
+
 export interface OfficeControls {
     seatOptions: OfficeSeatOption[]
     playMovementDemo: (() => void) | null
+    setDeveloperStatus: ((status: DeveloperSeatStatus) => void) | null
 }
 
 // 전체 오피스 맵의 크기 정의: 45칸 x 40칸, 각 칸은 16px (타일 크기)
@@ -198,6 +201,29 @@ export async function createOfficeLayout(
     // 공용 바닥 위에 방별 바닥을 깔고, 바닥 경계가 벽 아래에 오도록 벽을 마지막에 추가
     office.addChild(floor, roomFloors, furniture, wallFaces, wallEdges, movingCharacters)
 
+    const developerSeat = seats.find((seat) => seat.id === 'central-lower-1-left')
+    const statusColors = {
+        idle: 0x94a3b8,
+        queued: 0xfbbf24,
+        running: 0x4ade80,
+    }
+
+    let setDeveloperStatus: OfficeControls['setDeveloperStatus'] = null
+
+    if (developerSeat) {
+        const badge = new Graphics()
+        badge.eventMode = 'none'
+        developerSeat.occupantLayer.addChild(badge)
+
+        setDeveloperStatus = (status) => {
+            badge.clear()
+            if (status === 'unknown') return
+
+            badge.rect(3, -7, 10, 9).fill(0x0f172a)
+            badge.rect(5, -5, 6, 5).fill(statusColors[status])
+        }
+    }
+
     const endSeat = seats.find((seat) => seat.id === 'central-upper-end')
 
     let playMovementDemo: OfficeControls['playMovementDemo'] = null
@@ -323,5 +349,6 @@ export async function createOfficeLayout(
         office,
         seatOptions: seats.map(({ id, label }) => ({ id, label })),
         playMovementDemo,
+        setDeveloperStatus,
     }
 }
