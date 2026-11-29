@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import Literal
 from uuid import uuid4
 
 from sqlalchemy import bindparam, text
@@ -430,7 +431,7 @@ def get_task(task_id: str) -> RowMapping | None:
     with engine.connect() as connection:
         return connection.execute(
             text("""
-                SELECT task_id, target_repo_id, status, result_markdown, error_code
+                SELECT task_id, target_repo_id, status, priority, result_markdown, error_code
                 FROM tasks
                 WHERE task_id = :task_id
             """),
@@ -438,6 +439,31 @@ def get_task(task_id: str) -> RowMapping | None:
                 "task_id": task_id,
             },
         ).mappings().one_or_none()
+
+
+def update_queued_task_priority(
+    task_id: str,
+    priority: int,
+) -> Literal["updated", "not_found", "not_queued"]:
+    """대기 중인 작업의 우선순위만 바꾸고 변경 결과를 반환한다."""
+    with engine.begin() as connection:
+        updated_task_id = connection.execute(
+            text("""
+                UPDATE tasks
+                SET priority = :priority
+                WHERE task_id = :task_id AND status = 'queued'
+                RETURNING task_id
+            """),
+            {"task_id": task_id, "priority": priority},
+        ).scalar_one_or_none()
+        if updated_task_id is not None:
+            return "updated"
+
+        existing_task_id = connection.execute(
+            text("SELECT task_id FROM tasks WHERE task_id = :task_id"),
+            {"task_id": task_id},
+        ).scalar_one_or_none()
+        return "not_found" if existing_task_id is None else "not_queued"
 
 
 def _list_tasks(connection: Connection, limit: int, offset: int) -> Sequence[RowMapping]:

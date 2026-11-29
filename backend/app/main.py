@@ -4,7 +4,7 @@ from asyncio import sleep
 from collections.abc import AsyncIterator
 
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,6 +24,7 @@ from app.tasks.task_repository import (
     list_tasks,
     read_task_snapshot,
     count_active_reviews,
+    update_queued_task_priority,
 )
 
 
@@ -68,9 +69,21 @@ class TaskSummary(BaseModel):
 
 
 class TaskDetail(TaskSummary):
+    priority: int
     result_markdown: str | None
     error_code: str | None = Field(
         description="실패 원인 코드. 저장된 오류 코드가 없으면 null.",
+    )
+
+
+class TaskPriorityUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    priority: int = Field(
+        strict=True,
+        ge=-(2**53 - 1),
+        le=2**53 - 1,
+        description="높은 값부터 실행하며, 같은 값이면 먼저 등록한 작업을 실행한다.",
     )
 
 
@@ -190,6 +203,34 @@ def read_task(task_id: UUID) -> TaskDetail:
         raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
 
     return TaskDetail.model_validate(task)
+
+
+@tasks_router.patch(
+    "/{task_id}/priority",
+    status_code=204,
+    summary="대기 작업 우선순위 변경",
+    responses={
+        403: {"description": "작업 우선순위 변경 헤더가 없거나 올바르지 않음"},
+        404: {"description": "해당 ID의 작업을 찾을 수 없음"},
+        409: {"description": "작업이 대기 상태가 아님"},
+    },
+)
+def change_task_priority(
+    task_id: UUID,
+    request: TaskPriorityUpdate,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> Response:
+    """작업이 대기 상태인 동안 우선순위를 변경한다."""
+    if action != "task-priority-update":
+        raise HTTPException(status_code=403, detail="우선순위 변경 요청을 확인할 수 없습니다.")
+
+    result = update_queued_task_priority(str(task_id), request.priority)
+    if result == "not_found":
+        raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
+    if result == "not_queued":
+        raise HTTPException(status_code=409, detail="대기 중인 작업만 우선순위를 변경할 수 있습니다.")
+
+    return Response(status_code=204)
 
 
 def get_reviewable_repositories(

@@ -6,6 +6,7 @@ import { statusLabels } from '../tasks/taskStatusLabels'
 type ReviewTask = {
     task_id: string
     status: string
+    priority: number
     result_markdown: string | null
     error_code: string | null
 }
@@ -14,6 +15,8 @@ type DetailState =
     | { status: 'loading' }
     | { status: 'ready'; task: ReviewTask }
     | { status: 'error'; message: string }
+
+type PriorityFeedback = { status: 'saved' | 'error'; message: string }
 
 
 export function ReviewTaskDetail({
@@ -25,6 +28,17 @@ export function ReviewTaskDetail({
 }) {
     const [detail, setDetail] = useState<DetailState>({ status: 'loading' })
     const [refreshCount, setRefreshCount] = useState(0)
+    const [priorityDraft, setPriorityDraft] = useState<string | null>(null)
+    const [isSavingPriority, setIsSavingPriority] = useState(false)
+    const [priorityFeedback, setPriorityFeedback] = useState<PriorityFeedback | null>(null)
+
+    const priorityInput = priorityDraft ?? (detail.status === 'ready' ? String(detail.task.priority) : '')
+    const priority = Number(priorityInput)
+    const canSavePriority = detail.status === 'ready'
+        && detail.task.status === 'queued'
+        && priorityInput.trim() !== ''
+        && Number.isSafeInteger(priority)
+        && priority !== detail.task.priority
 
     useEffect(() => {
         const controller = new AbortController()
@@ -50,6 +64,7 @@ export function ReviewTaskDetail({
                 if (
                     task?.task_id !== taskId
                     || typeof task.status !== 'string'
+                    || !Number.isSafeInteger(task.priority)
                     || (task.result_markdown !== null && typeof task.result_markdown !== 'string')
                     || (task.error_code !== null && typeof task.error_code !== 'string')
                 ) {
@@ -76,8 +91,47 @@ export function ReviewTaskDetail({
     }, [taskId, refreshCount, eventRevision])
 
     function refreshTask() {
+        setPriorityDraft(null)
         setDetail({ status: 'loading' })
         setRefreshCount((count) => count + 1)
+    }
+
+    async function savePriority() {
+        if (!canSavePriority || isSavingPriority) return
+
+        setIsSavingPriority(true)
+        setPriorityFeedback(null)
+        try {
+            const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/priority`, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Office-Action': 'task-priority-update',
+                },
+                body: JSON.stringify({ priority }),
+            })
+
+            if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
+            if (response.status === 404) {
+                refreshTask()
+                throw new Error('작업을 찾을 수 없습니다.')
+            }
+            if (response.status === 409) {
+                refreshTask()
+                throw new Error('대기 중인 작업만 우선순위를 변경할 수 있습니다.')
+            }
+            if (response.status !== 204) throw new Error('우선순위를 저장하지 못했습니다.')
+
+            setPriorityFeedback({ status: 'saved', message: '우선순위를 저장했습니다.' })
+            refreshTask()
+        } catch (error) {
+            setPriorityFeedback({
+                status: 'error',
+                message: error instanceof Error ? error.message : '우선순위를 저장하지 못했습니다.',
+            })
+        } finally {
+            setIsSavingPriority(false)
+        }
     }
 
     return (
@@ -86,16 +140,49 @@ export function ReviewTaskDetail({
             <button
                 type="button"
                 onClick={refreshTask}
-                disabled={detail.status === 'loading'}
+                disabled={detail.status === 'loading' || isSavingPriority}
             >
                 상태 새로고침
             </button>
 
             {detail.status === 'loading' && <p role="status">작업 상태를 확인하는 중입니다.</p>}
             {detail.status === 'error' && <p role="alert">{detail.message}</p>}
+            {priorityFeedback && (
+                <p role={priorityFeedback.status === 'error' ? 'alert' : 'status'}>{priorityFeedback.message}</p>
+            )}
             {detail.status === 'ready' && (
                 <>
                     <p role="status">상태 {statusLabels[detail.task.status] ?? detail.task.status}</p>
+                    {detail.task.status === 'queued' && (
+                        <form
+                            className="task-priority-form"
+                            onSubmit={(event) => {
+                                event.preventDefault()
+                                void savePriority()
+                            }}
+                        >
+                            <label htmlFor="task-priority">우선순위</label>
+                            <input
+                                id="task-priority"
+                                type="number"
+                                min={Number.MIN_SAFE_INTEGER}
+                                max={Number.MAX_SAFE_INTEGER}
+                                step={1}
+                                required
+                                value={priorityInput}
+                                onChange={(event) => {
+                                    setPriorityDraft(event.target.value)
+                                    setPriorityFeedback(null)
+                                }}
+                                disabled={isSavingPriority}
+                                aria-describedby="task-priority-hint"
+                            />
+                            <button type="submit" disabled={!canSavePriority || isSavingPriority}>
+                                {isSavingPriority ? '저장 중…' : '우선순위 저장'}
+                            </button>
+                            <p id="task-priority-hint">숫자가 높을수록 먼저 실행됩니다.</p>
+                        </form>
+                    )}
                     {detail.task.error_code && <p>실패 코드 {detail.task.error_code}</p>}
                     {detail.task.result_markdown && (
                         <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
