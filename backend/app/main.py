@@ -1,8 +1,12 @@
 from typing import Annotated
 from uuid import UUID
+from asyncio import sleep
+from collections.abc import AsyncIterator
 
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.github_auth import GitHubSession, github_auth_router, require_github_session
@@ -13,7 +17,13 @@ from app.integrations.github_app import (
     pull_request_exists,
 )
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
-from app.tasks.task_repository import create_review_task, get_task, list_tasks
+from app.tasks.task_repository import (
+    create_review_task,
+    get_task,
+    list_task_status_events,
+    list_tasks,
+    read_task_snapshot,
+)
 
 
 app = FastAPI(title="Pixel Agent Office API")
@@ -69,6 +79,65 @@ def health_check() -> dict[str, str]:
     API 서버가 HTTP 요청에 응답하는지 확인
     """
     return {"status": "ok"}
+
+
+@app.get(
+    "/api/events",
+    response_class=EventSourceResponse,
+    dependencies=[Depends(require_github_session)],
+    summary="작업 상태 이벤트 구독",
+    responses={401: {"description": "GitHub 세션이 없거나 유효하지 않음"}},
+)
+async def stream_task_events(
+    request: Request,
+    last_event_id: Annotated[
+        int | None,
+        Header(alias="Last-Event-ID", ge=0, le=2**63 - 1),
+    ] = None,
+) -> AsyncIterator[ServerSentEvent]:
+    """
+    최초 목록을 보내고 이후 상태 변경을 이벤트 ID 순서로 전송
+    """
+    try:
+        oldest_id, newest_id, tasks = await run_in_threadpool(read_task_snapshot)
+        require_github_session(request)
+
+        if last_event_id is None or not oldest_id - 1 <= last_event_id <= newest_id:
+            cursor = newest_id
+            yield ServerSentEvent(
+                event="task_snapshot",
+                id=str(cursor),
+                data={
+                    "tasks": [
+                        TaskSummary.model_validate(task).model_dump(mode="json")
+                        for task in tasks
+                    ],
+                },
+            )
+        else:
+            cursor = last_event_id
+
+        while True:
+            events = await run_in_threadpool(list_task_status_events, cursor)
+            require_github_session(request)
+
+            for row in events:
+                cursor = row["id"]
+                yield ServerSentEvent(
+                    event="task_status_changed",
+                    id=str(cursor),
+                    data={
+                        "task_id": row["task_id"],
+                        "previous_status": row["previous_status"],
+                        "status": row["status"],
+                    },
+                )
+
+            if not events:
+                await sleep(1)
+    except HTTPException:
+        # 연결을 연 뒤 로그아웃하거나 세션이 만료되면 전송을 종료
+        return
 
 
 @tasks_router.get("", summary="작업 목록 조회")

@@ -247,6 +247,21 @@ def get_task(task_id: str) -> RowMapping | None:
         ).mappings().one_or_none()
 
 
+def _list_tasks(connection: Connection, limit: int, offset: int) -> Sequence[RowMapping]:
+    return connection.execute(
+        text("""
+            SELECT task_id, target_repo_id, status
+            FROM tasks
+            ORDER BY created_at DESC, task_id DESC
+            LIMIT :limit OFFSET :offset
+        """),
+        {
+            "limit": limit,
+            "offset": offset,
+        },
+    ).mappings().all()
+
+
 def list_tasks(limit: int, offset: int) -> Sequence[RowMapping]:
     """
     등록 시간이 최근인 작업부터 지정된 범위만 조회
@@ -255,15 +270,36 @@ def list_tasks(limit: int, offset: int) -> Sequence[RowMapping]:
     - offset만큼 건너뛴 뒤 최대 limit개를 반환
     """
     with engine.connect() as connection:
+        return _list_tasks(connection, limit, offset)
+
+
+def read_task_snapshot() -> tuple[int, int, Sequence[RowMapping]]:
+    """
+    보관 중인 이벤트 ID 범위와 최근 작업을 같은 읽기 트랜잭션에서 조회
+    """
+    with engine.connect() as connection:
+        oldest_id, newest_id = connection.execute(
+            text("""
+                SELECT
+                    COALESCE((SELECT id FROM task_status_history ORDER BY id LIMIT 1), 0),
+                    COALESCE((SELECT id FROM task_status_history ORDER BY id DESC LIMIT 1), 0)
+            """)
+        ).one()
+        return oldest_id, newest_id, _list_tasks(connection, limit=20, offset=0)
+
+
+def list_task_status_events(after_id: int) -> Sequence[RowMapping]:
+    """
+    마지막으로 전송한 ID 이후의 상태 변경을 오래된 순서부터 조회
+    """
+    with engine.connect() as connection:
         return connection.execute(
             text("""
-                SELECT task_id, target_repo_id, status
-                FROM tasks
-                ORDER BY created_at DESC, task_id DESC
-                LIMIT :limit OFFSET :offset
+                SELECT id, task_id, previous_status, status
+                FROM task_status_history
+                WHERE id > :after_id
+                ORDER BY id
+                LIMIT 100
             """),
-            {
-                "limit": limit,
-                "offset": offset,
-            },
+            {"after_id": after_id},
         ).mappings().all()
