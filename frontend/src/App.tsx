@@ -1,10 +1,11 @@
 import './App.css'
 
-import { useState } from 'react'
+import { useState, useCallback } from 'react'
 
 import { GitHubAccount } from './features/auth/GitHubAccount'
 import { OfficeCanvas } from './features/office/OfficeCanvas'
 import { ReviewTargetPicker } from './features/reviews/ReviewTargetPicker'
+import { TaskList } from './features/tasks/TaskList'
 
 import type { OfficeControls } from './engine/world/createOfficeLayout'
 
@@ -13,13 +14,20 @@ function App() {
   const [selectedSeatId, setSelectedSeatId] = useState<string | null>(null)
   const [officeControls, setOfficeControls] = useState<OfficeControls | null>(null)
   const [isGitHubConnected, setIsGitHubConnected] = useState(false)
+  const [lastRegisteredTaskId, setLastRegisteredTaskId] = useState<string | null>(null)
+
   const seatOptions = officeControls?.seatOptions ?? []
+
+  const handleGitHubConnectionChange = useCallback((connected: boolean) => {
+      setIsGitHubConnected(connected)
+      if (!connected) setLastRegisteredTaskId(null)
+  }, [])
 
   return (
     <main className="pixel-agent-office">
       <header>
         <h1>Pixel Agent Office</h1>
-        <GitHubAccount onConnectionChange={setIsGitHubConnected} />
+        <GitHubAccount onConnectionChange={handleGitHubConnectionChange} />
       </header>
 
       <div className="office-layout">
@@ -28,8 +36,8 @@ function App() {
           <OfficeCanvas onSeatSelect={setSelectedSeatId} onOfficeReady={setOfficeControls} />
         </section>
 
-        <section className="office-panel" aria-labelledby="task-title">
-          <h2 id="task-title">작업 상세</h2>
+        <section className="office-panel" aria-labelledby="task-command-title">
+          <h2 id="task-command-title">작업 지시</h2>
           <label htmlFor="office-seat">좌석 선택</label>
           <select
             id="office-seat"
@@ -49,7 +57,21 @@ function App() {
           >
             끝자리 이동 시연
           </button>
-          {isGitHubConnected && <ReviewTargetPicker />}
+          {isGitHubConnected && (
+              <ReviewTargetPicker onReviewRegistered={setLastRegisteredTaskId} />
+          )}
+        </section>
+
+        <section className="office-panel office-task-list" aria-labelledby="task-list-title">
+            <h2 id="task-list-title">작업 목록</h2>
+            {isGitHubConnected ? (
+                <TaskList
+                    key={lastRegisteredTaskId ?? 'task-list'}
+                    initialTaskId={lastRegisteredTaskId}
+                />
+            ) : (
+                <p>작업 목록을 보려면 GitHub 계정을 연결해 주세요.</p>
+            )}
         </section>
       </div>
     </main>

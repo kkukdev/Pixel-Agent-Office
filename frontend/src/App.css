@@ -77,3 +77,7 @@ label[for='office-seat'], .review-target-picker label {
   gap: 0.75rem;
   margin-top: 1rem;
 }
+
+.office-task-list {
+  grid-column: 1 / -1;
+}

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import { statusLabels } from '../tasks/taskStatusLabels'
+
 
 type ReviewTask = {
     task_id: string
@@ -12,14 +14,6 @@ type DetailState =
     | { status: 'loading' }
     | { status: 'ready'; task: ReviewTask }
     | { status: 'error'; message: string }
-
-
-const statusLabels: Record<string, string> = {
-    queued: '대기 중',
-    running: '실행 중',
-    completed: '완료',
-    failed: '실패',
-}
 
 
 export function ReviewTaskDetail({ taskId }: { taskId: string }) {
