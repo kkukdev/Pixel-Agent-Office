@@ -7,6 +7,7 @@ from sqlalchemy.engine import Connection, RowMapping
 from dataclasses import dataclass
 
 from app.database import engine
+from app.tasks.permission_repository import expire_task_grants
 from app.tasks.scheduler_settings import DEFAULT_MAX_CONCURRENT_TASKS
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
@@ -293,6 +294,7 @@ def finish_review_task(
     if updated_task_id is None:
         return False
 
+    expire_task_grants(connection, task_id)
     connection.execute(
         text("""
             INSERT INTO task_status_history (
