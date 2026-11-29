@@ -292,3 +292,74 @@ def read_pull_request_diff(
             head_sha=head_sha,
             diff=response.text
         )
+
+
+class PullRequestFile(BaseModel):
+    filename: str
+    previous_filename: str | None = None
+    status: str
+    additions: int = Field(ge=0)
+    deletions: int = Field(ge=0)
+    patch: str | None = None
+
+
+_pull_request_files = TypeAdapter(list[PullRequestFile])
+
+
+@dataclass(frozen=True)
+class PullRequestFiles:
+    base_sha: str
+    head_sha: str
+    files: tuple[PullRequestFile, ...]
+
+
+def read_pull_request_files(
+    project_id: str,
+    pull_number: int,
+    *,
+    expected_repo_id: int | None = None,
+) -> PullRequestFiles:
+    """파일별 변경을 모두 조회하고 조회 중 PR의 커밋이 바뀌었는지 확인한다."""
+    if pull_number < 1:
+        raise ValueError("PR 번호는 1 이상이어야 합니다.")
+
+    with _open_project(
+        project_id,
+        expected_repo_id=expected_repo_id,
+    ) as (client, repository_path, auth_headers):
+        pull_path = f"{repository_path}/pulls/{pull_number}"
+
+        response = client.get(pull_path, headers=auth_headers)
+        response.raise_for_status()
+        metadata = response.json()
+        base_sha = metadata["base"]["sha"]
+        head_sha = metadata["head"]["sha"]
+        changed_files = metadata["changed_files"]
+
+        if changed_files > 3000:
+            raise RuntimeError("PR 변경 파일 수가 GitHub 파일 조회 한도를 초과했습니다.")
+
+        files: list[PullRequestFile] = []
+        page = 1
+
+        while True:
+            response = client.get(
+                f"{pull_path}/files",
+                headers=auth_headers,
+                params={"per_page": 100, "page": page},
+            )
+            response.raise_for_status()
+            files.extend(_pull_request_files.validate_python(response.json()))
+
+            if "next" not in response.links:
+                break
+
+            page += 1
+
+        if _get_pull_request_shas(client, pull_path, auth_headers) != (base_sha, head_sha):
+            raise RuntimeError("파일 조회 중 PR의 커밋이 변경됐습니다. 다시 조회해 주세요.")
+
+        if len(files) != changed_files or len({file.filename for file in files}) != changed_files:
+            raise RuntimeError("GitHub에서 PR 변경 파일 전체를 조회하지 못했습니다.")
+
+        return PullRequestFiles(base_sha, head_sha, tuple(files))
