@@ -16,6 +16,7 @@ from app.integrations.github_app import (
     list_open_pull_requests,
     pull_request_exists,
 )
+from app.integrations.github_webhook import github_webhook_router
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.tasks.task_repository import (
     create_review_task,
@@ -361,3 +362,4 @@ def register_review(
 app.include_router(tasks_router)
 app.include_router(projects_router)
 app.include_router(github_auth_router)
+app.include_router(github_webhook_router)
