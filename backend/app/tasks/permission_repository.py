@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.database import engine
+from app.tasks.task_history import record_task_status_change
 from app.tasks.tool_permissions import require_review_tool_permission
 
 
@@ -66,7 +67,7 @@ def request_review_permission(
                 "reason": reason,
             },
         )
-        _record_status_change(connection, task_id, "running", "waiting_approval")
+        record_task_status_change(connection, task_id, "running", "waiting_approval")
 
     return request_id
 
@@ -122,7 +123,7 @@ def decide_review_permission(
                 "error_code": None if approved else "permission_denied",
             },
         )
-        _record_status_change(connection, task_id, "waiting_approval", next_status)
+        record_task_status_change(connection, task_id, "waiting_approval", next_status)
 
     return True
 
@@ -139,19 +140,4 @@ def expire_task_grants(connection: Connection, task_id: str) -> None:
                 AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
         """),
         {"task_id": task_id},
-    )
-
-
-def _record_status_change(
-    connection: Connection,
-    task_id: str,
-    previous_status: str,
-    status: str,
-) -> None:
-    connection.execute(
-        text("""
-            INSERT INTO task_status_history (task_id, previous_status, status)
-            VALUES (:task_id, :previous_status, :status)
-        """),
-        {"task_id": task_id, "previous_status": previous_status, "status": status},
     )
