@@ -97,6 +97,7 @@ def create_review_task(target_repo_id: int, pull_number: int) -> str:
 
 
 REVIEW_LEASE_SECONDS = 3600
+MAX_CONCURRENT_TASKS = 2
 
 
 @dataclass(frozen=True)
@@ -122,7 +123,7 @@ def claim_next_review_task(
     allowed_repo_ids: Sequence[int],
 ) -> ClaimedReviewTask | None:
     """
-    허용된 저장소에서 가장 오래된 대기 리뷰 한 건을 점유
+    허용된 저장소의 대기 리뷰를 우선순위와 등록 시각에 따라 한 건 점유
     """
     if not allowed_repo_ids:
         return None
@@ -152,11 +153,18 @@ def _claim_review_task(
                         ON review.task_id = candidate.task_id
                     WHERE candidate.status = 'queued'
                         AND candidate.target_repo_id IN :allowed_repo_ids
-                    ORDER BY candidate.created_at, candidate.task_id
+                    ORDER BY candidate.priority DESC, candidate.created_at, candidate.task_id
                     LIMIT 1
                 )
             )
                 AND status = 'queued'
+                AND (
+                    SELECT COUNT(*)
+                    FROM tasks AS active_task
+                    WHERE active_task.status = 'running'
+                        AND active_task.lease_token IS NOT NULL
+                        AND active_task.lease_expires_at > unixepoch()
+                ) < :max_concurrent_tasks
                 AND EXISTS (
                     SELECT 1
                     FROM github_review_runs AS r
@@ -169,6 +177,7 @@ def _claim_review_task(
             "allowed_repo_ids": allowed_repo_ids,
             "lease_token": lease_token,
             "lease_seconds": REVIEW_LEASE_SECONDS,
+            "max_concurrent_tasks": MAX_CONCURRENT_TASKS,
         },
     ).mappings().one_or_none()
 

@@ -17,7 +17,7 @@ def main() -> int:
 
     result = run_next_review_task(model=args.model)
     if result is None:
-        print("실행할 대기 리뷰가 없습니다.")
+        print("지금 실행할 수 있는 대기 리뷰가 없습니다.")
         return 0
 
     task_id, status = result
