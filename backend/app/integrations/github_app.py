@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 import httpx
 import jwt
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, Field
 
 from app.paths import PROJECT_ROOT
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
@@ -105,6 +105,59 @@ def _github_client() -> httpx.Client:
     )
 
 
+class GitHubResourceId(BaseModel):
+    id: int = Field(gt=0, strict=True)
+
+
+_resource_ids = TypeAdapter(list[GitHubResourceId])
+
+
+def list_user_repository_pairs(
+    access_token: str,
+    configured_installation_ids: set[int],
+) -> set[tuple[int, int]]:
+    """
+    사용자가 접근할 수 있는 (설치 ID, 저장소 ID) 쌍을 조회
+    """
+    if not configured_installation_ids:
+        return set()
+
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    with _github_client() as client:
+        def read_ids(path: str, key: str) -> set[int]:
+            ids: set[int] = set()
+            page = 1
+
+            while True:
+                response = client.get(
+                    path,
+                    headers=headers,
+                    params={"per_page": 100, "page": page},
+                )
+                response.raise_for_status()
+
+                payload = response.json()
+                items = payload.get(key) if isinstance(payload, dict) else None
+                ids.update(item.id for item in _resource_ids.validate_python(items))
+
+                if "next" not in response.links:
+                    return ids
+
+                page += 1
+
+        installation_ids = read_ids("/user/installations", "installations")
+
+        return {
+            (installation_id, repo_id)
+            for installation_id in installation_ids & configured_installation_ids
+            for repo_id in read_ids(
+                f"/user/installations/{installation_id}/repositories",
+                "repositories",
+            )
+        }
+
+
 class UnknownProjectError(ValueError):
     """
     요청한 프로젝트가 서버의 허용 목록에 등록되지 않은 경우 발생
@@ -137,11 +190,13 @@ def _open_project(
         yield client, repository_path, auth_headers
 
 
-def list_open_pull_requests(project_id: str) -> list[PullRequestSummary]:
+def list_open_pull_requests(repository: AllowedRepository) -> list[PullRequestSummary]:
     """
     허용된 프로젝트의 열린 PR 번호와 제목을 조회
     """
-    with _open_project(project_id) as (client, repository_path, auth_headers):
+    with _github_client() as client:
+        repository_path, auth_headers = _get_repository_access(client, repository)
+
         response = client.get(
             f"{repository_path}/pulls",
             headers=auth_headers,

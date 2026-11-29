@@ -11,7 +11,11 @@ type AccountState =
 const authPath = '/api/auth/github'
 
 
-export function GitHubAccount() {
+export function GitHubAccount({
+    onConnectionChange,
+}: {
+    onConnectionChange: (connected: boolean) => void
+}) {
     const [account, setAccount] = useState<AccountState>({ status: 'loading' })
     const [isSigningOut, setIsSigningOut] = useState(false)
     const [logoutError, setLogoutError] = useState(false)
@@ -39,6 +43,7 @@ export function GitHubAccount() {
                 }
                 if (!controller.signal.aborted) {
                     setAccount({ status: 'signed-in', login: data.login })
+                    onConnectionChange(true)
                 }
             } catch {
                 if (!controller.signal.aborted) {
@@ -49,7 +54,7 @@ export function GitHubAccount() {
 
         void loadAccount()
         return () => controller.abort()
-    }, [])
+    }, [onConnectionChange])
 
     async function signOut() {
         setIsSigningOut(true)
@@ -66,6 +71,7 @@ export function GitHubAccount() {
             }
 
             setAccount({ status: 'signed-out' })
+            onConnectionChange(false)
         } catch {
             setLogoutError(true)
         } finally {

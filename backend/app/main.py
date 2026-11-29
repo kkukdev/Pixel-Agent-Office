@@ -2,18 +2,17 @@ from typing import Annotated
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.auth.access_auth import require_admin
-from app.auth.github_auth import github_auth_router
+from app.auth.github_auth import GitHubSession, github_auth_router, require_github_session
 from app.integrations.github_app import (
     PullRequestSummary,
-    UnknownProjectError,
+    list_user_repository_pairs,
     list_open_pull_requests,
     pull_request_exists,
 )
-from app.projects.repository_settings import load_allowed_repositories
+from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.tasks.task_repository import create_review_task, get_task, list_tasks
 
 
@@ -21,17 +20,14 @@ app = FastAPI(title="Pixel Agent Office API")
 
 tasks_router = APIRouter(
     prefix="/api/tasks",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_github_session)],
     responses={
-        401: {"description": "Access 토큰이 없거나 유효하지 않음"},
-        403: {"description": "관리자 권한이 없음"},
-        503: {"description": "Access 인증을 처리할 수 없음"},
+        401: {"description": "GitHub 세션이 없거나 유효하지 않음"},
     },
 )
 
 projects_router = APIRouter(
     prefix="/api/projects",
-    dependencies=[Depends(require_admin)],
 )
 
 
@@ -111,14 +107,56 @@ def read_task(task_id: UUID) -> TaskDetail:
     return TaskDetail.model_validate(task)
 
 
+def get_reviewable_repositories(
+    session: Annotated[GitHubSession, Depends(require_github_session)],
+) -> dict[str, AllowedRepository]:
+    """
+    GitHub에서 접근 가능하고 오피스에도 등록된 저장소를 반환
+    """
+    repositories = load_allowed_repositories()
+
+    try:
+        accessible_pairs = list_user_repository_pairs(
+            session.access_token,
+            {repo.installation_id for repo in repositories.values()},
+        )
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 401:
+            raise HTTPException(
+                status_code=401,
+                detail="GitHub 계정을 다시 연결해 주세요.",
+            ) from None
+        raise HTTPException(
+            status_code=502,
+            detail="GitHub 저장소 권한을 확인할 수 없습니다.",
+        ) from None
+    except (httpx.RequestError, ValueError):
+        raise HTTPException(
+            status_code=502,
+            detail="GitHub 저장소 권한을 확인할 수 없습니다.",
+        ) from None
+
+    return {
+        project_id: repo
+        for project_id, repo in repositories.items()
+        if (repo.installation_id, repo.repo_id) in accessible_pairs
+    }
+
+
+ReviewableRepositories = Annotated[
+    dict[str, AllowedRepository],
+    Depends(get_reviewable_repositories),
+]
+
+
 @projects_router.get("", summary="리뷰 대상 프로젝트 목록 조회")
-def read_projects() -> list[ProjectSummary]:
+def read_projects(repositories: ReviewableRepositories) -> list[ProjectSummary]:
     """
     허용 목록의 프로젝트 ID를 이름순으로 반환
     """
     return [
         ProjectSummary(project_id=project_id)
-        for project_id in sorted(load_allowed_repositories())
+        for project_id in sorted(repositories)
     ]
 
 
@@ -130,17 +168,19 @@ def read_projects() -> list[ProjectSummary]:
         502: {"description": "GitHub에서 PR 목록을 확인할 수 없음"},
     },
 )
-def read_project_pulls(project_id: str) -> list[PullRequestSummary]:
+def read_project_pulls(
+    project_id: str,
+    repositories: ReviewableRepositories,
+) -> list[PullRequestSummary]:
     """
     선택한 프로젝트의 열린 PR 번호와 제목을 최대 20개 반환
     """
+    repository = repositories.get(project_id)
+    if repository is None:
+        raise HTTPException(status_code=404, detail="리뷰 가능한 프로젝트를 찾을 수 없습니다.")
+    
     try:
-        return list_open_pull_requests(project_id)
-    except UnknownProjectError:
-        raise HTTPException(
-            status_code=404,
-            detail="등록된 프로젝트를 찾을 수 없습니다.",
-        ) from None
+        return list_open_pull_requests(repository)
     except httpx.HTTPError:
         raise HTTPException(
             status_code=502,
@@ -153,20 +193,28 @@ def read_project_pulls(project_id: str) -> list[PullRequestSummary]:
     status_code=202,
     summary="PR 리뷰 요청 등록",
     responses={
-        401: {"description": "Access 토큰이 없거나 유효하지 않음"},
+        401: {"description": "GitHub 세션이 없거나 유효하지 않음"},
         403: {"description": "관리자 권한이 없음"},
         404: {"description": "프로젝트 또는 PR을 찾을 수 없음"},
         502: {"description": "GitHub에서 PR을 확인할 수 없음"},
         503: {"description": "Access 인증을 처리할 수 없음"},
     },
 )
-def register_review(project_id: str, request: ReviewRequest) -> ReviewAccepted:
+def register_review(
+    project_id: str,
+    request: ReviewRequest,
+    repositories: ReviewableRepositories,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> ReviewAccepted:
     """
     허용된 프로젝트의 PR을 확인하고 대기 작업으로 등록
     """
-    repository = load_allowed_repositories().get(project_id)
+    if action != "review-create":
+        raise HTTPException(status_code=403, detail="리뷰 등록 요청을 확인할 수 없습니다.")
+
+    repository = repositories.get(project_id)
     if repository is None:
-        raise HTTPException(status_code=404, detail="등록된 프로젝트를 찾을 수 없습니다.")
+        raise HTTPException(status_code=404, detail="리뷰 가능한 프로젝트를 찾을 수 없습니다.")
 
     try:
         exists = pull_request_exists(repository, request.pull_number)

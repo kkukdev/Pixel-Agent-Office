@@ -11,8 +11,6 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from app.auth.access_auth import require_admin
-
 
 github_auth_router = APIRouter(prefix="/api/auth/github")
 
@@ -29,14 +27,11 @@ class GitHubSession:
     expires_at: float
 
 
-def _is_local_auth(request: Request) -> bool:
+def _is_local_auth() -> bool:
     """
-    배포에서는 GitHub 인증 경로에도 Cloudflare 관리자 검증을 적용
+    로컬 콜백 주소와 쿠키 옵션을 사용할지 확인
     """
-    local_dev = os.getenv("GITHUB_AUTH_LOCAL_DEV") == "1"
-    if not local_dev:
-        require_admin(request)
-    return local_dev
+    return os.getenv("GITHUB_AUTH_LOCAL_DEV") == "1"
 
 
 def _load_oauth_config(local_dev: bool) -> tuple[str, str]:
@@ -63,7 +58,7 @@ def start_github_login(request: Request) -> RedirectResponse:
     """
     콜백 검증에 필요한 값을 저장하고 GitHub 인증 화면으로 이동
     """
-    local_dev = _is_local_auth(request)
+    local_dev = _is_local_auth()
     client_id, redirect_uri = _load_oauth_config(local_dev)
 
     state = token_urlsafe(32)
@@ -110,7 +105,7 @@ def github_callback(
     """
     GitHub 계정을 검증하고 등록된 관리자에게 세션을 발급
     """
-    local_dev = _is_local_auth(request)
+    local_dev = _is_local_auth()
     client_id, redirect_uri = _load_oauth_config(local_dev)
 
     expected_state = request.cookies.get("github_oauth_state", "")
@@ -230,16 +225,24 @@ def _find_github_session(request: Request) -> GitHubSession | None:
     return session
 
 
+def require_github_session(request: Request) -> GitHubSession:
+    """
+    환경에 맞는 관리자 인증과 유효한 GitHub 세션을 확인
+    """
+    session = _find_github_session(request)
+
+    if session is None:
+        raise HTTPException(status_code=401, detail="GitHub 로그인이 필요합니다.")
+
+    return session
+
+
 @github_auth_router.get("/session", summary="연결된 GitHub 계정 조회")
 def read_github_session(request: Request) -> JSONResponse:
     """
     세션 쿠키를 확인하고 연결된 GitHub 사용자명을 반환
     """
-    _is_local_auth(request)
-    session = _find_github_session(request)
-
-    if session is None:
-        raise HTTPException(status_code=401, detail="GitHub 로그인이 필요합니다.")
+    session = require_github_session(request)
 
     return JSONResponse({"login": session.login}, headers={"Cache-Control": "no-store"})
 
@@ -249,7 +252,7 @@ def logout_github(request: Request) -> Response:
     """
     현재 오피스 세션을 지우고 브라우저의 세션 쿠키를 만료
     """
-    local_dev = _is_local_auth(request)
+    local_dev = _is_local_auth()
 
     # 외부 사이트의 단순 폼 제출로 로그아웃이 실행되지 않도록 검증
     if request.headers.get("X-Office-Action") != "github-logout":

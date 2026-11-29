@@ -12,13 +12,14 @@ import type { OfficeControls } from './engine/world/createOfficeLayout'
 function App() {
   const [selectedSeatId, setSelectedSeatId] = useState<string | null>(null)
   const [officeControls, setOfficeControls] = useState<OfficeControls | null>(null)
+  const [isGitHubConnected, setIsGitHubConnected] = useState(false)
   const seatOptions = officeControls?.seatOptions ?? []
 
   return (
     <main className="pixel-agent-office">
       <header>
         <h1>Pixel Agent Office</h1>
-        <GitHubAccount />
+        <GitHubAccount onConnectionChange={setIsGitHubConnected} />
       </header>
 
       <div className="office-layout">
@@ -48,7 +49,7 @@ function App() {
           >
             끝자리 이동 시연
           </button>
-          <ReviewTargetPicker />
+          {isGitHubConnected && <ReviewTargetPicker />}
         </section>
       </div>
     </main>
