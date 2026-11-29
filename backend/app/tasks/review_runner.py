@@ -108,6 +108,7 @@ def run_review_task(
         saved = finish_review_task(
             connection,
             task.task_id,
+            lease_token=task.lease_token,
             result_markdown=report,
             error_code=error_code,
         )

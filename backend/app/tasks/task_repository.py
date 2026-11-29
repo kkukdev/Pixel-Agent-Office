@@ -96,11 +96,15 @@ def create_review_task(target_repo_id: int, pull_number: int) -> str:
     return task_id
 
 
+REVIEW_LEASE_SECONDS = 3600
+
+
 @dataclass(frozen=True)
 class ClaimedReviewTask:
     task_id: str
     target_repo_id: int
     pull_number: int
+    lease_token: str
 
 
 def claim_review_task(
@@ -110,10 +114,13 @@ def claim_review_task(
     """
     대기 중인 PR 리뷰를 실행 중으로 바꾸고 대상 저장소와 PR 번호를 반환
     """
+    lease_token = str(uuid4())
     task = connection.execute(
         text("""
             UPDATE tasks
-            SET status = 'running'
+            SET status = 'running',
+                lease_token = :lease_token,
+                lease_expires_at = unixepoch() + :lease_seconds
             WHERE task_id = :task_id
                 AND status = 'queued'
                 AND EXISTS (
@@ -125,6 +132,8 @@ def claim_review_task(
         """),
         {
             "task_id": task_id,
+            "lease_token": lease_token,
+            "lease_seconds": REVIEW_LEASE_SECONDS,
         },
     ).mappings().one_or_none()
 
@@ -162,6 +171,7 @@ def claim_review_task(
         task_id=task_id,
         target_repo_id=task["target_repo_id"],
         pull_number=pull_number,
+        lease_token=lease_token,
     )
 
 
@@ -169,6 +179,7 @@ def finish_review_task(
     connection: Connection,
     task_id: str,
     *,
+    lease_token: str,
     result_markdown: str | None = None,
     error_code: str | None = None,
 ) -> bool:
@@ -185,9 +196,13 @@ def finish_review_task(
             UPDATE tasks
             SET status = :status,
                 result_markdown = :result_markdown,
+                lease_token = NULL,
+                lease_expires_at = NULL,
                 error_code = :error_code
             WHERE task_id = :task_id
                 AND status = 'running'
+                AND lease_token = :lease_token
+                AND lease_expires_at > unixepoch()
                 AND EXISTS (
                     SELECT 1
                     FROM github_review_runs AS r
@@ -199,6 +214,7 @@ def finish_review_task(
             "task_id": task_id,
             "status": status,
             "result_markdown": result_markdown,
+            "lease_token": lease_token,
             "error_code": error_code,
         },
     ).scalar_one_or_none()
