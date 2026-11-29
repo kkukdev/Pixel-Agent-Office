@@ -323,6 +323,87 @@ def requeue_expired_review_tasks(
     return len(task_ids)
 
 
+class ReviewLeaseLostError(RuntimeError):
+    """리뷰의 실행 임대가 만료됐거나 다른 워커로 넘어갔다."""
+
+
+def get_review_checkpoint(
+    connection: Connection,
+    task: ClaimedReviewTask,
+    *,
+    part_index: int,
+    input_fingerprint: str,
+) -> str | None:
+    """
+    유효한 임대에서 같은 입력으로 저장된 리뷰 응답을 조회
+    """
+    row = connection.execute(
+        text("""
+            SELECT checkpoint.result_markdown
+            FROM tasks AS t
+            LEFT JOIN github_review_checkpoints AS checkpoint
+                ON checkpoint.task_id = t.task_id
+                AND checkpoint.part_index = :part_index
+                AND checkpoint.input_fingerprint = :input_fingerprint
+            WHERE t.task_id = :task_id
+                AND t.status = 'running'
+                AND t.lease_token = :lease_token
+                AND t.lease_expires_at > unixepoch()
+        """),
+        {
+            "task_id": task.task_id,
+            "lease_token": task.lease_token,
+            "part_index": part_index,
+            "input_fingerprint": input_fingerprint,
+        },
+    ).one_or_none()
+
+    if row is None:
+        raise ReviewLeaseLostError("리뷰 작업의 실행 임대가 유효하지 않습니다.")
+
+    return row.result_markdown
+
+
+def save_review_checkpoint(
+    connection: Connection,
+    task: ClaimedReviewTask,
+    *,
+    part_index: int,
+    input_fingerprint: str,
+    result_markdown: str,
+) -> None:
+    """
+    유효한 임대로 완료된 리뷰 응답을 기록
+    """
+    saved_task_id = connection.execute(
+        text("""
+            INSERT INTO github_review_checkpoints (
+                task_id, part_index, input_fingerprint, result_markdown
+            )
+            SELECT t.task_id, :part_index, :input_fingerprint, :result_markdown
+            FROM tasks AS t
+            WHERE t.task_id = :task_id
+                AND t.status = 'running'
+                AND t.lease_token = :lease_token
+                AND t.lease_expires_at > unixepoch()
+            ON CONFLICT (task_id, part_index) DO UPDATE SET
+                input_fingerprint = excluded.input_fingerprint,
+                result_markdown = excluded.result_markdown
+            RETURNING task_id
+        """),
+        {
+            "task_id": task.task_id,
+            "lease_token": task.lease_token,
+            "part_index": part_index,
+            "input_fingerprint": input_fingerprint,
+            "result_markdown": result_markdown,
+        },
+    ).scalar_one_or_none()
+
+    if saved_task_id is None:
+        raise ReviewLeaseLostError("리뷰 작업의 실행 임대가 유효하지 않습니다.")
+
+
 def get_task(task_id: str) -> RowMapping | None:
     """
     작업 ID로 현재 상태와 결과를 조회
