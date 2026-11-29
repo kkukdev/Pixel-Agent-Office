@@ -22,11 +22,18 @@ const filters = [
 type TaskFilter = (typeof filters)[number][0]
 
 
-export function TaskList({ initialTaskId }: { initialTaskId: string | null }) {
+export function TaskList({
+    initialTaskId,
+    eventRevision,
+}: {
+    initialTaskId: string | null
+    eventRevision: number
+}) {
     const [filter, setFilter] = useState<TaskFilter>('all')
     const [selectedTaskId, setSelectedTaskId] = useState(initialTaskId)
     const [refreshCount, setRefreshCount] = useState(0)
-    const state = useApiList<TaskSummary>('/api/tasks?limit=20', refreshCount)
+
+    const state = useApiList<TaskSummary>('/api/tasks?limit=20', refreshCount + eventRevision)
 
     const visibleTasks = state.status === 'ready'
         ? state.items.filter((task) => {
@@ -82,7 +89,11 @@ export function TaskList({ initialTaskId }: { initialTaskId: string | null }) {
             )}
 
             {selectedTaskId && (
-                <ReviewTaskDetail key={selectedTaskId} taskId={selectedTaskId} />
+                <ReviewTaskDetail
+                    key={selectedTaskId}
+                    taskId={selectedTaskId}
+                    eventRevision={eventRevision}
+                />
             )}
         </>
     )

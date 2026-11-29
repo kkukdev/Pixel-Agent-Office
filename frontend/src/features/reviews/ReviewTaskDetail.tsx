@@ -16,7 +16,13 @@ type DetailState =
     | { status: 'error'; message: string }
 
 
-export function ReviewTaskDetail({ taskId }: { taskId: string }) {
+export function ReviewTaskDetail({
+    taskId,
+    eventRevision,
+}: {
+    taskId: string
+    eventRevision: number
+}) {
     const [detail, setDetail] = useState<DetailState>({ status: 'loading' })
     const [refreshCount, setRefreshCount] = useState(0)
 
@@ -67,7 +73,7 @@ export function ReviewTaskDetail({ taskId }: { taskId: string }) {
 
         void loadTask()
         return () => controller.abort()
-    }, [taskId, refreshCount])
+    }, [taskId, refreshCount, eventRevision])
 
     function refreshTask() {
         setDetail({ status: 'loading' })

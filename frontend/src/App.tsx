@@ -8,6 +8,7 @@ import { ReviewTargetPicker } from './features/reviews/ReviewTargetPicker'
 import { TaskList } from './features/tasks/TaskList'
 
 import type { OfficeControls } from './engine/world/createOfficeLayout'
+import { useTaskEvents } from './shared/api/useTaskEvents'
 
 
 function App() {
@@ -16,6 +17,7 @@ function App() {
   const [isGitHubConnected, setIsGitHubConnected] = useState(false)
   const [lastRegisteredTaskId, setLastRegisteredTaskId] = useState<string | null>(null)
 
+  const { connectionStatus, eventRevision } = useTaskEvents(isGitHubConnected)
   const seatOptions = officeControls?.seatOptions ?? []
 
   const handleGitHubConnectionChange = useCallback((connected: boolean) => {
@@ -64,10 +66,19 @@ function App() {
 
         <section className="office-panel office-task-list" aria-labelledby="task-list-title">
             <h2 id="task-list-title">작업 목록</h2>
+
+            {isGitHubConnected && connectionStatus === 'reconnecting' && (
+                <p role="status">실시간 연결을 다시 시도하는 중입니다.</p>
+            )}
+            {isGitHubConnected && connectionStatus === 'disconnected' && (
+                <p role="status">실시간 연결이 끊겼습니다. 로그인 상태를 확인해 주세요.</p>
+            )}
+
             {isGitHubConnected ? (
                 <TaskList
                     key={lastRegisteredTaskId ?? 'task-list'}
                     initialTaskId={lastRegisteredTaskId}
+                    eventRevision={eventRevision}
                 />
             ) : (
                 <p>작업 목록을 보려면 GitHub 계정을 연결해 주세요.</p>
