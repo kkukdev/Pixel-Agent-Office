@@ -206,7 +206,7 @@ def _run_claimed_review_task(
         )
 
     if not saved:
-        raise RuntimeError("리뷰 작업의 최종 상태를 저장할 수 없습니다.")
+        raise ReviewLeaseLostError("리뷰 작업의 실행 임대를 잃어 최종 상태를 저장하지 못했습니다.")
 
     return "completed" if error_code is None else "failed"
 
