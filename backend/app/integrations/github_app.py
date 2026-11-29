@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from time import time
 from urllib.parse import quote
 
-import httpx
+import httpx2
 import jwt
 from pydantic import BaseModel, TypeAdapter, Field
 
@@ -37,7 +37,7 @@ def create_app_jwt() -> str:
 
 
 def _get_repository_access(
-    client: httpx.Client,
+    client: httpx2.Client,
     repository: AllowedRepository,
     *,
     read_contents: bool = False,
@@ -91,11 +91,11 @@ class PullRequestSummary(BaseModel):
 _pull_request_list = TypeAdapter(list[PullRequestSummary])
 
 
-def _github_client() -> httpx.Client:
+def _github_client() -> httpx2.Client:
     """
     GitHub REST API에 공통 설정으로 연결할 클라이언트를 생성
     """
-    return httpx.Client(
+    return httpx2.Client(
         base_url="https://api.github.com",
         headers={
             "Accept": "application/vnd.github+json",
@@ -170,7 +170,7 @@ def _open_project(
     *,
     read_contents: bool = False,
     expected_repo_id: int | None = None,
-) -> Generator[tuple[httpx.Client, str, dict[str, str]]]:
+) -> Generator[tuple[httpx2.Client, str, dict[str, str]]]:
     """
     허용된 저장소의 API 경로와 읽기 전용 인증 헤더를 제공
     """
@@ -240,7 +240,7 @@ class PullRequestDiff:
 
 
 def _get_pull_request_shas(
-        client: httpx.Client,
+        client: httpx2.Client,
         pull_path: str,
         auth_headers: dict[str, str],
 ) -> tuple[str, str]:

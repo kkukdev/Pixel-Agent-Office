@@ -3,7 +3,7 @@ from uuid import UUID
 from asyncio import sleep
 from collections.abc import AsyncIterator
 
-import httpx
+import httpx2
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -247,7 +247,7 @@ def get_reviewable_repositories(
             session.access_token,
             {repo.installation_id for repo in repositories.values()},
         )
-    except httpx.HTTPStatusError as exc:
+    except httpx2.HTTPStatusError as exc:
         if exc.response.status_code == 401:
             raise HTTPException(
                 status_code=401,
@@ -257,7 +257,7 @@ def get_reviewable_repositories(
             status_code=502,
             detail="GitHub 저장소 권한을 확인할 수 없습니다.",
         ) from None
-    except (httpx.RequestError, ValueError):
+    except (httpx2.RequestError, ValueError):
         raise HTTPException(
             status_code=502,
             detail="GitHub 저장소 권한을 확인할 수 없습니다.",
@@ -308,7 +308,7 @@ def read_project_pulls(
     
     try:
         return list_open_pull_requests(repository)
-    except httpx.HTTPError:
+    except httpx2.HTTPError:
         raise HTTPException(
             status_code=502,
             detail="GitHub에서 PR 목록을 확인할 수 없습니다.",
@@ -345,7 +345,7 @@ def register_review(
 
     try:
         exists = pull_request_exists(repository, request.pull_number)
-    except httpx.HTTPError:
+    except httpx2.HTTPError:
         raise HTTPException(
             status_code=502,
             detail="GitHub에서 PR을 확인할 수 없습니다.",

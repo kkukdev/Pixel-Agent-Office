@@ -2,7 +2,7 @@ import json
 from hashlib import sha256
 from typing import Literal
 
-import httpx
+import httpx2
 
 from app.database import engine
 from app.integrations.github_app import read_pull_request_diff, read_pull_request_files
@@ -129,7 +129,7 @@ def _run_claimed_review_task(
                 task.pull_number,
                 expected_repo_id=task.target_repo_id,
             )
-        except httpx.HTTPStatusError as error:
+        except httpx2.HTTPStatusError as error:
             if (
                 error.response.status_code != 406
                 or error.request.headers.get("accept") != "application/vnd.github.diff"
@@ -191,7 +191,7 @@ def _run_claimed_review_task(
         error_code = error.code
     except LLMProviderError as error:
         error_code = error.code
-    except httpx.HTTPError:
+    except httpx2.HTTPError:
         error_code = "github_request_failed"
     except Exception:
         error_code = "review_execution_failed"

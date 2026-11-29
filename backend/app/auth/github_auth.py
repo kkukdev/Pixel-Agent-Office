@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 from dataclasses import dataclass, field
 from time import monotonic
 
-import httpx
+import httpx2
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
@@ -124,7 +124,7 @@ def github_callback(
     stage = "token_exchange"
 
     try:
-        with httpx.Client(timeout=10) as client:
+        with httpx2.Client(timeout=10) as client:
             token_response = client.post(
                 "https://github.com/login/oauth/access_token",
                 headers={"Accept": "application/json"},
@@ -156,8 +156,8 @@ def github_callback(
             )
             user_response.raise_for_status()
             user = user_response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+    except (httpx2.HTTPError, ValueError) as exc:
+        status = exc.response.status_code if isinstance(exc, httpx2.HTTPStatusError) else None
 
         logging.getLogger("uvicorn.error").warning(
             "GitHub 인증 실패 stage=%s error=%s status=%s",

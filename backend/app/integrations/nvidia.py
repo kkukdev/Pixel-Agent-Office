@@ -1,7 +1,7 @@
 import os
 from typing import Literal, TypedDict
 
-import httpx
+import httpx2
 
 
 CHAT_COMPLETIONS_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
@@ -48,15 +48,15 @@ def complete_nvidia_text(
         payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
 
     try:
-        response = httpx.post(
+        response = httpx2.post(
             CHAT_COMPLETIONS_URL,
             headers={"Authorization": f"Bearer {API_KEY}"},
             json=payload,
             timeout=30.0,
         )
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         raise LLMProviderError("timeout", "NVIDIA API 응답 시간이 초과됐습니다.") from None
-    except httpx.RequestError:
+    except httpx2.RequestError:
         raise LLMProviderError("connection", "NVIDIA API에 연결할 수 없습니다.") from None
 
     if response.status_code in (401, 403):
