@@ -14,7 +14,7 @@ type TaskSummary = {
 const filters = [
     ['all', '전체'],
     ['active', '진행 중'],
-    ['waiting_approval', '승인 대기'],
+    ['awaiting_decision', '승인·선택 대기'],
     ['completed', '완료'],
     ['failed', '실패'],
 ] as const
@@ -39,7 +39,10 @@ export function TaskList({
     const visibleTasks = state.status === 'ready'
         ? state.items.filter((task) => {
             if (filter === 'all') return true
-            if (filter === 'active') return task.status === 'queued' || task.status === 'running'
+            if (filter === 'active') return ['queued', 'running', 'planning'].includes(task.status)
+            if (filter === 'awaiting_decision') {
+                return ['waiting_approval', 'waiting_change_approval', 'waiting_change_decision'].includes(task.status)
+            }
             return task.status === filter
         })
         : []

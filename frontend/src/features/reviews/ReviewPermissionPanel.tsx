@@ -8,7 +8,7 @@ export type PendingPermissionRequest = {
     reason: string
 }
 
-export type PermissionFeedback = { status: 'saved' | 'error'; message: string }
+export type ReviewDecisionFeedback = { status: 'saved' | 'error'; message: string }
 
 type Decision = 'approved' | 'denied'
 
@@ -20,7 +20,7 @@ export function ReviewPermissionPanel({
 }: {
     taskId: string
     request: PendingPermissionRequest
-    onProcessed: (feedback: PermissionFeedback) => void
+    onProcessed: (feedback: ReviewDecisionFeedback) => void
 }) {
     const [decisionInProgress, setDecisionInProgress] = useState<Decision | null>(null)
     const [errorMessage, setErrorMessage] = useState('')
@@ -63,7 +63,7 @@ export function ReviewPermissionPanel({
     }
 
     return (
-        <section className="review-permission" aria-labelledby="review-permission-title">
+        <section className="review-decision-panel" aria-labelledby="review-permission-title">
             <h3 id="review-permission-title">임시 권한 요청</h3>
             <dl>
                 <dt>도구 행동</dt>
@@ -73,7 +73,7 @@ export function ReviewPermissionPanel({
                 <dt>요청 사유</dt>
                 <dd>{request.reason}</dd>
             </dl>
-            <div className="review-permission-actions">
+            <div className="review-decision-actions">
                 <button type="button" disabled={decisionInProgress !== null} onClick={() => void submitDecision('approved')}>
                     {decisionInProgress === 'approved' ? '승인 중…' : '승인'}
                 </button>

@@ -18,6 +18,12 @@ from app.integrations.github_app import (
 )
 from app.integrations.github_webhook import github_webhook_router
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
+from app.tasks.change_request_repository import (
+    ChangeDecision,
+    ChangeFollowUp,
+    choose_change_follow_up,
+    decide_requirement_change,
+)
 from app.tasks.permission_repository import decide_review_permission
 from app.tasks.task_repository import (
     create_review_task,
@@ -82,10 +88,22 @@ class PendingPermissionRequest(BaseModel):
     reason: str
 
 
+class RequirementChangeRequest(BaseModel):
+    request_id: UUID
+    original_requirement: str
+    proposed_change: str
+    reason: str
+    impact: str
+    alternatives: str | None
+    status: Literal["pending", "approved", "denied"]
+    follow_up: ChangeFollowUp | None
+
+
 class TaskDetail(TaskSummary):
     priority: int
     permission_mode: PermissionMode
     pending_permission_request: PendingPermissionRequest | None = None
+    change_request: RequirementChangeRequest | None = None
     result_markdown: str | None
     error_code: str | None = Field(
         description="실패 원인 코드. 저장된 오류 코드가 없으면 null.",
@@ -96,6 +114,18 @@ class TaskPermissionDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: Literal["approved", "denied"]
+
+
+class TaskChangeDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: ChangeDecision
+
+
+class TaskChangeFollowUp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    follow_up: ChangeFollowUp
 
 
 class TaskPriorityUpdate(BaseModel):
@@ -219,6 +249,7 @@ def read_task(task_id: UUID) -> TaskDetail:
 
     - 작업 결과가 아직 저장되지 않았다면 `result_markdown`은 `null`
     - 승인 대기 중이면 현재 권한 요청의 범위와 사유를 함께 반환
+    - 요구사항 변경 요청이 있으면 변경안과 사용자 결정을 함께 반환
     """
     task = get_task(str(task_id))
 
@@ -232,6 +263,18 @@ def read_task(task_id: UUID) -> TaskDetail:
             tool_action=task["permission_tool_action"],
             resource_repo_id=str(task["permission_resource_repo_id"]),
             reason=task["permission_reason"],
+        )
+
+    if task["change_request_id"] is not None:
+        detail.change_request = RequirementChangeRequest(
+            request_id=UUID(task["change_request_id"]),
+            original_requirement=task["change_original_requirement"],
+            proposed_change=task["change_proposed_change"],
+            reason=task["change_reason"],
+            impact=task["change_impact"],
+            alternatives=task["change_alternatives"],
+            status=task["change_status"],
+            follow_up=task["change_follow_up"],
         )
 
     return detail
@@ -258,6 +301,56 @@ def decide_task_permission(
 
     if not decide_review_permission(str(task_id), str(request_id), decision=request.decision):
         raise HTTPException(status_code=409, detail="현재 처리할 수 있는 권한 요청이 아닙니다.")
+
+    return Response(status_code=204)
+
+
+@tasks_router.patch(
+    "/{task_id}/change-requests/{request_id}",
+    status_code=204,
+    summary="요구사항 변경안 승인 또는 거절",
+    responses={
+        403: {"description": "변경안 결정 헤더가 없거나 올바르지 않음"},
+        409: {"description": "해당 작업에 승인 또는 거절할 변경안이 없음"},
+    },
+)
+def decide_task_change(
+    task_id: UUID,
+    request_id: UUID,
+    request: TaskChangeDecision,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> Response:
+    """이 작업의 대기 중인 변경안을 승인 또는 거절한다."""
+    if action != "task-change-decision":
+        raise HTTPException(status_code=403, detail="변경안 결정 요청을 확인할 수 없습니다.")
+
+    if not decide_requirement_change(str(task_id), str(request_id), decision=request.decision):
+        raise HTTPException(status_code=409, detail="현재 결정할 수 있는 변경안이 아닙니다.")
+
+    return Response(status_code=204)
+
+
+@tasks_router.patch(
+    "/{task_id}/change-requests/{request_id}/follow-up",
+    status_code=204,
+    summary="거절된 변경안의 후속 방향 선택",
+    responses={
+        403: {"description": "후속 방향 선택 헤더가 없거나 올바르지 않음"},
+        409: {"description": "해당 작업에 후속 방향을 선택할 변경안이 없음"},
+    },
+)
+def select_task_change_follow_up(
+    task_id: UUID,
+    request_id: UUID,
+    request: TaskChangeFollowUp,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> Response:
+    """거절된 변경안의 다음 방향을 저장한다."""
+    if action != "task-change-follow-up":
+        raise HTTPException(status_code=403, detail="후속 방향 선택 요청을 확인할 수 없습니다.")
+
+    if not choose_change_follow_up(str(task_id), str(request_id), follow_up=request.follow_up):
+        raise HTTPException(status_code=409, detail="현재 후속 방향을 선택할 수 있는 변경안이 아닙니다.")
 
     return Response(status_code=204)
 

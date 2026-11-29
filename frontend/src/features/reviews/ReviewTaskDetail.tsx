@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 
 import { statusLabels } from '../tasks/taskStatusLabels'
+import { ReviewChangePanel } from './ReviewChangePanel'
+import type { RequirementChangeRequest } from './ReviewChangePanel'
 import { ReviewPermissionPanel } from './ReviewPermissionPanel'
-import type { PendingPermissionRequest, PermissionFeedback } from './ReviewPermissionPanel'
+import type { PendingPermissionRequest, ReviewDecisionFeedback } from './ReviewPermissionPanel'
 
 
 type ReviewTask = {
@@ -11,6 +13,7 @@ type ReviewTask = {
     priority: number
     permission_mode: string
     pending_permission_request: PendingPermissionRequest | null
+    change_request: RequirementChangeRequest | null
     result_markdown: string | null
     error_code: string | null
 }
@@ -35,7 +38,7 @@ export function ReviewTaskDetail({
     const [priorityDraft, setPriorityDraft] = useState<string | null>(null)
     const [isSavingPriority, setIsSavingPriority] = useState(false)
     const [priorityFeedback, setPriorityFeedback] = useState<PriorityFeedback | null>(null)
-    const [permissionFeedback, setPermissionFeedback] = useState<PermissionFeedback | null>(null)
+    const [decisionFeedback, setDecisionFeedback] = useState<ReviewDecisionFeedback | null>(null)
 
     const priorityInput = priorityDraft ?? (detail.status === 'ready' ? String(detail.task.priority) : '')
     const priority = Number(priorityInput)
@@ -67,6 +70,7 @@ export function ReviewTaskDetail({
 
                 const task: ReviewTask = await response.json()
                 const pending = task?.pending_permission_request
+                const change = task?.change_request
                 if (
                     task?.task_id !== taskId
                     || typeof task.status !== 'string'
@@ -77,6 +81,17 @@ export function ReviewTaskDetail({
                         || typeof pending.tool_action !== 'string'
                         || typeof pending.resource_repo_id !== 'string'
                         || typeof pending.reason !== 'string'
+                    ))
+                    || (change != null && (
+                        typeof change.request_id !== 'string'
+                        || typeof change.original_requirement !== 'string'
+                        || typeof change.proposed_change !== 'string'
+                        || typeof change.reason !== 'string'
+                        || typeof change.impact !== 'string'
+                        || (change.alternatives !== null && typeof change.alternatives !== 'string')
+                        || !['pending', 'approved', 'denied'].includes(change.status)
+                        || (change.follow_up !== null
+                            && !['explore_alternatives', 'pm_replan', 'stop'].includes(change.follow_up))
                     ))
                     || (task.result_markdown !== null && typeof task.result_markdown !== 'string')
                     || (task.error_code !== null && typeof task.error_code !== 'string')
@@ -107,6 +122,11 @@ export function ReviewTaskDetail({
         setPriorityDraft(null)
         setDetail({ status: 'loading' })
         setRefreshCount((count) => count + 1)
+    }
+
+    function refreshAfterDecision(feedback: ReviewDecisionFeedback) {
+        setDecisionFeedback(feedback)
+        refreshTask()
     }
 
     async function savePriority() {
@@ -163,8 +183,8 @@ export function ReviewTaskDetail({
             {priorityFeedback && (
                 <p role={priorityFeedback.status === 'error' ? 'alert' : 'status'}>{priorityFeedback.message}</p>
             )}
-            {permissionFeedback && (
-                <p role={permissionFeedback.status === 'error' ? 'alert' : 'status'}>{permissionFeedback.message}</p>
+            {decisionFeedback && (
+                <p role={decisionFeedback.status === 'error' ? 'alert' : 'status'}>{decisionFeedback.message}</p>
             )}
             {detail.status === 'ready' && (
                 <>
@@ -176,12 +196,18 @@ export function ReviewTaskDetail({
                                 key={detail.task.pending_permission_request.request_id}
                                 taskId={taskId}
                                 request={detail.task.pending_permission_request}
-                                onProcessed={(feedback) => {
-                                    setPermissionFeedback(feedback)
-                                    refreshTask()
-                                }}
+                                onProcessed={refreshAfterDecision}
                             />
                         ) : <p role="status">현재 권한 요청을 확인할 수 없습니다.</p>
+                    )}
+                    {detail.task.change_request && (
+                        <ReviewChangePanel
+                            key={detail.task.change_request.request_id}
+                            taskId={taskId}
+                            taskStatus={detail.task.status}
+                            request={detail.task.change_request}
+                            onProcessed={refreshAfterDecision}
+                        />
                     )}
                     {detail.task.status === 'queued' && (
                         <form

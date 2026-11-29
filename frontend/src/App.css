@@ -99,27 +99,28 @@ label[for='office-seat'], .review-target-picker label {
   flex-basis: 100%;
 }
 
-.review-permission {
+.review-decision-panel {
   margin-block: 0.75rem;
   padding: 0.75rem;
   border: 1px solid #64748b;
   border-radius: 0.375rem;
 }
 
-.review-permission h3, .review-permission dl {
+.review-decision-panel h3, .review-decision-panel dl {
   margin-top: 0;
 }
 
-.review-permission dt {
+.review-decision-panel dt {
   color: #cbd5e1;
 }
 
-.review-permission dd {
+.review-decision-panel dd {
   margin: 0 0 0.5rem;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
-.review-permission-actions {
+.review-decision-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;

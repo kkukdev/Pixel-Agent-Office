@@ -454,7 +454,15 @@ def get_task(task_id: str) -> RowMapping | None:
                        pending.request_id AS permission_request_id,
                        pending.tool_action AS permission_tool_action,
                        pending.resource_repo_id AS permission_resource_repo_id,
-                       pending.reason AS permission_reason
+                       pending.reason AS permission_reason,
+                       change.request_id AS change_request_id,
+                       change.original_requirement AS change_original_requirement,
+                       change.proposed_change AS change_proposed_change,
+                       change.reason AS change_reason,
+                       change.impact AS change_impact,
+                       change.alternatives AS change_alternatives,
+                       change.status AS change_status,
+                       change.follow_up AS change_follow_up
                 FROM tasks AS t
                 LEFT JOIN permission_requests AS pending
                     ON t.status = 'waiting_approval'
@@ -464,6 +472,14 @@ def get_task(task_id: str) -> RowMapping | None:
                             AND r.resource_repo_id = t.target_repo_id
                             AND r.status = 'pending'
                         ORDER BY r.created_at, r.request_id
+                        LIMIT 1
+                    )
+                LEFT JOIN change_requests AS change
+                    ON change.request_id = (
+                        SELECT r.request_id FROM change_requests AS r
+                        WHERE r.task_id = t.task_id
+                        ORDER BY (r.status = 'pending' OR (r.status = 'denied' AND r.follow_up IS NULL)) DESC,
+                                 r.created_at DESC, r.rowid DESC
                         LIMIT 1
                     )
                 WHERE t.task_id = :task_id
