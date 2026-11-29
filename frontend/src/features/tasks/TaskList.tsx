@@ -14,6 +14,7 @@ type TaskSummary = {
 const filters = [
     ['all', '전체'],
     ['active', '진행 중'],
+    ['waiting_approval', '승인 대기'],
     ['completed', '완료'],
     ['failed', '실패'],
 ] as const

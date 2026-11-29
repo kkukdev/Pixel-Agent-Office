@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 from asyncio import sleep
 from collections.abc import AsyncIterator
@@ -18,6 +18,7 @@ from app.integrations.github_app import (
 )
 from app.integrations.github_webhook import github_webhook_router
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
+from app.tasks.permission_repository import decide_review_permission
 from app.tasks.task_repository import (
     create_review_task,
     get_task,
@@ -74,13 +75,27 @@ class TaskSummary(BaseModel):
     status: str
 
 
+class PendingPermissionRequest(BaseModel):
+    request_id: UUID
+    tool_action: str
+    resource_repo_id: str
+    reason: str
+
+
 class TaskDetail(TaskSummary):
     priority: int
     permission_mode: PermissionMode
+    pending_permission_request: PendingPermissionRequest | None = None
     result_markdown: str | None
     error_code: str | None = Field(
         description="실패 원인 코드. 저장된 오류 코드가 없으면 null.",
     )
+
+
+class TaskPermissionDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "denied"]
 
 
 class TaskPriorityUpdate(BaseModel):
@@ -203,13 +218,48 @@ def read_task(task_id: UUID) -> TaskDetail:
     작업 ID로 현재 상태와 결과를 조회
 
     - 작업 결과가 아직 저장되지 않았다면 `result_markdown`은 `null`
+    - 승인 대기 중이면 현재 권한 요청의 범위와 사유를 함께 반환
     """
     task = get_task(str(task_id))
 
     if task is None:
         raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
 
-    return TaskDetail.model_validate(task)
+    detail = TaskDetail.model_validate(task)
+    if task["permission_request_id"] is not None:
+        detail.pending_permission_request = PendingPermissionRequest(
+            request_id=UUID(task["permission_request_id"]),
+            tool_action=task["permission_tool_action"],
+            resource_repo_id=str(task["permission_resource_repo_id"]),
+            reason=task["permission_reason"],
+        )
+
+    return detail
+
+
+@tasks_router.patch(
+    "/{task_id}/permission-requests/{request_id}",
+    status_code=204,
+    summary="작업의 임시 권한 요청 결정",
+    responses={
+        403: {"description": "권한 결정 헤더가 없거나 올바르지 않음"},
+        409: {"description": "해당 작업에 결정할 수 있는 승인 요청이 없음"},
+    },
+)
+def decide_task_permission(
+    task_id: UUID,
+    request_id: UUID,
+    request: TaskPermissionDecision,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> Response:
+    """현재 작업에 속한 대기 요청을 승인 또는 거절한다."""
+    if action != "task-permission-decision":
+        raise HTTPException(status_code=403, detail="권한 결정 요청을 확인할 수 없습니다.")
+
+    if not decide_review_permission(str(task_id), str(request_id), decision=request.decision):
+        raise HTTPException(status_code=409, detail="현재 처리할 수 있는 권한 요청이 아닙니다.")
+
+    return Response(status_code=204)
 
 
 @tasks_router.patch(

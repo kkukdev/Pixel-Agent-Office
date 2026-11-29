@@ -449,10 +449,24 @@ def get_task(task_id: str) -> RowMapping | None:
     with engine.connect() as connection:
         return connection.execute(
             text("""
-                SELECT task_id, target_repo_id, status, priority, permission_mode,
-                       result_markdown, error_code
-                FROM tasks
-                WHERE task_id = :task_id
+                SELECT t.task_id, t.target_repo_id, t.status, t.priority, t.permission_mode,
+                       t.result_markdown, t.error_code,
+                       pending.request_id AS permission_request_id,
+                       pending.tool_action AS permission_tool_action,
+                       pending.resource_repo_id AS permission_resource_repo_id,
+                       pending.reason AS permission_reason
+                FROM tasks AS t
+                LEFT JOIN permission_requests AS pending
+                    ON t.status = 'waiting_approval'
+                    AND pending.request_id = (
+                        SELECT r.request_id FROM permission_requests AS r
+                        WHERE r.task_id = t.task_id
+                            AND r.resource_repo_id = t.target_repo_id
+                            AND r.status = 'pending'
+                        ORDER BY r.created_at, r.request_id
+                        LIMIT 1
+                    )
+                WHERE t.task_id = :task_id
             """),
             {
                 "task_id": task_id,

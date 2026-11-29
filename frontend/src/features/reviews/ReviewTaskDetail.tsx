@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 
 import { statusLabels } from '../tasks/taskStatusLabels'
+import { ReviewPermissionPanel } from './ReviewPermissionPanel'
+import type { PendingPermissionRequest, PermissionFeedback } from './ReviewPermissionPanel'
 
 
 type ReviewTask = {
@@ -8,6 +10,7 @@ type ReviewTask = {
     status: string
     priority: number
     permission_mode: string
+    pending_permission_request: PendingPermissionRequest | null
     result_markdown: string | null
     error_code: string | null
 }
@@ -32,6 +35,7 @@ export function ReviewTaskDetail({
     const [priorityDraft, setPriorityDraft] = useState<string | null>(null)
     const [isSavingPriority, setIsSavingPriority] = useState(false)
     const [priorityFeedback, setPriorityFeedback] = useState<PriorityFeedback | null>(null)
+    const [permissionFeedback, setPermissionFeedback] = useState<PermissionFeedback | null>(null)
 
     const priorityInput = priorityDraft ?? (detail.status === 'ready' ? String(detail.task.priority) : '')
     const priority = Number(priorityInput)
@@ -62,11 +66,18 @@ export function ReviewTaskDetail({
                 }
 
                 const task: ReviewTask = await response.json()
+                const pending = task?.pending_permission_request
                 if (
                     task?.task_id !== taskId
                     || typeof task.status !== 'string'
                     || !Number.isSafeInteger(task.priority)
                     || !['A', 'B', 'C'].includes(task.permission_mode)
+                    || (pending != null && (
+                        typeof pending.request_id !== 'string'
+                        || typeof pending.tool_action !== 'string'
+                        || typeof pending.resource_repo_id !== 'string'
+                        || typeof pending.reason !== 'string'
+                    ))
                     || (task.result_markdown !== null && typeof task.result_markdown !== 'string')
                     || (task.error_code !== null && typeof task.error_code !== 'string')
                 ) {
@@ -152,10 +163,26 @@ export function ReviewTaskDetail({
             {priorityFeedback && (
                 <p role={priorityFeedback.status === 'error' ? 'alert' : 'status'}>{priorityFeedback.message}</p>
             )}
+            {permissionFeedback && (
+                <p role={permissionFeedback.status === 'error' ? 'alert' : 'status'}>{permissionFeedback.message}</p>
+            )}
             {detail.status === 'ready' && (
                 <>
                     <p role="status">상태 {statusLabels[detail.task.status] ?? detail.task.status}</p>
                     <p>권한 모드 {detail.task.permission_mode}</p>
+                    {detail.task.status === 'waiting_approval' && (
+                        detail.task.pending_permission_request ? (
+                            <ReviewPermissionPanel
+                                key={detail.task.pending_permission_request.request_id}
+                                taskId={taskId}
+                                request={detail.task.pending_permission_request}
+                                onProcessed={(feedback) => {
+                                    setPermissionFeedback(feedback)
+                                    refreshTask()
+                                }}
+                            />
+                        ) : <p role="status">현재 권한 요청을 확인할 수 없습니다.</p>
+                    )}
                     {detail.task.status === 'queued' && (
                         <form
                             className="task-priority-form"
