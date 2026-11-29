@@ -2,6 +2,7 @@ import argparse
 import os
 
 from app.tasks.review_runner import run_next_review_task
+from app.tasks.scheduler_settings import SchedulerSettingsError
 
 
 def main() -> int:
@@ -15,7 +16,11 @@ def main() -> int:
     if not os.getenv("NVIDIA_API_KEY", "").strip():
         parser.error("NVIDIA_API_KEY를 설정해 주세요.")
 
-    result = run_next_review_task(model=args.model)
+    try:
+        result = run_next_review_task(model=args.model)
+    except SchedulerSettingsError as error:
+        parser.error(str(error))
+
     if result is None:
         print("지금 실행할 수 있는 대기 리뷰가 없습니다.")
         return 0

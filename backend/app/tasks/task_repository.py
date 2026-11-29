@@ -6,6 +6,7 @@ from sqlalchemy.engine import Connection, RowMapping
 from dataclasses import dataclass
 
 from app.database import engine
+from app.tasks.scheduler_settings import DEFAULT_MAX_CONCURRENT_TASKS
 
 
 def _insert_queued_task(connection: Connection, target_repo_id: int) -> str:
@@ -97,7 +98,6 @@ def create_review_task(target_repo_id: int, pull_number: int) -> str:
 
 
 REVIEW_LEASE_SECONDS = 3600
-MAX_CONCURRENT_TASKS = 2
 
 
 @dataclass(frozen=True)
@@ -111,16 +111,20 @@ class ClaimedReviewTask:
 def claim_review_task(
     connection: Connection,
     task_id: str,
+    *,
+    max_concurrent_tasks: int = DEFAULT_MAX_CONCURRENT_TASKS,
 ) -> ClaimedReviewTask | None:
     """
     UUID로 지정한 대기 리뷰를 점유
     """
-    return _claim_review_task(connection, task_id, ())
+    return _claim_review_task(connection, task_id, (), max_concurrent_tasks=max_concurrent_tasks)
 
 
 def claim_next_review_task(
     connection: Connection,
     allowed_repo_ids: Sequence[int],
+    *,
+    max_concurrent_tasks: int = DEFAULT_MAX_CONCURRENT_TASKS,
 ) -> ClaimedReviewTask | None:
     """
     허용된 저장소의 대기 리뷰를 우선순위와 등록 시각에 따라 한 건 점유
@@ -128,13 +132,17 @@ def claim_next_review_task(
     if not allowed_repo_ids:
         return None
 
-    return _claim_review_task(connection, None, allowed_repo_ids)
+    return _claim_review_task(
+        connection, None, allowed_repo_ids, max_concurrent_tasks=max_concurrent_tasks
+    )
 
 
 def _claim_review_task(
     connection: Connection,
     task_id: str | None,
     allowed_repo_ids: Sequence[int],
+    *,
+    max_concurrent_tasks: int,
 ) -> ClaimedReviewTask | None:
     """작업을 실행 중으로 전환하고 임대와 상태 이력을 기록한다."""
     lease_token = str(uuid4())
@@ -177,7 +185,7 @@ def _claim_review_task(
             "allowed_repo_ids": allowed_repo_ids,
             "lease_token": lease_token,
             "lease_seconds": REVIEW_LEASE_SECONDS,
-            "max_concurrent_tasks": MAX_CONCURRENT_TASKS,
+            "max_concurrent_tasks": max_concurrent_tasks,
         },
     ).mappings().one_or_none()
 

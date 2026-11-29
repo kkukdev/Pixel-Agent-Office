@@ -1,0 +1,40 @@
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+
+from app.paths import PROJECT_ROOT
+
+
+SCHEDULER_SETTINGS_PATH = PROJECT_ROOT / "config" / "scheduler.yaml"
+DEFAULT_MAX_CONCURRENT_TASKS = 2
+
+
+class SchedulerSettingsError(ValueError):
+    """스케줄러 설정을 읽거나 검증할 수 없다."""
+
+
+class SchedulerSettings(BaseModel):
+    """작업을 점유할 때 적용할 스케줄러 설정."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    max_concurrent_tasks: int = Field(default=DEFAULT_MAX_CONCURRENT_TASKS, ge=1, le=2**63 - 1)
+
+
+def load_scheduler_settings(path: Path = SCHEDULER_SETTINGS_PATH) -> SchedulerSettings:
+    """스케줄러 설정을 읽고, 설정 파일이 없으면 기본값을 반환한다."""
+    try:
+        with path.open(encoding="utf-8") as config_file:
+            data = YAML(typ="safe", pure=True).load(config_file)
+    except FileNotFoundError:
+        return SchedulerSettings()
+    except (OSError, UnicodeError, YAMLError):
+        raise SchedulerSettingsError("config/scheduler.yaml을 읽을 수 없습니다.") from None
+
+    try:
+        return SchedulerSettings.model_validate(data)
+    except ValidationError:
+        raise SchedulerSettingsError(
+            "config/scheduler.yaml의 max_concurrent_tasks에 유효한 양의 정수를 지정해 주세요."
+        ) from None

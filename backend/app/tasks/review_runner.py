@@ -9,6 +9,7 @@ from app.integrations.github_app import read_pull_request_diff, read_pull_reques
 from app.integrations.nvidia import ChatMessage, LLMProviderError, complete_nvidia_text
 from app.projects.repository_settings import load_allowed_repositories
 from app.tasks.review_batches import ReviewBatchError, build_review_batches
+from app.tasks.scheduler_settings import load_scheduler_settings
 from app.tasks.task_repository import (
     ClaimedReviewTask,
     ReviewLeaseLostError,
@@ -96,8 +97,11 @@ def run_review_task(
     """
     대기 중인 PR 리뷰 한 건을 실행하고 최종 상태를 저장
     """
+    settings = load_scheduler_settings()
     with engine.begin() as connection:
-        task = claim_review_task(connection, task_id)
+        task = claim_review_task(
+            connection, task_id, max_concurrent_tasks=settings.max_concurrent_tasks
+        )
 
     if task is None:
         return "not_claimed"
@@ -214,6 +218,7 @@ def run_next_review_task(
     """
     허용된 저장소의 다음 리뷰를 실행하고 작업 ID와 결과를 반환
     """
+    settings = load_scheduler_settings()
     project_ids_by_repo = {
         repository.repo_id: repository.project_id
         for repository in load_allowed_repositories().values()
@@ -222,7 +227,9 @@ def run_next_review_task(
     allowed_repo_ids = tuple(project_ids_by_repo)
     with engine.begin() as connection:
         requeue_expired_review_tasks(connection, allowed_repo_ids)
-        task = claim_next_review_task(connection, allowed_repo_ids)
+        task = claim_next_review_task(
+            connection, allowed_repo_ids, max_concurrent_tasks=settings.max_concurrent_tasks
+        )
 
     if task is None:
         return None
