@@ -281,6 +281,48 @@ def finish_review_task(
     return True
 
 
+def requeue_expired_review_tasks(
+    connection: Connection,
+    allowed_repo_ids: Sequence[int],
+) -> int:
+    """
+    임대가 만료된 PR 리뷰를 대기열로 돌리고 복구한 건수를 반환
+    작업 상태와 상태 변경 이력은 호출자가 연 트랜잭션에 함께 기록
+    """
+    if not allowed_repo_ids:
+        return 0
+
+    task_ids = connection.execute(
+        text("""
+            UPDATE tasks
+            SET status = 'queued',
+                lease_token = NULL,
+                lease_expires_at = NULL
+            WHERE status = 'running'
+                AND lease_expires_at <= unixepoch()
+                AND target_repo_id IN :allowed_repo_ids
+                AND EXISTS (
+                    SELECT 1
+                    FROM github_review_runs AS review
+                    WHERE review.task_id = tasks.task_id
+                )
+            RETURNING task_id
+        """).bindparams(bindparam("allowed_repo_ids", expanding=True)),
+        {"allowed_repo_ids": allowed_repo_ids},
+    ).scalars().all()
+
+    if task_ids:
+        connection.execute(
+            text("""
+                INSERT INTO task_status_history (task_id, previous_status, status)
+                VALUES (:task_id, 'running', 'queued')
+            """),
+            [{"task_id": task_id} for task_id in task_ids],
+        )
+
+    return len(task_ids)
+
+
 def get_task(task_id: str) -> RowMapping | None:
     """
     작업 ID로 현재 상태와 결과를 조회

@@ -11,6 +11,7 @@ from app.tasks.task_repository import (
     claim_next_review_task,
     claim_review_task,
     finish_review_task,
+    requeue_expired_review_tasks,
 )
 from app.tasks.review_batches import ReviewBatchError, build_review_batches
 
@@ -149,8 +150,10 @@ def run_next_review_task(
         for repository in load_allowed_repositories().values()
     }
 
+    allowed_repo_ids = tuple(project_ids_by_repo)
     with engine.begin() as connection:
-        task = claim_next_review_task(connection, tuple(project_ids_by_repo))
+        requeue_expired_review_tasks(connection, allowed_repo_ids)
+        task = claim_next_review_task(connection, allowed_repo_ids)
 
     if task is None:
         return None
