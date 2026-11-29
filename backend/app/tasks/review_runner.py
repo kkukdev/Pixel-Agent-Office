@@ -5,7 +5,13 @@ import httpx
 from app.database import engine
 from app.integrations.github_app import read_pull_request_diff, read_pull_request_files
 from app.integrations.nvidia import LLMProviderError, complete_nvidia_text
-from app.tasks.task_repository import claim_review_task, finish_review_task
+from app.projects.repository_settings import load_allowed_repositories
+from app.tasks.task_repository import (
+    ClaimedReviewTask,
+    claim_next_review_task,
+    claim_review_task,
+    finish_review_task,
+)
 from app.tasks.review_batches import ReviewBatchError, build_review_batches
 
 
@@ -44,6 +50,18 @@ def run_review_task(
     if task is None:
         return "not_claimed"
 
+    return _run_claimed_review_task(task, project_id, model=model)
+
+
+def _run_claimed_review_task(
+    task: ClaimedReviewTask,
+    project_id: str,
+    *,
+    model: str,
+) -> Literal["completed", "failed"]:
+    """
+    이미 점유한 리뷰를 실행하고 임대 토큰으로 결과를 저장
+    """
     report = None
     error_code = None
 
@@ -117,3 +135,30 @@ def run_review_task(
         raise RuntimeError("리뷰 작업의 최종 상태를 저장할 수 없습니다.")
 
     return "completed" if error_code is None else "failed"
+
+
+def run_next_review_task(
+    *,
+    model: str,
+) -> tuple[str, Literal["completed", "failed"]] | None:
+    """
+    허용된 저장소의 다음 리뷰를 실행하고 작업 ID와 결과를 반환
+    """
+    project_ids_by_repo = {
+        repository.repo_id: repository.project_id
+        for repository in load_allowed_repositories().values()
+    }
+
+    with engine.begin() as connection:
+        task = claim_next_review_task(connection, tuple(project_ids_by_repo))
+
+    if task is None:
+        return None
+
+    status = _run_claimed_review_task(
+        task,
+        project_ids_by_repo[task.target_repo_id],
+        model=model,
+    )
+
+    return task.task_id, status

@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from uuid import uuid4
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Connection, RowMapping
 from dataclasses import dataclass
 
@@ -112,8 +112,30 @@ def claim_review_task(
     task_id: str,
 ) -> ClaimedReviewTask | None:
     """
-    대기 중인 PR 리뷰를 실행 중으로 바꾸고 대상 저장소와 PR 번호를 반환
+    UUID로 지정한 대기 리뷰를 점유
     """
+    return _claim_review_task(connection, task_id, ())
+
+
+def claim_next_review_task(
+    connection: Connection,
+    allowed_repo_ids: Sequence[int],
+) -> ClaimedReviewTask | None:
+    """
+    허용된 저장소에서 가장 오래된 대기 리뷰 한 건을 점유
+    """
+    if not allowed_repo_ids:
+        return None
+
+    return _claim_review_task(connection, None, allowed_repo_ids)
+
+
+def _claim_review_task(
+    connection: Connection,
+    task_id: str | None,
+    allowed_repo_ids: Sequence[int],
+) -> ClaimedReviewTask | None:
+    """작업을 실행 중으로 전환하고 임대와 상태 이력을 기록한다."""
     lease_token = str(uuid4())
     task = connection.execute(
         text("""
@@ -121,17 +143,30 @@ def claim_review_task(
             SET status = 'running',
                 lease_token = :lease_token,
                 lease_expires_at = unixepoch() + :lease_seconds
-            WHERE task_id = :task_id
+            WHERE task_id = COALESCE(
+                :task_id,
+                (
+                    SELECT candidate.task_id
+                    FROM tasks AS candidate
+                    JOIN github_review_runs AS review
+                        ON review.task_id = candidate.task_id
+                    WHERE candidate.status = 'queued'
+                        AND candidate.target_repo_id IN :allowed_repo_ids
+                    ORDER BY candidate.created_at, candidate.task_id
+                    LIMIT 1
+                )
+            )
                 AND status = 'queued'
                 AND EXISTS (
                     SELECT 1
                     FROM github_review_runs AS r
                     WHERE r.task_id = tasks.task_id
                 )
-            RETURNING target_repo_id
-        """),
+            RETURNING task_id, target_repo_id
+        """).bindparams(bindparam("allowed_repo_ids", expanding=True)),
         {
             "task_id": task_id,
+            "allowed_repo_ids": allowed_repo_ids,
             "lease_token": lease_token,
             "lease_seconds": REVIEW_LEASE_SECONDS,
         },
@@ -140,14 +175,16 @@ def claim_review_task(
     if task is None:
         return None
 
+    task_id = task["task_id"]
+
     pull_number = connection.execute(
-        text("""
-            SELECT pull_number
-            FROM github_review_runs
-            WHERE task_id = :task_id
-        """),
-        {"task_id": task_id},
-    ).scalar_one()
+            text("""
+                SELECT pull_number
+                FROM github_review_runs
+                WHERE task_id = :task_id
+            """),
+            {"task_id": task_id},
+        ).scalar_one()
 
     connection.execute(
         text("""
