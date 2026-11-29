@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import { ReviewTaskDetail } from './ReviewTaskDetail'
+
 
 type Project = { project_id: string }
 type PullRequest = { number: number; title: string }
@@ -213,7 +215,12 @@ export function ReviewTargetPicker() {
                 </button>
             )}
 
-            {taskId && <p role="status">리뷰 요청이 접수되었습니다. 작업 ID {taskId}</p>}
+            {taskId && (
+                <>
+                    <p role="status">리뷰 요청이 접수되었습니다.</p>
+                    <ReviewTaskDetail key={taskId} taskId={taskId} />
+                </>
+            )}
             {submitError && <p role="alert">{submitError}</p>}
         </div>
     )
