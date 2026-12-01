@@ -3,11 +3,13 @@ import './App.css'
 import { useState, useEffect, useCallback } from 'react'
 
 import { GitHubAccount } from './features/auth/GitHubAccount'
+import { loadOfficeSeatAssignments } from './features/office/loadOfficeSeatAssignments'
 import { OfficeCanvas } from './features/office/OfficeCanvas'
 import { ReviewTargetPicker } from './features/reviews/ReviewTargetPicker'
 import { TaskList } from './features/tasks/TaskList'
 
 import type { OfficeControls, DeveloperSeatStatus } from './engine/world/createOfficeLayout'
+import { OFFICE_UPPER_CENTER_SEAT_ID, type OfficeSeatOption } from './engine/world/officeSeat'
 import { useTaskEvents } from './shared/api/useTaskEvents'
 
 
@@ -20,17 +22,57 @@ type DeveloperWorkload = {
 function App() {
   const [selectedSeatId, setSelectedSeatId] = useState<string | null>(null)
   const [officeControls, setOfficeControls] = useState<OfficeControls | null>(null)
+  const [configuredSeats, setConfiguredSeats] = useState<OfficeSeatOption[] | null>(null)
+  const [seatSettingsError, setSeatSettingsError] = useState('')
+  const [seatSettingsRetry, setSeatSettingsRetry] = useState(0)
   const [isGitHubConnected, setIsGitHubConnected] = useState(false)
   const [lastRegisteredTaskId, setLastRegisteredTaskId] = useState<string | null>(null)
   const [developerWorkload, setDeveloperWorkload] = useState<DeveloperWorkload | null>(null)
 
   const { connectionStatus, eventRevision } = useTaskEvents(isGitHubConnected)
-  const seatOptions = officeControls?.seatOptions ?? []
+  const seatOptions = configuredSeats ?? officeControls?.seatOptions ?? []
 
   const handleGitHubConnectionChange = useCallback((connected: boolean) => {
       setIsGitHubConnected(connected)
-      if (!connected) setLastRegisteredTaskId(null)
+      if (!connected) {
+          setLastRegisteredTaskId(null)
+          setConfiguredSeats(null)
+          setSeatSettingsError('')
+      }
   }, [])
+
+  useEffect(() => {
+      if (!officeControls) return
+
+      if (!isGitHubConnected) {
+          officeControls.applySeatAssignments(null)
+          return
+      }
+
+      const controls = officeControls
+      const controller = new AbortController()
+
+      async function loadSeatSettings() {
+          try {
+              const assignments = await loadOfficeSeatAssignments(controller.signal)
+              if (controller.signal.aborted) return
+
+              const options = controls.applySeatAssignments(assignments)
+              setConfiguredSeats(options)
+              setSelectedSeatId((current) => assignments.has(current ?? '') ? current : null)
+              setSeatSettingsError('')
+          } catch (error) {
+              if (controller.signal.aborted) return
+
+              setSeatSettingsError(
+                  error instanceof Error ? error.message : '좌석 설정을 조회하지 못했습니다.',
+              )
+          }
+      }
+
+      void loadSeatSettings()
+      return () => controller.abort()
+  }, [isGitHubConnected, officeControls, seatSettingsRetry])
 
 
   useEffect(() => {
@@ -80,7 +122,7 @@ function App() {
   }
 
   useEffect(() => {
-      officeControls?.setDeveloperStatus?.(developerStatus)
+      officeControls?.setDeveloperStatus(developerStatus)
   }, [officeControls, developerStatus])
 
   return (
@@ -102,6 +144,21 @@ function App() {
             </p>
           )}
 
+          {isGitHubConnected && seatSettingsError && (
+            <>
+              <p role="alert">{seatSettingsError} 현재 배치를 유지합니다.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSeatSettingsError('')
+                  setSeatSettingsRetry((retry) => retry + 1)
+                }}
+              >
+                좌석 설정 다시 불러오기
+              </button>
+            </>
+          )}
+
           <OfficeCanvas onSeatSelect={setSelectedSeatId} onOfficeReady={setOfficeControls} />
         </section>
 
@@ -121,7 +178,10 @@ function App() {
           </select>
           <button
             type="button"
-            disabled={!officeControls?.playMovementDemo}
+            disabled={
+              !officeControls?.playMovementDemo
+              || !seatOptions.some(({ id }) => id === OFFICE_UPPER_CENTER_SEAT_ID)
+            }
             onClick={() => officeControls?.playMovementDemo?.()}
           >
             끝자리 이동 시연

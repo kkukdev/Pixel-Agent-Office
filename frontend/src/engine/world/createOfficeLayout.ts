@@ -2,17 +2,24 @@ import { Assets, Container, Graphics, Rectangle, Texture, TilingSprite, Ticker  
 
 import { findOfficePath } from './officeNavigation'
 import { createFurnitureLayout } from './createFurnitureLayout'
-import { createOfficeCharacter } from './createOfficeCharacter'
+import { createOfficeCharacter, loadOfficeCharacterSheet } from './createOfficeCharacter'
 
-import { OFFICE_UPPER_CENTER_SEAT_ID, type OfficeFacing, type OfficeSeatOption } from './officeSeat'
+import {
+    OFFICE_CHARACTER_COUNT,
+    OFFICE_UPPER_CENTER_SEAT_ID,
+    type OfficeFacing,
+    type OfficeSeatAssignments,
+    type OfficeSeatOption,
+} from './officeSeat'
 
 
 export type DeveloperSeatStatus = 'unknown' | 'idle' | 'queued' | 'running'
 
 export interface OfficeControls {
     seatOptions: OfficeSeatOption[]
+    applySeatAssignments: (assignments: OfficeSeatAssignments | null) => OfficeSeatOption[]
     playMovementDemo: (() => void) | null
-    setDeveloperStatus: ((status: DeveloperSeatStatus) => void) | null
+    setDeveloperStatus: (status: DeveloperSeatStatus) => void
 }
 
 // 전체 오피스 맵의 크기 정의: 45칸 x 40칸, 각 칸은 16px (타일 크기)
@@ -47,28 +54,24 @@ export async function createOfficeLayout(
 
     const { container: furniture, seats, deskBounds } = furnitureLayout
 
-    let endCharacter: Awaited<ReturnType<typeof createOfficeCharacter>> | undefined
-
-    try {
-        for (const [index, seat] of seats.entries()) {
-            const character = await createOfficeCharacter(index % 6, seat.facing)
-            seat.occupantLayer.addChild(character.sprite)
-
-            character.sprite.eventMode = 'static'
-            character.sprite.cursor = 'pointer'
-            character.sprite.on(
-                'pointertap', () => onSeatSelect(seat.id)
-            )
-
-            if (seat.id === OFFICE_UPPER_CENTER_SEAT_ID) {
-                endCharacter = character
-            }
-        }
-    } catch (error) {
-        // 캐릭터 로딩에 실패하면 앞서 좌석에 붙인 캐릭터도 가구와 함께 정리
+    const characterSheets = await Promise.all(
+        Array.from({ length: OFFICE_CHARACTER_COUNT }, (_, appearance) => loadOfficeCharacterSheet(appearance)),
+    ).catch((error) => {
         furniture.destroy({ children: true })
         throw error
-    }
+    })
+
+    const characters = new Map(seats.map((seat, index) => {
+        const defaultSheet = characterSheets[index % OFFICE_CHARACTER_COUNT]
+        const character = createOfficeCharacter(defaultSheet, seat.facing)
+        seat.occupantLayer.addChild(character.sprite)
+
+        character.sprite.eventMode = 'static'
+        character.sprite.cursor = 'pointer'
+        character.sprite.on('pointertap', () => onSeatSelect(seat.id))
+
+        return [seat.id, { seat, character, defaultSheet }]
+    }))
 
     // 픽셀 필터 설정
     for (const texture of [floorTexture, wallAtlas, plainFloor, gridFloor, checkFloor]) {
@@ -201,40 +204,71 @@ export async function createOfficeLayout(
     // 공용 바닥 위에 방별 바닥을 깔고, 바닥 경계가 벽 아래에 오도록 벽을 마지막에 추가
     office.addChild(floor, roomFloors, furniture, wallFaces, wallEdges, movingCharacters)
 
-    const developerSeat = seats.find((seat) => seat.id === 'office-lower-row-1-left')
     const statusColors = {
         idle: 0x94a3b8,
         queued: 0xfbbf24,
         running: 0x4ade80,
     }
 
-    let setDeveloperStatus: OfficeControls['setDeveloperStatus'] = null
+    const defaultDeveloperSeatId = 'office-lower-row-1-left'
+    const badge = new Graphics({ eventMode: 'none' })
 
-    if (developerSeat) {
-        const badge = new Graphics()
-        badge.eventMode = 'none'
-        developerSeat.occupantLayer.addChild(badge)
+    function setDeveloperStatus(status: DeveloperSeatStatus) {
+        badge.clear()
+        if (status === 'unknown') return
 
-        setDeveloperStatus = (status) => {
-            badge.clear()
-            if (status === 'unknown') return
-
-            badge.rect(3, -7, 10, 9).fill(0x0f172a)
-            badge.rect(5, -5, 6, 5).fill(statusColors[status])
-        }
+        badge.rect(3, -7, 10, 9).fill(0x0f172a)
+        badge.rect(5, -5, 6, 5).fill(statusColors[status])
     }
 
-    const endSeat = seats.find((seat) => seat.id === OFFICE_UPPER_CENTER_SEAT_ID)
+    office.once('destroyed', () => {
+        if (!badge.destroyed) badge.destroy()
+    })
+
+    function applySeatAssignments(assignments: OfficeSeatAssignments | null): OfficeSeatOption[] {
+        // 전체 배정을 먼저 확인해서 잘못된 응답이 기존 장면을 일부만 바꾸지 않게 한다.
+        for (const [seatId, assignment] of assignments ?? []) {
+            if (!characters.has(seatId) || !characterSheets[assignment.appearance]) {
+                throw new Error('오피스에 적용할 수 없는 좌석 설정입니다.')
+            }
+        }
+
+        const seatOptions: OfficeSeatOption[] = []
+        for (const [id, { seat, character, defaultSheet }] of characters) {
+            const assignment = assignments?.get(id)
+            const isOccupied = assignments === null || assignment !== undefined
+
+            character.sprite.visible = isOccupied
+            character.sprite.eventMode = isOccupied ? 'static' : 'none'
+            if (!isOccupied) continue
+
+            character.setSheet(assignment ? characterSheets[assignment.appearance] : defaultSheet)
+            const label = assignment ? `${assignment.roleLabel} · ${seat.label}` : seat.label
+            seatOptions.push({ id, label })
+        }
+
+        const developerSeatId = assignments === null
+            ? defaultDeveloperSeatId
+            : [...assignments].find(([, assignment]) => assignment.roleId === 'developer')?.[0]
+        const badgeLayer = developerSeatId && characters.get(developerSeatId)?.seat.occupantLayer
+
+        if (badgeLayer) badgeLayer.addChild(badge)
+        else badge.removeFromParent()
+
+        return seatOptions
+    }
+
+    const endSeat = characters.get(OFFICE_UPPER_CENTER_SEAT_ID)
 
     let playMovementDemo: OfficeControls['playMovementDemo'] = null
 
-    if (endCharacter && endSeat) {
-        const { sprite: character, setPose } = endCharacter
-        const { occupantLayer, facing: seatedFacing } = endSeat
+    if (endSeat) {
+        const { sprite: character, setPose } = endSeat.character
+        const { occupantLayer, facing: seatedFacing } = endSeat.seat
         let isMoving = false
 
         playMovementDemo = () => {
-            if (isMoving) return
+            if (isMoving || !character.visible) return
 
             const returningToSeat = character.parent === movingCharacters
             const seatPosition = movingCharacters.toLocal({ x: 0, y: 0 }, occupantLayer)
@@ -347,7 +381,8 @@ export async function createOfficeLayout(
 
     return {
         office,
-        seatOptions: seats.map(({ id, label }) => ({ id, label })),
+        seatOptions: applySeatAssignments(null),
+        applySeatAssignments,
         playMovementDemo,
         setDeveloperStatus,
     }

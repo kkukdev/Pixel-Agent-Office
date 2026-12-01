@@ -3,12 +3,16 @@ import { Assets, Rectangle, Sprite, Texture } from 'pixi.js'
 import type { OfficeFacing } from './officeSeat'
 
 
-export async function createOfficeCharacter(appearance: number, facing: OfficeFacing) {
+export async function loadOfficeCharacterSheet(appearance: number) {
     const sheet = await Assets.load<Texture>(
         `${import.meta.env.BASE_URL}assets/characters/char_${appearance}.png`,
     )
     sheet.source.scaleMode = 'nearest'
+    return sheet
+}
 
+
+export function createOfficeCharacter(sheet: Texture, facing: OfficeFacing) {
     const frameY: Record<OfficeFacing, number> = {
         down: 0,
         up: 32,
@@ -42,5 +46,12 @@ export async function createOfficeCharacter(appearance: number, facing: OfficeFa
     setPose(facing)
     sprite.once('destroyed', () => frame.destroy())
 
-    return { sprite, setPose }
+    function setSheet(nextSheet: Texture) {
+        if (frame.source === nextSheet.source) return
+
+        frame.source = nextSheet.source
+        frame.update()
+    }
+
+    return { sprite, setPose, setSheet }
 }

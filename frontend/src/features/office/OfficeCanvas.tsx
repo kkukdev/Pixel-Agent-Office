@@ -53,7 +53,7 @@ export function OfficeCanvas({
 
                 initialized = true
 
-                const { office, seatOptions, playMovementDemo, setDeveloperStatus } =
+                const { office, seatOptions, applySeatAssignments, playMovementDemo, setDeveloperStatus } =
                     await createOfficeLayout(app.ticker, (seatId) => {
                         if (!viewport?.didDrag()) onSeatSelect(seatId)
                     })
@@ -71,16 +71,21 @@ export function OfficeCanvas({
                 app.render()
                 onOfficeReady({
                     seatOptions,
+                    applySeatAssignments: (assignments) => {
+                        if (disposed) return seatOptions
+
+                        const options = applySeatAssignments(assignments)
+                        app.render()
+                        return options
+                    },
                     playMovementDemo: playMovementDemo && (() => {
                         if (!disposed) playMovementDemo()
                     }),
-                setDeveloperStatus: setDeveloperStatus
-                    ? (status) => {
+                    setDeveloperStatus: (status) => {
                         if (disposed) return
                         setDeveloperStatus(status)
                         app.render()
-                    }
-                    : null,
+                    },
                 })
             } catch (error) {
                 if (disposed) return
