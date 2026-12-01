@@ -27,6 +27,7 @@ from app.tasks.change_request_repository import (
     decide_requirement_change,
 )
 from app.tasks.permission_repository import decide_review_permission
+from app.tasks.plan_repository import PlannedTask, TaskPlanRequest, read_task_plan, save_task_plan
 from app.tasks.task_repository import (
     CommandRoutingMode,
     create_command_task,
@@ -326,6 +327,53 @@ def read_task(task_id: UUID) -> TaskDetail:
         )
 
     return detail
+
+
+@tasks_router.get(
+    "/{task_id}/plan",
+    summary="PM 작업 계획 조회",
+    responses={404: {"description": "PM 작업을 찾을 수 없음"}},
+)
+def read_command_plan(task_id: UUID) -> list[PlannedTask]:
+    """부모 PM 작업 아래의 담당 역할, 초기 또는 현재 상태, 선행 작업을 반환한다."""
+    plan = read_task_plan(str(task_id))
+    if plan is None:
+        raise HTTPException(status_code=404, detail="PM 작업을 찾을 수 없습니다.")
+    return plan
+
+
+@tasks_router.post(
+    "/{task_id}/plan",
+    status_code=201,
+    summary="PM 작업 계획 등록",
+    responses={
+        403: {"description": "계획 등록 요청을 확인할 수 없음"},
+        409: {"description": "계획을 등록할 수 있는 대기 중인 PM 작업이 아님"},
+        422: {"description": "단계 또는 선행 조건이 유효하지 않음"},
+        503: {"description": "에이전트 설정을 확인할 수 없음"},
+    },
+)
+def register_command_plan(
+    task_id: UUID,
+    request: TaskPlanRequest,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> list[PlannedTask]:
+    """검증된 계획을 하위 작업으로 저장하고 부모를 하위 작업 대기로 전환한다."""
+    if action != "task-plan-create":
+        raise HTTPException(status_code=403, detail="계획 등록 요청을 확인할 수 없습니다.")
+
+    try:
+        role_ids = {role.role_id for role in load_agent_settings().roles}
+    except AgentSettingsError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    if any(step.role_id not in role_ids for step in request.steps):
+        raise HTTPException(status_code=422, detail="오피스에 설정된 에이전트 역할을 지정해 주세요.")
+
+    plan = save_task_plan(str(task_id), request)
+    if plan is None:
+        raise HTTPException(status_code=409, detail="계획을 등록할 수 있는 대기 중인 PM 작업이 아닙니다.")
+    return plan
 
 
 @tasks_router.patch(

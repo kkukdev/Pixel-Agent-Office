@@ -13,40 +13,47 @@ from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
 CommandRoutingMode = Literal["direct", "orchestrated"]
+InitialTaskStatus = Literal["queued", "waiting_dependencies"]
 
 
-def _insert_queued_task(
+def _insert_task(
     connection: Connection,
     target_repo_id: int | None,
     *,
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+    parent_task_id: str | None = None,
+    status: InitialTaskStatus = "queued",
 ) -> str:
     """
     열려 있는 트랜잭션에 작업과 최초 상태 이력을 추가
     """
     task_id = str(uuid4())
 
-    # DB가 설정한 초기 상태를 가져와 이력에도 같은 값을 기록
-    initial_status = connection.execute(
+    connection.execute(
         text("""
             INSERT INTO tasks (
                 task_id,
+                parent_task_id,
                 target_repo_id,
-                permission_mode
+                permission_mode,
+                status
             )
             VALUES (
                 :task_id,
+                :parent_task_id,
                 :target_repo_id,
-                :permission_mode
+                :permission_mode,
+                :status
             )
-            RETURNING status
         """),
         {
             "task_id": task_id,
+            "parent_task_id": parent_task_id,
             "target_repo_id": target_repo_id,
             "permission_mode": permission_mode,
+            "status": status,
         },
-    ).scalar_one()
+    )
 
     connection.execute(
         text("""
@@ -63,7 +70,7 @@ def _insert_queued_task(
         """),
         {
             "task_id": task_id,
-            "status": initial_status,
+            "status": status,
         },
     )
 
@@ -79,7 +86,7 @@ def create_task(target_repo_id: int) -> str:
     - 두 행을 저장한 뒤 새 작업 ID를 반환
     """
     with engine.begin() as connection:
-        task_id = _insert_queued_task(connection, target_repo_id)
+        task_id = _insert_task(connection, target_repo_id)
 
     return task_id
 
@@ -94,7 +101,7 @@ def create_review_task(
     작업, 최초 상태 이력, 리뷰 대상 PR을 한 트랜잭션에 저장
     """
     with engine.begin() as connection:
-        task_id = _insert_queued_task(connection, target_repo_id, permission_mode=permission_mode)
+        task_id = _insert_task(connection, target_repo_id, permission_mode=permission_mode)
 
         connection.execute(
             text("""
@@ -126,19 +133,47 @@ def create_command_task(
 ) -> str:
     """명령, 대기 작업, 최초 상태 이력을 한 트랜잭션에 저장한다."""
     with engine.begin() as connection:
-        task_id = _insert_queued_task(connection, target_repo_id, permission_mode=permission_mode)
-        connection.execute(
-            text("""
-                INSERT INTO task_commands (task_id, role_id, routing_mode, instruction)
-                VALUES (:task_id, :role_id, :routing_mode, :instruction)
-            """),
-            {
-                "task_id": task_id,
-                "role_id": role_id,
-                "routing_mode": routing_mode,
-                "instruction": instruction,
-            },
+        return insert_command_task(
+            connection,
+            role_id=role_id,
+            routing_mode=routing_mode,
+            instruction=instruction,
+            target_repo_id=target_repo_id,
+            permission_mode=permission_mode,
         )
+
+
+def insert_command_task(
+    connection: Connection,
+    *,
+    role_id: str,
+    routing_mode: CommandRoutingMode,
+    instruction: str,
+    target_repo_id: int | None,
+    permission_mode: PermissionMode,
+    parent_task_id: str | None = None,
+    status: InitialTaskStatus = "queued",
+) -> str:
+    """호출자가 연 트랜잭션에 독립 명령이나 계획의 하위 작업을 추가한다."""
+    task_id = _insert_task(
+        connection,
+        target_repo_id,
+        permission_mode=permission_mode,
+        parent_task_id=parent_task_id,
+        status=status,
+    )
+    connection.execute(
+        text("""
+            INSERT INTO task_commands (task_id, role_id, routing_mode, instruction)
+            VALUES (:task_id, :role_id, :routing_mode, :instruction)
+        """),
+        {
+            "task_id": task_id,
+            "role_id": role_id,
+            "routing_mode": routing_mode,
+            "instruction": instruction,
+        },
+    )
     return task_id
 
 

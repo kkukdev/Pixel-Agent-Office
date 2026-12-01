@@ -5,6 +5,8 @@ export const statusLabels: Record<string, string> = {
     waiting_change_approval: '변경안 승인 대기',
     waiting_change_decision: '후속 선택 대기',
     planning: '계획 대기',
+    waiting_children: '하위 작업 대기',
+    waiting_dependencies: '선행 작업 대기',
     blocked: '차단됨',
     cancelled: '취소됨',
     completed: '완료',

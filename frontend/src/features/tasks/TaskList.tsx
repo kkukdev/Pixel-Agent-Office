@@ -39,7 +39,10 @@ export function TaskList({
     const visibleTasks = state.status === 'ready'
         ? state.items.filter((task) => {
             if (filter === 'all') return true
-            if (filter === 'active') return ['queued', 'running', 'planning'].includes(task.status)
+            if (filter === 'active') {
+                return ['queued', 'running', 'planning', 'waiting_children', 'waiting_dependencies']
+                    .includes(task.status)
+            }
             if (filter === 'awaiting_decision') {
                 return ['waiting_approval', 'waiting_change_approval', 'waiting_change_decision'].includes(task.status)
             }
