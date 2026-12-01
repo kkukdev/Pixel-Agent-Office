@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.agent_settings import AgentSettings, AgentSettingsError, load_agent_settings
 from app.auth.github_auth import GitHubSession, github_auth_router, require_github_session
 from app.integrations.github_app import (
     PullRequestSummary,
@@ -160,6 +161,23 @@ def health_check() -> dict[str, str]:
 def read_developer_status() -> DeveloperReviewStatus:
     queued, running = count_active_reviews()
     return DeveloperReviewStatus(queued=queued, running=running)
+
+
+@app.get(
+    "/api/office/agents",
+    dependencies=[Depends(require_github_session)],
+    summary="에이전트 역할과 좌석 설정 조회",
+    responses={
+        401: {"description": "GitHub 세션이 없거나 유효하지 않음"},
+        503: {"description": "에이전트 설정을 읽거나 검증할 수 없음"},
+    },
+)
+def read_office_agents() -> AgentSettings:
+    """오피스 화면에 표시할 역할과 좌석 배치를 반환한다."""
+    try:
+        return load_agent_settings()
+    except AgentSettingsError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 @app.get(

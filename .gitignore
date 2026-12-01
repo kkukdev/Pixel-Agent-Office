@@ -25,6 +25,7 @@ AGENTS.md
 /backups/
 /config/repos.yaml
 /config/scheduler.yaml
+/config/agents.yaml
 /compose.override.yaml
 /compose.override.yml
 *.log

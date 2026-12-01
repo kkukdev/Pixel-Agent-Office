@@ -4,7 +4,7 @@ import { findOfficePath } from './officeNavigation'
 import { createFurnitureLayout } from './createFurnitureLayout'
 import { createOfficeCharacter } from './createOfficeCharacter'
 
-import type { OfficeFacing, OfficeSeatOption } from './officeSeat'
+import { OFFICE_UPPER_CENTER_SEAT_ID, type OfficeFacing, type OfficeSeatOption } from './officeSeat'
 
 
 export type DeveloperSeatStatus = 'unknown' | 'idle' | 'queued' | 'running'
@@ -24,7 +24,7 @@ export const OFFICE_MAP_SIZE = {
 
 /**
  * 바닥, 벽, 가구를 배치하고 좌석에 캐릭터를 연결해 오피스 장면을 생성
- * 중앙 위쪽 끝 좌석 캐릭터에는 좌석과 통로를 왕복하는 클릭 동작 연결
+ * 중앙 위쪽 맨 위 가운데 좌석의 캐릭터에는 좌석과 통로를 왕복하는 동작 연결
  *
  * @param ticker    캐릭터가 이동하는 동안 위치와 걷기 프레임을 갱신하는 ticker
  *
@@ -60,7 +60,7 @@ export async function createOfficeLayout(
                 'pointertap', () => onSeatSelect(seat.id)
             )
 
-            if (seat.id === 'central-upper-end') {
+            if (seat.id === OFFICE_UPPER_CENTER_SEAT_ID) {
                 endCharacter = character
             }
         }
@@ -201,7 +201,7 @@ export async function createOfficeLayout(
     // 공용 바닥 위에 방별 바닥을 깔고, 바닥 경계가 벽 아래에 오도록 벽을 마지막에 추가
     office.addChild(floor, roomFloors, furniture, wallFaces, wallEdges, movingCharacters)
 
-    const developerSeat = seats.find((seat) => seat.id === 'central-lower-1-left')
+    const developerSeat = seats.find((seat) => seat.id === 'office-lower-row-1-left')
     const statusColors = {
         idle: 0x94a3b8,
         queued: 0xfbbf24,
@@ -224,7 +224,7 @@ export async function createOfficeLayout(
         }
     }
 
-    const endSeat = seats.find((seat) => seat.id === 'central-upper-end')
+    const endSeat = seats.find((seat) => seat.id === OFFICE_UPPER_CENTER_SEAT_ID)
 
     let playMovementDemo: OfficeControls['playMovementDemo'] = null
 
