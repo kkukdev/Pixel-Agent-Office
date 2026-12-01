@@ -1,0 +1,45 @@
+import argparse
+import os
+import sys
+from functools import partial
+
+from app.agent_settings import AgentSettingsError
+from app.tasks.command_runner import run_next_command_task
+from app.tasks.scheduler_settings import SchedulerSettingsError
+from app.tasks.task_leases import TaskLeaseLostError
+from app.tasks.worker_loop import watch_tasks
+
+
+def main() -> int:
+    """지정한 역할의 명령을 한 번 또는 계속 실행한다."""
+    parser = argparse.ArgumentParser(description="대기 중인 역할 명령 실행")
+    parser.add_argument("--role", required=True, help="실행할 역할 ID (예: researcher)")
+    parser.add_argument("--model", required=True, help="명령에 사용할 NVIDIA 모델 ID")
+    parser.add_argument("--watch", action="store_true", help="종료 요청까지 대기열을 계속 확인")
+    args = parser.parse_args()
+
+    if not os.getenv("NVIDIA_API_KEY", "").strip():
+        parser.error("NVIDIA_API_KEY를 설정해 주세요.")
+
+    run_next = partial(run_next_command_task, role_id=args.role, model=args.model)
+    try:
+        if args.watch:
+            return watch_tasks(f"{args.role} 명령", run_next)
+        result = run_next()
+    except (AgentSettingsError, SchedulerSettingsError) as error:
+        parser.error(str(error))
+    except TaskLeaseLostError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+
+    if result is None:
+        print("지금 실행할 수 있는 대기 명령이 없습니다.")
+        return 0
+
+    task_id, status = result
+    print(f"{task_id} {status}")
+    return 0 if status == "completed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

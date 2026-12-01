@@ -7,8 +7,8 @@ from sqlalchemy.engine import Connection, RowMapping
 from dataclasses import dataclass
 
 from app.database import engine
-from app.tasks.permission_repository import expire_task_grants
 from app.tasks.scheduler_settings import DEFAULT_MAX_CONCURRENT_TASKS
+from app.tasks.task_leases import RUN_SLOT_AVAILABLE, TASK_LEASE_SECONDS, TaskLeaseLostError, finish_task_lease
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
@@ -177,7 +177,7 @@ def insert_command_task(
     return task_id
 
 
-REVIEW_LEASE_SECONDS = 3600
+REVIEW_LEASE_SECONDS = TASK_LEASE_SECONDS
 
 
 @dataclass(frozen=True)
@@ -251,7 +251,7 @@ def _claim_review_task(
     """전역·역할·모델 한도를 같은 UPDATE에서 확인하고 실행 임대를 기록한다."""
     lease_token = str(uuid4())
     task = connection.execute(
-        text("""
+        text(f"""
             UPDATE tasks
             SET status = 'running',
                 lease_token = :lease_token,
@@ -271,24 +271,7 @@ def _claim_review_task(
                 )
             )
                 AND status = 'queued'
-                AND (
-                    -- 현재 PR 리뷰는 Developer 역할로 실행된다.
-                    -- 모델 정보가 없는 기존 리뷰 임대도 해당 모델의 실행 수에 포함한다.
-                    SELECT COUNT(*) < :max_concurrent_tasks
-                        AND COUNT(active_review.task_id)
-                            < COALESCE(:max_role_parallel_runs, :max_concurrent_tasks)
-                        AND COUNT(CASE
-                            WHEN active_review.task_id IS NOT NULL
-                                AND (active_task.lease_model = :model OR active_task.lease_model IS NULL)
-                            THEN 1
-                        END) < COALESCE(:max_model_parallel_runs, :max_concurrent_tasks)
-                    FROM tasks AS active_task
-                    LEFT JOIN github_review_runs AS active_review
-                        ON active_review.task_id = active_task.task_id
-                    WHERE active_task.status = 'running'
-                        AND active_task.lease_token IS NOT NULL
-                        AND active_task.lease_expires_at > unixepoch()
-                )
+                AND ({RUN_SLOT_AVAILABLE})
                 AND EXISTS (
                     SELECT 1
                     FROM github_review_runs AS r
@@ -302,6 +285,7 @@ def _claim_review_task(
             "lease_token": lease_token,
             "lease_seconds": REVIEW_LEASE_SECONDS,
             "max_concurrent_tasks": max_concurrent_tasks,
+            "role_id": "developer",
             "max_role_parallel_runs": max_role_parallel_runs,
             "model": model,
             "max_model_parallel_runs": max_model_parallel_runs,
@@ -360,64 +344,14 @@ def finish_review_task(
     """
     실행 중인 PR 리뷰의 최종 상태와 이력을 저장
     """
-    if (result_markdown is None) == (error_code is None):
-        raise ValueError("리뷰 결과와 오류 코드 중 하나만 지정해야 합니다.")
-
-    status = "completed" if error_code is None else "failed"
-
-    updated_task_id = connection.execute(
-        text("""
-            UPDATE tasks
-            SET status = :status,
-                result_markdown = :result_markdown,
-                lease_token = NULL,
-                lease_expires_at = NULL,
-                lease_model = NULL,
-                error_code = :error_code
-            WHERE task_id = :task_id
-                AND status = 'running'
-                AND lease_token = :lease_token
-                AND lease_expires_at > unixepoch()
-                AND EXISTS (
-                    SELECT 1
-                    FROM github_review_runs AS r
-                    WHERE r.task_id = tasks.task_id
-                )
-            RETURNING task_id
-        """),
-        {
-            "task_id": task_id,
-            "status": status,
-            "result_markdown": result_markdown,
-            "lease_token": lease_token,
-            "error_code": error_code,
-        },
-    ).scalar_one_or_none()
-
-    if updated_task_id is None:
-        return False
-
-    expire_task_grants(connection, task_id)
-    connection.execute(
-        text("""
-            INSERT INTO task_status_history (
-                task_id,
-                previous_status,
-                status
-            )
-            VALUES (
-                :task_id,
-                'running',
-                :status
-            )
-        """),
-        {
-            "task_id": task_id,
-            "status": status,
-        },
+    return finish_task_lease(
+        connection,
+        task_id,
+        lease_token=lease_token,
+        task_kind="review",
+        result_markdown=result_markdown,
+        error_code=error_code,
     )
-
-    return True
 
 
 def requeue_expired_review_tasks(
@@ -463,7 +397,7 @@ def requeue_expired_review_tasks(
     return len(task_ids)
 
 
-class ReviewLeaseLostError(RuntimeError):
+class ReviewLeaseLostError(TaskLeaseLostError):
     """리뷰의 실행 임대가 만료됐거나 다른 워커로 넘어갔다."""
 
 

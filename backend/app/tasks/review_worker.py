@@ -1,51 +1,10 @@
 import argparse
 import os
-import signal
-import sys
-from time import sleep
-from types import FrameType
 
 from app.agent_settings import AgentSettingsError
 from app.tasks.review_runner import run_next_review_task
 from app.tasks.scheduler_settings import SchedulerSettingsError
-from app.tasks.task_repository import ReviewLeaseLostError
-
-
-POLL_INTERVAL_SECONDS = 2
-
-
-def _watch_reviews(model: str) -> int:
-    """대기 리뷰를 차례로 처리하고 현재 리뷰를 마친 뒤 종료한다."""
-    stop_requested = False
-
-    def request_stop(_signum: int, _frame: FrameType | None) -> None:
-        nonlocal stop_requested
-        stop_requested = True
-
-    previous_sigint = signal.signal(signal.SIGINT, request_stop)
-    previous_sigterm = signal.signal(signal.SIGTERM, request_stop)
-    try:
-        print("PR 리뷰 워커를 시작했습니다. Ctrl+C로 종료할 수 있습니다.", flush=True)
-        while not stop_requested:
-            try:
-                result = run_next_review_task(model=model)
-            except ReviewLeaseLostError as error:
-                print(str(error), file=sys.stderr, flush=True)
-                continue
-
-            if result is None:
-                if not stop_requested:
-                    sleep(POLL_INTERVAL_SECONDS)
-                continue
-
-            task_id, status = result
-            print(f"{task_id} {status}", flush=True)
-    finally:
-        signal.signal(signal.SIGTERM, previous_sigterm)
-        signal.signal(signal.SIGINT, previous_sigint)
-
-    print("PR 리뷰 워커를 종료했습니다.", flush=True)
-    return 0
+from app.tasks.worker_loop import watch_tasks
 
 
 def main() -> int:
@@ -62,7 +21,7 @@ def main() -> int:
 
     try:
         if args.watch:
-            return _watch_reviews(args.model)
+            return watch_tasks("PR 리뷰", lambda: run_next_review_task(model=args.model))
         result = run_next_review_task(model=args.model)
     except (AgentSettingsError, SchedulerSettingsError) as error:
         parser.error(str(error))
