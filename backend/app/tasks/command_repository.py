@@ -6,6 +6,7 @@ from sqlalchemy.engine import Connection
 
 from app.tasks.task_history import record_task_status_change
 from app.tasks.task_leases import RUN_SLOT_AVAILABLE, TASK_LEASE_SECONDS
+from app.tasks.task_repository import CommandRoutingMode
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,8 @@ class ClaimedCommandTask:
     task_id: str
     lease_token: str
     instruction: str
+    routing_mode: CommandRoutingMode
+    parent_task_id: str | None
 
 
 def claim_next_command_task(
@@ -24,7 +27,7 @@ def claim_next_command_task(
     max_role_parallel_runs: int,
     max_model_parallel_runs: int | None,
 ) -> ClaimedCommandTask | None:
-    """지정한 역할에 속한 독립 명령을 공통 실행 한도 안에서 한 건 점유한다."""
+    """지정한 역할의 실행 가능한 명령을 공통 실행 한도 안에서 한 건 점유한다."""
     lease_token = str(uuid4())
     row = connection.execute(
         text(f"""
@@ -38,17 +41,23 @@ def claim_next_command_task(
                 FROM tasks AS candidate
                 JOIN task_commands AS command ON command.task_id = candidate.task_id
                 WHERE candidate.status = 'queued'
-                    AND candidate.parent_task_id IS NULL
-                    AND command.routing_mode = 'direct'
                     AND command.role_id = :role_id
+                    AND (candidate.parent_task_id IS NULL OR EXISTS (
+                        SELECT 1 FROM tasks AS parent
+                        WHERE parent.task_id = candidate.parent_task_id AND parent.status = 'waiting_children'
+                    ))
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM task_dependencies AS dependency
+                        JOIN tasks AS prerequisite ON prerequisite.task_id = dependency.prerequisite_task_id
+                        WHERE dependency.task_id = candidate.task_id AND prerequisite.status != 'completed'
+                    )
                 ORDER BY candidate.priority DESC, candidate.created_at, candidate.task_id
                 LIMIT 1
             )
                 AND status = 'queued'
                 AND ({RUN_SLOT_AVAILABLE})
-            RETURNING task_id, (
-                SELECT instruction FROM task_commands WHERE task_id = tasks.task_id
-            ) AS instruction
+            RETURNING task_id, parent_task_id
         """),
         {
             "lease_token": lease_token,
@@ -63,16 +72,22 @@ def claim_next_command_task(
     if row is None:
         return None
 
+    command = connection.execute(
+        text("SELECT instruction, routing_mode FROM task_commands WHERE task_id = :task_id"),
+        {"task_id": row["task_id"]},
+    ).mappings().one()
     record_task_status_change(connection, row["task_id"], "queued", "running")
     return ClaimedCommandTask(
         task_id=row["task_id"],
         lease_token=lease_token,
-        instruction=row["instruction"],
+        instruction=command["instruction"],
+        routing_mode=command["routing_mode"],
+        parent_task_id=row["parent_task_id"],
     )
 
 
 def requeue_expired_command_tasks(connection: Connection, role_id: str) -> None:
-    """지정한 역할의 만료된 독립 명령을 대기열로 되돌린다."""
+    """지정한 역할의 만료된 명령을 대기열로 되돌린다."""
     task_ids = connection.execute(
         text("""
             UPDATE tasks
@@ -82,10 +97,9 @@ def requeue_expired_command_tasks(connection: Connection, role_id: str) -> None:
                 lease_model = NULL
             WHERE status = 'running'
                 AND lease_expires_at <= unixepoch()
-                AND parent_task_id IS NULL
                 AND EXISTS (
                     SELECT 1 FROM task_commands
-                    WHERE task_id = tasks.task_id AND routing_mode = 'direct' AND role_id = :role_id
+                    WHERE task_id = tasks.task_id AND role_id = :role_id
                 )
             RETURNING task_id
         """),
@@ -93,3 +107,19 @@ def requeue_expired_command_tasks(connection: Connection, role_id: str) -> None:
     ).scalars().all()
     for task_id in task_ids:
         record_task_status_change(connection, task_id, "running", "queued")
+
+
+def read_prerequisite_results(connection: Connection, task_id: str) -> list[str]:
+    """완료된 선행 단계의 결과를 후속 작업에 전달할 순서대로 읽는다."""
+    return list(connection.execute(
+        text("""
+            SELECT prerequisite.result_markdown
+            FROM task_dependencies AS dependency
+            JOIN tasks AS prerequisite ON prerequisite.task_id = dependency.prerequisite_task_id
+            WHERE dependency.task_id = :task_id
+                AND prerequisite.status = 'completed'
+                AND prerequisite.result_markdown IS NOT NULL
+            ORDER BY prerequisite.rowid
+        """),
+        {"task_id": task_id},
+    ).scalars())

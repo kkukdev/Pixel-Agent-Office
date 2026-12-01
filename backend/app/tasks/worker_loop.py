@@ -3,7 +3,6 @@ import sys
 from collections.abc import Callable
 from time import sleep
 from types import FrameType
-from typing import Literal
 
 from app.tasks.task_leases import TaskLeaseLostError
 
@@ -13,7 +12,7 @@ POLL_INTERVAL_SECONDS = 2
 
 def watch_tasks(
     label: str,
-    run_next: Callable[[], tuple[str, Literal["completed", "failed"]] | None],
+    run_next: Callable[[], tuple[str, str] | None],
 ) -> int:
     """대기 작업을 계속 확인하고 종료 요청이 오면 진행 중인 작업을 마친다."""
     stop_requested = False

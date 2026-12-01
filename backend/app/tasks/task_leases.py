@@ -39,7 +39,7 @@ def finish_task_lease(
     task_id: str,
     *,
     lease_token: str,
-    task_kind: Literal["review", "direct"],
+    task_kind: Literal["review", "direct", "orchestrated"],
     result_markdown: str | None,
     error_code: str | None,
 ) -> bool:
@@ -65,10 +65,10 @@ def finish_task_lease(
                     (:task_kind = 'review' AND EXISTS (
                         SELECT 1 FROM github_review_runs WHERE task_id = tasks.task_id
                     ))
-                    OR (:task_kind = 'direct' AND EXISTS (
+                    OR EXISTS (
                         SELECT 1 FROM task_commands
-                        WHERE task_id = tasks.task_id AND routing_mode = 'direct'
-                    ))
+                        WHERE task_id = tasks.task_id AND routing_mode = :task_kind
+                    )
                 )
             RETURNING task_id
         """),

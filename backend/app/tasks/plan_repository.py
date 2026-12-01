@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.database import engine
+from app.tasks.permission_repository import expire_task_grants
 from app.tasks.task_history import record_task_status_change
 from app.tasks.task_repository import insert_command_task
 
@@ -102,54 +103,161 @@ def read_task_plan(parent_task_id: str) -> list[PlannedTask] | None:
 def save_task_plan(parent_task_id: str, plan: TaskPlanRequest) -> list[PlannedTask] | None:
     """대기 중인 PM 작업의 계획을 한 번만 적용하고 초기 상태를 함께 기록한다."""
     with engine.begin() as connection:
-        parent = connection.execute(
-            text("""
-                UPDATE tasks
-                SET status = 'waiting_children'
-                WHERE task_id = :task_id
-                    AND parent_task_id IS NULL
-                    AND status = 'queued'
-                    AND lease_token IS NULL
-                    AND EXISTS (
-                        SELECT 1 FROM task_commands
-                        WHERE task_id = tasks.task_id AND routing_mode = 'orchestrated'
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM tasks AS child WHERE child.parent_task_id = tasks.task_id
-                    )
-                RETURNING target_repo_id, permission_mode
-            """),
-            {"task_id": parent_task_id},
-        ).mappings().one_or_none()
-        if parent is None:
+        if not attach_task_plan(connection, parent_task_id, plan):
             return None
-
-        record_task_status_change(connection, parent_task_id, "queued", "waiting_children")
-        task_ids: dict[str, str] = {}
-        for step in plan.steps:
-            task_ids[step.step_key] = insert_command_task(
-                connection,
-                role_id=step.role_id,
-                routing_mode="direct",
-                instruction=step.instruction,
-                target_repo_id=parent["target_repo_id"],
-                permission_mode=parent["permission_mode"],
-                parent_task_id=parent_task_id,
-                status="waiting_dependencies" if step.depends_on else "queued",
-            )
-
-        edges = [
-            {"task_id": task_ids[step.step_key], "prerequisite_task_id": task_ids[prerequisite]}
-            for step in plan.steps
-            for prerequisite in step.depends_on
-        ]
-        if edges:
-            connection.execute(
-                text("""
-                    INSERT INTO task_dependencies (task_id, prerequisite_task_id)
-                    VALUES (:task_id, :prerequisite_task_id)
-                """),
-                edges,
-            )
-
         return _read_plan(connection, parent_task_id)
+
+
+def attach_task_plan(
+    connection: Connection,
+    parent_task_id: str,
+    plan: TaskPlanRequest,
+    *,
+    lease_token: str | None = None,
+) -> bool:
+    """수동 등록이나 유효한 PM 임대에서 계획을 저장하고 부모의 슬롯을 반환한다."""
+    previous_status = "queued" if lease_token is None else "running"
+    parent = connection.execute(
+        text("""
+            UPDATE tasks
+            SET status = 'waiting_children',
+                lease_token = NULL,
+                lease_expires_at = NULL,
+                lease_model = NULL
+            WHERE task_id = :task_id
+                AND parent_task_id IS NULL
+                AND status = :previous_status
+                AND (
+                    (:lease_token IS NULL AND lease_token IS NULL)
+                    OR (lease_token = :lease_token AND lease_expires_at > unixepoch())
+                )
+                AND EXISTS (
+                    SELECT 1 FROM task_commands
+                    WHERE task_id = tasks.task_id AND routing_mode = 'orchestrated'
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM tasks AS child WHERE child.parent_task_id = tasks.task_id
+                )
+            RETURNING target_repo_id, permission_mode
+        """),
+        {"task_id": parent_task_id, "previous_status": previous_status, "lease_token": lease_token},
+    ).mappings().one_or_none()
+    if parent is None:
+        return False
+
+    record_task_status_change(connection, parent_task_id, previous_status, "waiting_children")
+    task_ids: dict[str, str] = {}
+    for step in plan.steps:
+        task_ids[step.step_key] = insert_command_task(
+            connection,
+            role_id=step.role_id,
+            routing_mode="direct",
+            instruction=step.instruction,
+            target_repo_id=parent["target_repo_id"],
+            permission_mode=parent["permission_mode"],
+            parent_task_id=parent_task_id,
+            status="waiting_dependencies" if step.depends_on else "queued",
+        )
+
+    edges = [
+        {"task_id": task_ids[step.step_key], "prerequisite_task_id": task_ids[prerequisite]}
+        for step in plan.steps
+        for prerequisite in step.depends_on
+    ]
+    if edges:
+        connection.execute(
+            text("""
+                INSERT INTO task_dependencies (task_id, prerequisite_task_id)
+                VALUES (:task_id, :prerequisite_task_id)
+            """),
+            edges,
+        )
+
+    return True
+
+
+def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
+    """하위 작업 결과가 저장된 트랜잭션에서 후속 단계와 부모 상태를 갱신한다."""
+    params = {"parent_task_id": parent_task_id}
+    parent_status = connection.execute(
+        text("SELECT status FROM tasks WHERE task_id = :parent_task_id"), params
+    ).scalar()
+    if parent_status != "waiting_children":
+        return
+
+    blocked_ids = connection.execute(
+        text("""
+            WITH RECURSIVE blocked(task_id) AS (
+                SELECT task_id FROM tasks
+                WHERE parent_task_id = :parent_task_id AND status IN ('failed', 'blocked', 'cancelled')
+                UNION
+                SELECT dependency.task_id
+                FROM blocked
+                JOIN task_dependencies AS dependency ON dependency.prerequisite_task_id = blocked.task_id
+                JOIN tasks AS child ON child.task_id = dependency.task_id
+                WHERE child.parent_task_id = :parent_task_id AND child.status = 'waiting_dependencies'
+            )
+            UPDATE tasks
+            SET status = 'blocked', error_code = 'prerequisite_failed'
+            WHERE status = 'waiting_dependencies' AND task_id IN (SELECT task_id FROM blocked)
+            RETURNING task_id
+        """),
+        params,
+    ).scalars().all()
+    for task_id in blocked_ids:
+        record_task_status_change(connection, task_id, "waiting_dependencies", "blocked")
+
+    ready_ids = connection.execute(
+        text("""
+            UPDATE tasks
+            SET status = 'queued'
+            WHERE parent_task_id = :parent_task_id AND status = 'waiting_dependencies'
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM task_dependencies AS dependency
+                    JOIN tasks AS prerequisite ON prerequisite.task_id = dependency.prerequisite_task_id
+                    WHERE dependency.task_id = tasks.task_id AND prerequisite.status != 'completed'
+                )
+            RETURNING task_id
+        """),
+        params,
+    ).scalars().all()
+    for task_id in ready_ids:
+        record_task_status_change(connection, task_id, "waiting_dependencies", "queued")
+
+    children = connection.execute(
+        text("""
+            SELECT child.status, child.result_markdown, child.error_code, command.role_id
+            FROM tasks AS child
+            JOIN task_commands AS command ON command.task_id = child.task_id
+            WHERE child.parent_task_id = :parent_task_id
+            ORDER BY child.rowid
+        """),
+        params,
+    ).mappings().all()
+    if not children or any(
+        child["status"] not in {"completed", "failed", "blocked", "cancelled"} for child in children
+    ):
+        return
+
+    status = "completed" if all(child["status"] == "completed" for child in children) else "failed"
+    sections = []
+    for number, child in enumerate(children, start=1):
+        body = child["result_markdown"] or child["error_code"] or child["status"]
+        sections.append(f"## {number}. {child['role_id']} · {child['status']}\n\n{body}")
+
+    connection.execute(
+        text("""
+            UPDATE tasks
+            SET status = :status, result_markdown = :result_markdown, error_code = :error_code
+            WHERE task_id = :parent_task_id AND status = 'waiting_children'
+        """),
+        {
+            **params,
+            "status": status,
+            "result_markdown": "\n\n".join(sections),
+            "error_code": "pm_step_failed" if status == "failed" else None,
+        },
+    )
+    expire_task_grants(connection, parent_task_id)
+    record_task_status_change(connection, parent_task_id, "waiting_children", status)

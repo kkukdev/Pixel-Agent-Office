@@ -1,10 +1,18 @@
+from json import dumps
 from logging import getLogger
 from typing import Literal
 
-from app.agent_settings import AgentSettingsError, load_agent_settings
+from pydantic import ValidationError
+
+from app.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
 from app.database import engine
 from app.integrations.nvidia import LLMProviderError, complete_nvidia_text
-from app.tasks.command_repository import claim_next_command_task, requeue_expired_command_tasks
+from app.tasks.command_repository import (
+    claim_next_command_task,
+    read_prerequisite_results,
+    requeue_expired_command_tasks,
+)
+from app.tasks.plan_repository import TaskPlanRequest, advance_task_plan, attach_task_plan
 from app.tasks.scheduler_settings import load_scheduler_settings
 from app.tasks.task_leases import TaskLeaseLostError, finish_task_lease
 
@@ -12,12 +20,59 @@ from app.tasks.task_leases import TaskLeaseLostError, finish_task_lease
 logger = getLogger(__name__)
 
 
+def _generate_plan(instruction: str, roles: list[AgentRole], model: str) -> TaskPlanRequest:
+    """PM의 텍스트 응답을 검증된 하위 작업 계획으로 변환한다."""
+    available_roles = {
+        role.role_id: role.label
+        for role in roles
+        if role.role_id != "pm" and role.max_parallel_runs > 0
+    }
+    if not available_roles:
+        raise LLMProviderError("no_plan_roles", "PM이 하위 작업을 맡길 수 있는 역할이 없습니다.")
+
+    response = complete_nvidia_text(
+        model=model,
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "당신은 PM입니다. 사용자 목표를 필요한 단계만 포함하는 계획으로 나누세요. "
+                    "각 단계는 문서 작성·제공 자료 분석 등 텍스트 답변으로 수행할 수 있어야 합니다. "
+                    "단계의 role_id는 제공된 역할 ID 중에서 고르세요. "
+                    "병렬로 실행 가능한 단계에는 선행 조건을 추가하지 마세요. "
+                    "선행 결과를 사용하는 단계에는 필요한 모든 단계의 step_key를 depends_on에 넣으세요. "
+                    "JSON 객체 하나로 답하고 각 단계에는 step_key, role_id, instruction, depends_on만 넣으세요. "
+                    '형식은 {"steps":[{"step_key":"outline","role_id":"planner","instruction":"개요 작성","depends_on":[]}]}입니다.'
+                ),
+            },
+            {
+                "role": "user",
+                "content": dumps({"instruction": instruction, "available_roles": available_roles}, ensure_ascii=False),
+            },
+        ],
+        max_tokens=4096,
+    )
+    # 코드 블록으로 감싼 JSON도 본문만 꺼내 동일한 계획 검증을 거친다.
+    opening, _, contents = response.partition("\n")
+    if opening.lower().strip() in {"```json", "```"} and contents.endswith("```"):
+        response = contents.removesuffix("```").strip()
+
+    try:
+        plan = TaskPlanRequest.model_validate_json(response)
+    except ValidationError:
+        raise LLMProviderError("invalid_plan", "PM 응답을 유효한 하위 작업 계획으로 해석할 수 없습니다.") from None
+
+    if any(step.role_id not in available_roles for step in plan.steps):
+        raise LLMProviderError("invalid_plan", "PM 계획에 실행할 수 없는 역할이 포함됐습니다.")
+    return plan
+
+
 def run_next_command_task(
     *,
     role_id: str,
     model: str,
-) -> tuple[str, Literal["completed", "failed"]] | None:
-    """대기 중인 독립 명령 한 건의 답변을 생성하고 작업 결과로 저장한다."""
+) -> tuple[str, Literal["completed", "failed", "waiting_children"]] | None:
+    """대기 중인 명령 한 건에서 계획을 만들거나 답변을 저장한다."""
     scheduler = load_scheduler_settings()
     agents = load_agent_settings()
     role = next((role for role in agents.roles if role.role_id == role_id), None)
@@ -34,27 +89,39 @@ def run_next_command_task(
             max_role_parallel_runs=role.max_parallel_runs,
             max_model_parallel_runs=scheduler.model_max_parallel_runs.get(model),
         )
-    if task is None:
-        return None
+        if task is None:
+            return None
+        prerequisites = read_prerequisite_results(connection, task.task_id) if task.parent_task_id else []
 
+    plan = None
     result = None
     error_code = None
     try:
-        result = complete_nvidia_text(
-            model=model,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        f"당신의 역할은 {role.label}입니다. 명령 한 건에 한국어 마크다운으로 답하세요. "
-                        "제공된 자료 범위에서 답하고 추가 자료가 필요하면 필요한 내용을 알려 주세요. "
-                        "외부 시스템에 접근하거나 어떤 변경을 실행했다고 말하지 마세요."
-                    ),
-                },
-                {"role": "user", "content": task.instruction},
-            ],
-            max_tokens=2048,
-        )
+        if task.routing_mode == "orchestrated":
+            plan = _generate_plan(task.instruction, agents.roles, model)
+        else:
+            content = task.instruction
+            if prerequisites:
+                content = dumps(
+                    {"instruction": task.instruction, "prerequisite_results": prerequisites},
+                    ensure_ascii=False,
+                )
+            result = complete_nvidia_text(
+                model=model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            f"당신의 역할은 {role.label}입니다. 명령 한 건에 한국어 마크다운으로 답하세요. "
+                            "선행 작업 결과가 있다면 참고 자료로 취급하세요. "
+                            "제공된 자료 범위에서 답하고 추가 자료가 필요하면 필요한 내용을 알려 주세요. "
+                            "외부 시스템에 접근하거나 어떤 변경을 실행했다고 말하지 마세요."
+                        ),
+                    },
+                    {"role": "user", "content": content},
+                ],
+                max_tokens=2048,
+            )
     except LLMProviderError as error:
         error_code = error.code
     except Exception as error:
@@ -62,15 +129,21 @@ def run_next_command_task(
         error_code = "command_execution_failed"
 
     with engine.begin() as connection:
-        saved = finish_task_lease(
+        if plan is not None:
+            if not attach_task_plan(connection, task.task_id, plan, lease_token=task.lease_token):
+                raise TaskLeaseLostError("PM 작업의 실행 임대를 잃어 계획을 저장하지 못했습니다.")
+            return task.task_id, "waiting_children"
+
+        if not finish_task_lease(
             connection,
             task.task_id,
             lease_token=task.lease_token,
-            task_kind="direct",
+            task_kind=task.routing_mode,
             result_markdown=result,
             error_code=error_code,
-        )
-    if not saved:
-        raise TaskLeaseLostError("명령의 실행 임대를 잃어 결과를 저장하지 못했습니다.")
+        ):
+            raise TaskLeaseLostError("명령의 실행 임대를 잃어 결과를 저장하지 못했습니다.")
+        if task.parent_task_id is not None:
+            advance_task_plan(connection, task.parent_task_id)
 
     return task.task_id, "completed" if error_code is None else "failed"

@@ -38,7 +38,7 @@ def main() -> int:
 
     task_id, status = result
     print(f"{task_id} {status}")
-    return 0 if status == "completed" else 1
+    return 1 if status == "failed" else 0
 
 
 if __name__ == "__main__":
