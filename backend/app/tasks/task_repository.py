@@ -12,9 +12,12 @@ from app.tasks.scheduler_settings import DEFAULT_MAX_CONCURRENT_TASKS
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
+CommandRoutingMode = Literal["direct", "orchestrated"]
+
+
 def _insert_queued_task(
     connection: Connection,
-    target_repo_id: int,
+    target_repo_id: int | None,
     *,
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
 ) -> str:
@@ -110,6 +113,32 @@ def create_review_task(
             },
         )
 
+    return task_id
+
+
+def create_command_task(
+    *,
+    role_id: str,
+    routing_mode: CommandRoutingMode,
+    instruction: str,
+    target_repo_id: int | None,
+    permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+) -> str:
+    """명령, 대기 작업, 최초 상태 이력을 한 트랜잭션에 저장한다."""
+    with engine.begin() as connection:
+        task_id = _insert_queued_task(connection, target_repo_id, permission_mode=permission_mode)
+        connection.execute(
+            text("""
+                INSERT INTO task_commands (task_id, role_id, routing_mode, instruction)
+                VALUES (:task_id, :role_id, :routing_mode, :instruction)
+            """),
+            {
+                "task_id": task_id,
+                "role_id": role_id,
+                "routing_mode": routing_mode,
+                "instruction": instruction,
+            },
+        )
     return task_id
 
 
@@ -491,6 +520,9 @@ def get_task(task_id: str) -> RowMapping | None:
             text("""
                 SELECT t.task_id, t.target_repo_id, t.status, t.priority, t.permission_mode,
                        t.result_markdown, t.error_code,
+                       command.role_id AS command_role_id,
+                       command.routing_mode AS command_routing_mode,
+                       command.instruction AS command_instruction,
                        pending.request_id AS permission_request_id,
                        pending.tool_action AS permission_tool_action,
                        pending.resource_repo_id AS permission_resource_repo_id,
@@ -504,6 +536,7 @@ def get_task(task_id: str) -> RowMapping | None:
                        change.status AS change_status,
                        change.follow_up AS change_follow_up
                 FROM tasks AS t
+                LEFT JOIN task_commands AS command ON command.task_id = t.task_id
                 LEFT JOIN permission_requests AS pending
                     ON t.status = 'waiting_approval'
                     AND pending.request_id = (

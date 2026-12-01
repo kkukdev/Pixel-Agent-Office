@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, R
 from fastapi.concurrency import run_in_threadpool
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field
+from ruamel.yaml.error import YAMLError
 
 from app.agent_settings import AgentSettings, AgentSettingsError, load_agent_settings
 from app.auth.github_auth import GitHubSession, github_auth_router, require_github_session
@@ -27,6 +28,8 @@ from app.tasks.change_request_repository import (
 )
 from app.tasks.permission_repository import decide_review_permission
 from app.tasks.task_repository import (
+    CommandRoutingMode,
+    create_command_task,
     create_review_task,
     get_task,
     list_task_status_events,
@@ -76,9 +79,22 @@ class ReviewAccepted(BaseModel):
     task_id: UUID
 
 
+class CommandRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    instruction: str = Field(min_length=1, description="에이전트에게 전달할 명령")
+    role_id: str | None = Field(
+        default=None,
+        pattern=r"^[a-z0-9][a-z0-9-]*$",
+        description="직접 명령을 받을 역할. 명령 첫머리의 @역할로도 지정할 수 있음",
+    )
+    project_id: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
+
+
 class TaskSummary(BaseModel):
     task_id: UUID
-    target_repo_id: int
+    target_repo_id: int | None
     status: str
 
 
@@ -100,9 +116,16 @@ class RequirementChangeRequest(BaseModel):
     follow_up: ChangeFollowUp | None
 
 
+class TaskCommand(BaseModel):
+    role_id: str
+    routing_mode: CommandRoutingMode
+    instruction: str
+
+
 class TaskDetail(TaskSummary):
     priority: int
     permission_mode: PermissionMode
+    command: TaskCommand | None = None
     pending_permission_request: PendingPermissionRequest | None = None
     change_request: RequirementChangeRequest | None = None
     result_markdown: str | None
@@ -275,6 +298,13 @@ def read_task(task_id: UUID) -> TaskDetail:
         raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
 
     detail = TaskDetail.model_validate(task)
+    if task["command_role_id"] is not None:
+        detail.command = TaskCommand(
+            role_id=task["command_role_id"],
+            routing_mode=task["command_routing_mode"],
+            instruction=task["command_instruction"],
+        )
+
     if task["permission_request_id"] is not None:
         detail.pending_permission_request = PendingPermissionRequest(
             request_id=UUID(task["permission_request_id"]),
@@ -407,7 +437,11 @@ def get_reviewable_repositories(
     """
     GitHub에서 접근 가능하고 오피스에도 등록된 저장소를 반환
     """
-    repositories = load_allowed_repositories()
+    try:
+        repositories = load_allowed_repositories()
+    except (OSError, ValueError, YAMLError):
+        raise HTTPException(status_code=503, detail="등록된 프로젝트 설정을 확인해 주세요.") from None
+
 
     try:
         accessible_pairs = list_user_repository_pairs(
@@ -441,6 +475,70 @@ ReviewableRepositories = Annotated[
     dict[str, AllowedRepository],
     Depends(get_reviewable_repositories),
 ]
+
+
+@tasks_router.post(
+    "/commands",
+    status_code=202,
+    summary="에이전트 명령 등록",
+    responses={
+        403: {"description": "명령 등록 요청을 확인할 수 없음"},
+        404: {"description": "접근 가능한 프로젝트를 찾을 수 없음"},
+        422: {"description": "명령 또는 역할 지정이 올바르지 않음"},
+        502: {"description": "GitHub 저장소 권한을 확인할 수 없음"},
+        503: {"description": "에이전트 또는 프로젝트 설정을 확인할 수 없음"},
+    },
+)
+def register_command(
+    request: CommandRequest,
+    session: Annotated[GitHubSession, Depends(require_github_session)],
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> TaskSummary:
+    """지정한 역할에 전달할 명령이나 PM이 계획할 목표를 대기 작업으로 저장한다."""
+    if action != "task-command-create":
+        raise HTTPException(status_code=403, detail="명령 등록 요청을 확인할 수 없습니다.")
+
+    instruction = request.instruction
+    role_id = "developer" if request.role_id == "dev" else request.role_id
+    first_word, *remainder = instruction.split(maxsplit=1)
+    if first_word.startswith("@"):
+        mentioned_role = first_word[1:]
+        if mentioned_role == "dev":
+            mentioned_role = "developer"
+        if role_id is not None and role_id != mentioned_role:
+            raise HTTPException(status_code=422, detail="선택한 역할과 명령에 지정한 역할이 다릅니다.")
+        if not remainder:
+            raise HTTPException(status_code=422, detail="역할 뒤에 전달할 명령을 입력해 주세요.")
+        role_id = mentioned_role
+        instruction = remainder[0]
+
+    routing_mode: CommandRoutingMode = "orchestrated" if role_id is None else "direct"
+    if role_id is None:
+        role_id = "pm"
+
+    try:
+        agents = load_agent_settings()
+    except AgentSettingsError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    if all(role.role_id != role_id for role in agents.roles):
+        raise HTTPException(status_code=422, detail="오피스에 설정된 에이전트 역할을 지정해 주세요.")
+
+    target_repo_id = None
+    if request.project_id is not None:
+        repository = get_reviewable_repositories(session).get(request.project_id)
+        if repository is None:
+            raise HTTPException(status_code=404, detail="접근 가능한 프로젝트를 찾을 수 없습니다.")
+        target_repo_id = repository.repo_id
+
+    task_id = create_command_task(
+        role_id=role_id,
+        routing_mode=routing_mode,
+        instruction=instruction,
+        target_repo_id=target_repo_id,
+        permission_mode=request.permission_mode,
+    )
+    return TaskSummary(task_id=UUID(task_id), target_repo_id=target_repo_id, status="queued")
 
 
 @projects_router.get("", summary="리뷰 대상 프로젝트 목록 조회")
