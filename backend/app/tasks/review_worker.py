@@ -5,6 +5,7 @@ import sys
 from time import sleep
 from types import FrameType
 
+from app.agent_settings import AgentSettingsError
 from app.tasks.review_runner import run_next_review_task
 from app.tasks.scheduler_settings import SchedulerSettingsError
 from app.tasks.task_repository import ReviewLeaseLostError
@@ -63,7 +64,7 @@ def main() -> int:
         if args.watch:
             return _watch_reviews(args.model)
         result = run_next_review_task(model=args.model)
-    except SchedulerSettingsError as error:
+    except (AgentSettingsError, SchedulerSettingsError) as error:
         parser.error(str(error))
 
     if result is None:

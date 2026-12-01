@@ -130,11 +130,22 @@ def claim_review_task(
     task_id: str,
     *,
     max_concurrent_tasks: int = DEFAULT_MAX_CONCURRENT_TASKS,
+    max_role_parallel_runs: int | None = None,
+    model: str | None = None,
+    max_model_parallel_runs: int | None = None,
 ) -> ClaimedReviewTask | None:
     """
     UUID로 지정한 대기 리뷰를 점유
     """
-    return _claim_review_task(connection, task_id, (), max_concurrent_tasks=max_concurrent_tasks)
+    return _claim_review_task(
+        connection,
+        task_id,
+        (),
+        max_concurrent_tasks=max_concurrent_tasks,
+        max_role_parallel_runs=max_role_parallel_runs,
+        model=model,
+        max_model_parallel_runs=max_model_parallel_runs,
+    )
 
 
 def claim_next_review_task(
@@ -142,6 +153,9 @@ def claim_next_review_task(
     allowed_repo_ids: Sequence[int],
     *,
     max_concurrent_tasks: int = DEFAULT_MAX_CONCURRENT_TASKS,
+    max_role_parallel_runs: int | None = None,
+    model: str | None = None,
+    max_model_parallel_runs: int | None = None,
 ) -> ClaimedReviewTask | None:
     """
     허용된 저장소의 대기 리뷰를 우선순위와 등록 시각에 따라 한 건 점유
@@ -150,7 +164,13 @@ def claim_next_review_task(
         return None
 
     return _claim_review_task(
-        connection, None, allowed_repo_ids, max_concurrent_tasks=max_concurrent_tasks
+        connection,
+        None,
+        allowed_repo_ids,
+        max_concurrent_tasks=max_concurrent_tasks,
+        max_role_parallel_runs=max_role_parallel_runs,
+        model=model,
+        max_model_parallel_runs=max_model_parallel_runs,
     )
 
 
@@ -160,15 +180,19 @@ def _claim_review_task(
     allowed_repo_ids: Sequence[int],
     *,
     max_concurrent_tasks: int,
+    max_role_parallel_runs: int | None,
+    model: str | None,
+    max_model_parallel_runs: int | None,
 ) -> ClaimedReviewTask | None:
-    """작업을 실행 중으로 전환하고 임대와 상태 이력을 기록한다."""
+    """전역·역할·모델 한도를 같은 UPDATE에서 확인하고 실행 임대를 기록한다."""
     lease_token = str(uuid4())
     task = connection.execute(
         text("""
             UPDATE tasks
             SET status = 'running',
                 lease_token = :lease_token,
-                lease_expires_at = unixepoch() + :lease_seconds
+                lease_expires_at = unixepoch() + :lease_seconds,
+                lease_model = :model
             WHERE task_id = COALESCE(
                 :task_id,
                 (
@@ -184,12 +208,23 @@ def _claim_review_task(
             )
                 AND status = 'queued'
                 AND (
-                    SELECT COUNT(*)
+                    -- 현재 PR 리뷰는 Developer 역할로 실행된다.
+                    -- 모델 정보가 없는 기존 리뷰 임대도 해당 모델의 실행 수에 포함한다.
+                    SELECT COUNT(*) < :max_concurrent_tasks
+                        AND COUNT(active_review.task_id)
+                            < COALESCE(:max_role_parallel_runs, :max_concurrent_tasks)
+                        AND COUNT(CASE
+                            WHEN active_review.task_id IS NOT NULL
+                                AND (active_task.lease_model = :model OR active_task.lease_model IS NULL)
+                            THEN 1
+                        END) < COALESCE(:max_model_parallel_runs, :max_concurrent_tasks)
                     FROM tasks AS active_task
+                    LEFT JOIN github_review_runs AS active_review
+                        ON active_review.task_id = active_task.task_id
                     WHERE active_task.status = 'running'
                         AND active_task.lease_token IS NOT NULL
                         AND active_task.lease_expires_at > unixepoch()
-                ) < :max_concurrent_tasks
+                )
                 AND EXISTS (
                     SELECT 1
                     FROM github_review_runs AS r
@@ -203,6 +238,9 @@ def _claim_review_task(
             "lease_token": lease_token,
             "lease_seconds": REVIEW_LEASE_SECONDS,
             "max_concurrent_tasks": max_concurrent_tasks,
+            "max_role_parallel_runs": max_role_parallel_runs,
+            "model": model,
+            "max_model_parallel_runs": max_model_parallel_runs,
         },
     ).mappings().one_or_none()
 
@@ -270,6 +308,7 @@ def finish_review_task(
                 result_markdown = :result_markdown,
                 lease_token = NULL,
                 lease_expires_at = NULL,
+                lease_model = NULL,
                 error_code = :error_code
             WHERE task_id = :task_id
                 AND status = 'running'
@@ -333,7 +372,8 @@ def requeue_expired_review_tasks(
             UPDATE tasks
             SET status = 'queued',
                 lease_token = NULL,
-                lease_expires_at = NULL
+                lease_expires_at = NULL,
+                lease_model = NULL
             WHERE status = 'running'
                 AND lease_expires_at <= unixepoch()
                 AND target_repo_id IN :allowed_repo_ids

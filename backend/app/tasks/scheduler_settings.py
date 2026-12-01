@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ruamel.yaml import YAML
@@ -9,6 +10,8 @@ from app.paths import PROJECT_ROOT
 
 SCHEDULER_SETTINGS_PATH = PROJECT_ROOT / "config" / "scheduler.yaml"
 DEFAULT_MAX_CONCURRENT_TASKS = 2
+ModelId = Annotated[str, Field(pattern=r"^\S+$")]
+ModelRunLimit = Annotated[int, Field(ge=0, le=2**63 - 1)]
 
 
 class SchedulerSettingsError(ValueError):
@@ -20,6 +23,7 @@ class SchedulerSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     max_concurrent_tasks: int = Field(default=DEFAULT_MAX_CONCURRENT_TASKS, ge=1, le=2**63 - 1)
+    model_max_parallel_runs: dict[ModelId, ModelRunLimit] = Field(default_factory=dict)
 
 
 def load_scheduler_settings(path: Path = SCHEDULER_SETTINGS_PATH) -> SchedulerSettings:
@@ -36,5 +40,5 @@ def load_scheduler_settings(path: Path = SCHEDULER_SETTINGS_PATH) -> SchedulerSe
         return SchedulerSettings.model_validate(data)
     except ValidationError:
         raise SchedulerSettingsError(
-            "config/scheduler.yaml의 max_concurrent_tasks에 유효한 양의 정수를 지정해 주세요."
+            "config/scheduler.yaml의 전역 한도와 모델별 한도를 확인해 주세요."
         ) from None

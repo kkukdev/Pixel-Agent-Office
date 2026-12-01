@@ -28,7 +28,8 @@ def request_review_permission(
                 UPDATE tasks
                 SET status = 'waiting_approval',
                     lease_token = NULL,
-                    lease_expires_at = NULL
+                    lease_expires_at = NULL,
+                    lease_model = NULL
                 WHERE task_id = :task_id
                     AND target_repo_id = :resource_repo_id
                     AND status = 'running'

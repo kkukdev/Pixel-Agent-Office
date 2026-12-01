@@ -4,6 +4,7 @@ from typing import Literal
 
 import httpx2
 
+from app.agent_settings import load_agent_settings
 from app.database import engine
 from app.integrations.github_app import read_pull_request_diff, read_pull_request_files
 from app.integrations.nvidia import ChatMessage, LLMProviderError, complete_nvidia_text
@@ -21,6 +22,18 @@ from app.tasks.task_repository import (
     save_review_checkpoint,
 )
 from app.tasks.tool_permissions import ReviewToolPermissionError, require_review_tool_permission
+
+
+def _load_review_limits(model: str) -> tuple[int, int, int | None]:
+    """전역 한도, Developer 역할 한도, 모델 한도를 읽는다."""
+    scheduler = load_scheduler_settings()
+    agents = load_agent_settings()
+    developer = next((role for role in agents.roles if role.role_id == "developer"), None)
+    return (
+        scheduler.max_concurrent_tasks,
+        developer.max_parallel_runs if developer is not None else 0,
+        scheduler.model_max_parallel_runs.get(model),
+    )
 
 
 def _review_text(
@@ -105,10 +118,15 @@ def run_review_task(
     """
     대기 중인 PR 리뷰 한 건을 실행하고 최종 상태를 저장
     """
-    settings = load_scheduler_settings()
+    global_limit, role_limit, model_limit = _load_review_limits(model)
     with engine.begin() as connection:
         task = claim_review_task(
-            connection, task_id, max_concurrent_tasks=settings.max_concurrent_tasks
+            connection,
+            task_id,
+            max_concurrent_tasks=global_limit,
+            max_role_parallel_runs=role_limit,
+            model=model,
+            max_model_parallel_runs=model_limit,
         )
 
     if task is None:
@@ -246,7 +264,7 @@ def run_next_review_task(
     """
     허용된 저장소의 다음 리뷰를 실행하고 작업 ID와 결과를 반환
     """
-    settings = load_scheduler_settings()
+    global_limit, role_limit, model_limit = _load_review_limits(model)
     project_ids_by_repo = {
         repository.repo_id: repository.project_id
         for repository in load_allowed_repositories().values()
@@ -256,7 +274,12 @@ def run_next_review_task(
     with engine.begin() as connection:
         requeue_expired_review_tasks(connection, allowed_repo_ids)
         task = claim_next_review_task(
-            connection, allowed_repo_ids, max_concurrent_tasks=settings.max_concurrent_tasks
+            connection,
+            allowed_repo_ids,
+            max_concurrent_tasks=global_limit,
+            max_role_parallel_runs=role_limit,
+            model=model,
+            max_model_parallel_runs=model_limit,
         )
 
     if task is None:

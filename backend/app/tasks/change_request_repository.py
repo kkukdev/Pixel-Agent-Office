@@ -40,7 +40,8 @@ def request_requirement_change(
                 UPDATE tasks
                 SET status = 'waiting_change_approval',
                     lease_token = NULL,
-                    lease_expires_at = NULL
+                    lease_expires_at = NULL,
+                    lease_model = NULL
                 WHERE task_id = :task_id
                     AND status = 'running'
                     AND lease_token = :lease_token
