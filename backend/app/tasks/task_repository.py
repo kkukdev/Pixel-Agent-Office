@@ -487,7 +487,7 @@ def get_task(task_id: str) -> RowMapping | None:
     with engine.connect() as connection:
         return connection.execute(
             text("""
-                SELECT t.task_id, t.target_repo_id, t.status, t.priority, t.permission_mode,
+                SELECT t.task_id, t.parent_task_id, t.target_repo_id, t.status, t.priority, t.permission_mode,
                        t.result_markdown, t.error_code,
                        command.role_id AS command_role_id,
                        command.routing_mode AS command_routing_mode,

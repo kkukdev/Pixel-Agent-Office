@@ -100,6 +100,7 @@ export function TaskList({
                     key={selectedTaskId}
                     taskId={selectedTaskId}
                     eventRevision={eventRevision}
+                    onSelectTask={setSelectedTaskId}
                 />
             )}
         </>

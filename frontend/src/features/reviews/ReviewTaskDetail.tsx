@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { statusLabels } from '../tasks/taskStatusLabels'
+import { TaskPlanDetails } from '../tasks/TaskPlanDetails'
 import { ReviewChangePanel } from './ReviewChangePanel'
 import type { RequirementChangeRequest } from './ReviewChangePanel'
 import { ReviewPermissionPanel } from './ReviewPermissionPanel'
@@ -9,9 +10,15 @@ import type { PendingPermissionRequest, ReviewDecisionFeedback } from './ReviewP
 
 type ReviewTask = {
     task_id: string
+    parent_task_id: string | null
     status: string
     priority: number
     permission_mode: string
+    command: {
+        role_id: string
+        routing_mode: 'direct' | 'orchestrated'
+        instruction: string
+    } | null
     pending_permission_request: PendingPermissionRequest | null
     change_request: RequirementChangeRequest | null
     result_markdown: string | null
@@ -29,9 +36,11 @@ type PriorityFeedback = { status: 'saved' | 'error'; message: string }
 export function ReviewTaskDetail({
     taskId,
     eventRevision,
+    onSelectTask,
 }: {
     taskId: string
     eventRevision: number
+    onSelectTask: (taskId: string) => void
 }) {
     const [detail, setDetail] = useState<DetailState>({ status: 'loading' })
     const [refreshCount, setRefreshCount] = useState(0)
@@ -40,6 +49,7 @@ export function ReviewTaskDetail({
     const [priorityFeedback, setPriorityFeedback] = useState<PriorityFeedback | null>(null)
     const [decisionFeedback, setDecisionFeedback] = useState<ReviewDecisionFeedback | null>(null)
 
+    const parentTaskId = detail.status === 'ready' ? detail.task.parent_task_id : null
     const priorityInput = priorityDraft ?? (detail.status === 'ready' ? String(detail.task.priority) : '')
     const priority = Number(priorityInput)
     const canSavePriority = detail.status === 'ready'
@@ -71,11 +81,18 @@ export function ReviewTaskDetail({
                 const task: ReviewTask = await response.json()
                 const pending = task?.pending_permission_request
                 const change = task?.change_request
+                const command = task?.command
                 if (
                     task?.task_id !== taskId
+                    || (task.parent_task_id != null && typeof task.parent_task_id !== 'string')
                     || typeof task.status !== 'string'
                     || !Number.isSafeInteger(task.priority)
                     || !['A', 'B', 'C'].includes(task.permission_mode)
+                    || (command != null && (
+                        typeof command.role_id !== 'string'
+                        || typeof command.instruction !== 'string'
+                        || !['direct', 'orchestrated'].includes(command.routing_mode)
+                    ))
                     || (pending != null && (
                         typeof pending.request_id !== 'string'
                         || typeof pending.tool_action !== 'string'
@@ -168,7 +185,7 @@ export function ReviewTaskDetail({
     }
 
     return (
-        <section aria-label="리뷰 작업 상세">
+        <section aria-label="작업 상세">
             <p>작업 ID {taskId}</p>
             <button
                 type="button"
@@ -190,6 +207,26 @@ export function ReviewTaskDetail({
                 <>
                     <p role="status">상태 {statusLabels[detail.task.status] ?? detail.task.status}</p>
                     <p>권한 모드 {detail.task.permission_mode}</p>
+                    {detail.task.command && (
+                        <>
+                            <p>{detail.task.command.routing_mode === 'orchestrated'
+                                ? 'PM 자동 계획'
+                                : `직접 명령 · ${detail.task.command.role_id}`}</p>
+                            <p className="task-instruction">{detail.task.command.instruction}</p>
+                        </>
+                    )}
+                    {parentTaskId && (
+                        <button type="button" onClick={() => onSelectTask(parentTaskId)}>
+                            부모 작업 보기
+                        </button>
+                    )}
+                    {detail.task.command?.routing_mode === 'orchestrated' && (
+                        <TaskPlanDetails
+                            taskId={taskId}
+                            refreshCount={refreshCount + eventRevision}
+                            onSelectTask={onSelectTask}
+                        />
+                    )}
                     {detail.task.status === 'waiting_approval' && (
                         detail.task.pending_permission_request ? (
                             <ReviewPermissionPanel

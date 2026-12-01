@@ -243,8 +243,11 @@ export async function createOfficeLayout(
             if (!isOccupied) continue
 
             character.setSheet(assignment ? characterSheets[assignment.appearance] : defaultSheet)
-            const label = assignment ? `${assignment.roleLabel} · ${seat.label}` : seat.label
-            seatOptions.push({ id, label })
+            const roleLabel = assignment?.roleId === 'pm'
+                ? `${assignment.roleLabel} (자동 계획)`
+                : assignment?.roleLabel
+            const label = roleLabel ? `${roleLabel} · ${seat.label}` : seat.label
+            seatOptions.push({ id, label, roleId: assignment?.roleId ?? null })
         }
 
         const developerSeatId = assignments === null

@@ -87,7 +87,11 @@ class CommandRequest(BaseModel):
     role_id: str | None = Field(
         default=None,
         pattern=r"^[a-z0-9][a-z0-9-]*$",
-        description="직접 명령을 받을 역할. 명령 첫머리의 @역할로도 지정할 수 있음",
+        description="명령을 받을 역할. 명령 첫머리의 @역할로도 지정할 수 있음",
+    )
+    routing_mode: CommandRoutingMode | None = Field(
+        default=None,
+        description="직접 실행 또는 PM 자동 계획. 생략하면 역할 지정에 따라 결정",
     )
     project_id: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]*$")
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
@@ -124,6 +128,7 @@ class TaskCommand(BaseModel):
 
 
 class TaskDetail(TaskSummary):
+    parent_task_id: UUID | None = Field(default=None, description="계획에서 생성된 하위 작업의 부모 작업 ID")
     priority: int
     permission_mode: PermissionMode
     command: TaskCommand | None = None
@@ -560,9 +565,13 @@ def register_command(
         role_id = mentioned_role
         instruction = remainder[0]
 
-    routing_mode: CommandRoutingMode = "orchestrated" if role_id is None else "direct"
-    if role_id is None:
+    routing_mode = request.routing_mode or ("orchestrated" if role_id is None else "direct")
+    if routing_mode == "orchestrated":
+        if role_id not in (None, "pm"):
+            raise HTTPException(status_code=422, detail="자동 계획은 PM 역할에만 요청할 수 있습니다.")
         role_id = "pm"
+    elif role_id is None:
+        raise HTTPException(status_code=422, detail="직접 명령을 받을 역할을 지정해 주세요.")
 
     try:
         agents = load_agent_settings()

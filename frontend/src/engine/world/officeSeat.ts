@@ -7,7 +7,7 @@ export const OFFICE_CHARACTER_COUNT = 6
 
 export type OfficeFacing = 'up' | 'down' | 'left' | 'right'
 
-export type OfficeSeatOption = Pick<OfficeSeat, 'id' | 'label'>
+export type OfficeSeatOption = Pick<OfficeSeat, 'id' | 'label'> & { roleId: string | null }
 
 export interface OfficeSeatAssignment {
     roleId: string

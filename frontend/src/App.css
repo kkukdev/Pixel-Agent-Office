@@ -49,13 +49,13 @@
 
 
 /* 작업 상세 패널 스타일 */
-label[for='office-seat'], .review-target-picker label {
+label[for='office-seat'], .review-target-picker label, .task-command-form label {
   display: block;
   margin-bottom: 0.375rem;
   color: #cbd5e1;
 }
 
-#office-seat, .review-target-picker select {
+#office-seat, .review-target-picker select, .task-command-form :is(select, textarea) {
   display: block;
   width: 100%;
   padding: 0.5rem 0.75rem;
@@ -67,15 +67,30 @@ label[for='office-seat'], .review-target-picker label {
   font: inherit;
 }
 
-#office-seat:focus-visible, .review-target-picker select:focus-visible {
+#office-seat:focus-visible, .review-target-picker select:focus-visible,
+.task-command-form :is(select, textarea):focus-visible {
   outline: 2px solid #93c5fd;
   outline-offset: 2px;
 }
 
-.review-target-picker {
+.review-target-picker, .task-command-form {
   display: grid;
   gap: 0.75rem;
   margin-top: 1rem;
+}
+
+.task-command-form textarea {
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.task-instruction {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-plan li + li {
+  margin-top: 0.5rem;
 }
 
 .office-task-list {

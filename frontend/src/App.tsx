@@ -6,6 +6,7 @@ import { GitHubAccount } from './features/auth/GitHubAccount'
 import { loadOfficeSeatAssignments } from './features/office/loadOfficeSeatAssignments'
 import { OfficeCanvas } from './features/office/OfficeCanvas'
 import { ReviewTargetPicker } from './features/reviews/ReviewTargetPicker'
+import { TaskCommandForm } from './features/tasks/TaskCommandForm'
 import { TaskList } from './features/tasks/TaskList'
 
 import type { OfficeControls, DeveloperSeatStatus } from './engine/world/createOfficeLayout'
@@ -31,6 +32,7 @@ function App() {
 
   const { connectionStatus, eventRevision } = useTaskEvents(isGitHubConnected)
   const seatOptions = configuredSeats ?? officeControls?.seatOptions ?? []
+  const selectedSeat = seatOptions.find(({ id }) => id === selectedSeatId)
 
   const handleGitHubConnectionChange = useCallback((connected: boolean) => {
       setIsGitHubConnected(connected)
@@ -187,7 +189,10 @@ function App() {
             끝자리 이동 시연
           </button>
           {isGitHubConnected && (
+            <>
+              <TaskCommandForm selectedSeat={selectedSeat} onCommandRegistered={setLastRegisteredTaskId} />
               <ReviewTargetPicker onReviewRegistered={setLastRegisteredTaskId} />
+            </>
           )}
         </section>
 
