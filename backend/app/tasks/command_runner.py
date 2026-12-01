@@ -93,6 +93,7 @@ def run_next_command_task(
             max_concurrent_tasks=scheduler.max_concurrent_tasks,
             max_role_parallel_runs=role.max_parallel_runs,
             max_model_parallel_runs=scheduler.model_max_parallel_runs.get(model),
+            seat_role=role,
         )
         if task is None:
             return None

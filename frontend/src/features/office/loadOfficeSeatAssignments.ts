@@ -1,6 +1,14 @@
 import { OFFICE_CHARACTER_COUNT, type OfficeSeatAssignment } from '../../engine/world/officeSeat'
 
 
+function isValidAppearance(appearance: unknown): appearance is number {
+    return typeof appearance === 'number'
+        && Number.isInteger(appearance)
+        && appearance >= 0
+        && appearance < OFFICE_CHARACTER_COUNT
+}
+
+
 export async function loadOfficeSeatAssignments(signal: AbortSignal) {
     const response = await fetch('/api/office/agents', { signal, cache: 'no-store' })
 
@@ -29,9 +37,7 @@ export async function loadOfficeSeatAssignments(signal: AbortSignal) {
                 typeof seat?.seat_id !== 'string'
                 || !seat.seat_id
                 || assignments.has(seat.seat_id)
-                || !Number.isInteger(seat.appearance)
-                || seat.appearance < 0
-                || seat.appearance >= OFFICE_CHARACTER_COUNT
+                || !isValidAppearance(seat.appearance)
             ) {
                 throw new Error('좌석 설정 응답 형식이 올바르지 않습니다.')
             }
@@ -40,8 +46,36 @@ export async function loadOfficeSeatAssignments(signal: AbortSignal) {
                 roleId: role.role_id,
                 roleLabel: role.label,
                 appearance: seat.appearance,
+                isRunning: false,
             })
         }
+    }
+
+    // 실행 중인 좌석에는 임대가 끝날 때까지 점유 당시 역할과 외형을 표시한다.
+    const leasedSeats = data.leased_seats ?? []
+    if (!Array.isArray(leasedSeats)) throw new Error('실행 중인 좌석 응답 형식이 올바르지 않습니다.')
+
+    const leasedSeatIds = new Set<string>()
+    for (const seat of leasedSeats) {
+        if (
+            typeof seat?.seat_id !== 'string'
+            || !seat.seat_id
+            || leasedSeatIds.has(seat.seat_id)
+            || typeof seat.role_id !== 'string'
+            || !seat.role_id
+            || typeof seat.role_label !== 'string'
+            || !seat.role_label.trim()
+            || !isValidAppearance(seat.appearance)
+        ) {
+            throw new Error('실행 중인 좌석 응답 형식이 올바르지 않습니다.')
+        }
+        leasedSeatIds.add(seat.seat_id)
+        assignments.set(seat.seat_id, {
+            roleId: seat.role_id,
+            roleLabel: seat.role_label,
+            appearance: seat.appearance,
+            isRunning: true,
+        })
     }
 
     return assignments

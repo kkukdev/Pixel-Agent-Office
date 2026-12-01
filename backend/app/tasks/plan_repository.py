@@ -123,7 +123,8 @@ def attach_task_plan(
             SET status = 'waiting_children',
                 lease_token = NULL,
                 lease_expires_at = NULL,
-                lease_model = NULL
+                lease_model = NULL,
+                lease_seat = NULL
             WHERE task_id = :task_id
                 AND parent_task_id IS NULL
                 AND status = :previous_status

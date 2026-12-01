@@ -6,9 +6,17 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Connection, RowMapping
 from dataclasses import dataclass
 
+from app.agent_settings import AgentRole
 from app.database import engine
 from app.tasks.scheduler_settings import DEFAULT_MAX_CONCURRENT_TASKS
-from app.tasks.task_leases import RUN_SLOT_AVAILABLE, TASK_LEASE_SECONDS, TaskLeaseLostError, finish_task_lease
+from app.tasks.task_leases import (
+    AVAILABLE_LEASE_SEAT,
+    RUN_SLOT_AVAILABLE,
+    TASK_LEASE_SECONDS,
+    TaskLeaseLostError,
+    finish_task_lease,
+    seat_candidates,
+)
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
@@ -197,6 +205,7 @@ def claim_review_task(
     max_role_parallel_runs: int | None = None,
     model: str | None = None,
     max_model_parallel_runs: int | None = None,
+    seat_role: AgentRole | None = None,
 ) -> ClaimedReviewTask | None:
     """
     UUID로 지정한 대기 리뷰를 점유
@@ -209,6 +218,7 @@ def claim_review_task(
         max_role_parallel_runs=max_role_parallel_runs,
         model=model,
         max_model_parallel_runs=max_model_parallel_runs,
+        seat_role=seat_role,
     )
 
 
@@ -220,6 +230,7 @@ def claim_next_review_task(
     max_role_parallel_runs: int | None = None,
     model: str | None = None,
     max_model_parallel_runs: int | None = None,
+    seat_role: AgentRole | None = None,
 ) -> ClaimedReviewTask | None:
     """
     허용된 저장소의 대기 리뷰를 우선순위와 등록 시각에 따라 한 건 점유
@@ -235,6 +246,7 @@ def claim_next_review_task(
         max_role_parallel_runs=max_role_parallel_runs,
         model=model,
         max_model_parallel_runs=max_model_parallel_runs,
+        seat_role=seat_role,
     )
 
 
@@ -247,16 +259,19 @@ def _claim_review_task(
     max_role_parallel_runs: int | None,
     model: str | None,
     max_model_parallel_runs: int | None,
+    seat_role: AgentRole | None,
 ) -> ClaimedReviewTask | None:
     """전역·역할·모델 한도를 같은 UPDATE에서 확인하고 실행 임대를 기록한다."""
     lease_token = str(uuid4())
     task = connection.execute(
         text(f"""
+            WITH free_seat AS MATERIALIZED ({AVAILABLE_LEASE_SEAT})
             UPDATE tasks
             SET status = 'running',
                 lease_token = :lease_token,
                 lease_expires_at = unixepoch() + :lease_seconds,
-                lease_model = :model
+                lease_model = :model,
+                lease_seat = (SELECT value FROM free_seat)
             WHERE task_id = COALESCE(
                 :task_id,
                 (
@@ -272,6 +287,7 @@ def _claim_review_task(
             )
                 AND status = 'queued'
                 AND ({RUN_SLOT_AVAILABLE})
+                AND (:seat_candidates IS NULL OR EXISTS (SELECT 1 FROM free_seat))
                 AND EXISTS (
                     SELECT 1
                     FROM github_review_runs AS r
@@ -289,6 +305,7 @@ def _claim_review_task(
             "max_role_parallel_runs": max_role_parallel_runs,
             "model": model,
             "max_model_parallel_runs": max_model_parallel_runs,
+            "seat_candidates": seat_candidates(seat_role),
         },
     ).mappings().one_or_none()
 
@@ -371,7 +388,8 @@ def requeue_expired_review_tasks(
             SET status = 'queued',
                 lease_token = NULL,
                 lease_expires_at = NULL,
-                lease_model = NULL
+                lease_model = NULL,
+                lease_seat = NULL
             WHERE status = 'running'
                 AND lease_expires_at <= unixepoch()
                 AND target_repo_id IN :allowed_repo_ids

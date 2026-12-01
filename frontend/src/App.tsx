@@ -74,7 +74,7 @@ function App() {
 
       void loadSeatSettings()
       return () => controller.abort()
-  }, [isGitHubConnected, officeControls, seatSettingsRetry])
+  }, [isGitHubConnected, officeControls, seatSettingsRetry, eventRevision])
 
 
   useEffect(() => {

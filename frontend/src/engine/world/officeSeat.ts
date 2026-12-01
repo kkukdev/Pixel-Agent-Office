@@ -13,6 +13,7 @@ export interface OfficeSeatAssignment {
     roleId: string
     roleLabel: string
     appearance: number
+    isRunning: boolean
 }
 
 export type OfficeSeatAssignments = ReadonlyMap<string, OfficeSeatAssignment>

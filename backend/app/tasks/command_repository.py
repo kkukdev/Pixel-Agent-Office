@@ -4,8 +4,9 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from app.agent_settings import AgentRole
 from app.tasks.task_history import record_task_status_change
-from app.tasks.task_leases import RUN_SLOT_AVAILABLE, TASK_LEASE_SECONDS
+from app.tasks.task_leases import AVAILABLE_LEASE_SEAT, RUN_SLOT_AVAILABLE, TASK_LEASE_SECONDS, seat_candidates
 from app.tasks.task_repository import CommandRoutingMode
 
 
@@ -26,16 +27,19 @@ def claim_next_command_task(
     max_concurrent_tasks: int,
     max_role_parallel_runs: int,
     max_model_parallel_runs: int | None,
+    seat_role: AgentRole | None = None,
 ) -> ClaimedCommandTask | None:
     """지정한 역할의 실행 가능한 명령을 공통 실행 한도 안에서 한 건 점유한다."""
     lease_token = str(uuid4())
     row = connection.execute(
         text(f"""
+            WITH free_seat AS MATERIALIZED ({AVAILABLE_LEASE_SEAT})
             UPDATE tasks
             SET status = 'running',
                 lease_token = :lease_token,
                 lease_expires_at = unixepoch() + :lease_seconds,
-                lease_model = :model
+                lease_model = :model,
+                lease_seat = (SELECT value FROM free_seat)
             WHERE task_id = (
                 SELECT candidate.task_id
                 FROM tasks AS candidate
@@ -57,6 +61,7 @@ def claim_next_command_task(
             )
                 AND status = 'queued'
                 AND ({RUN_SLOT_AVAILABLE})
+                AND (:seat_candidates IS NULL OR EXISTS (SELECT 1 FROM free_seat))
             RETURNING task_id, parent_task_id
         """),
         {
@@ -67,6 +72,7 @@ def claim_next_command_task(
             "max_concurrent_tasks": max_concurrent_tasks,
             "max_role_parallel_runs": max_role_parallel_runs,
             "max_model_parallel_runs": max_model_parallel_runs,
+            "seat_candidates": seat_candidates(seat_role),
         },
     ).mappings().one_or_none()
     if row is None:
@@ -94,7 +100,8 @@ def requeue_expired_command_tasks(connection: Connection, role_id: str) -> None:
             SET status = 'queued',
                 lease_token = NULL,
                 lease_expires_at = NULL,
-                lease_model = NULL
+                lease_model = NULL,
+                lease_seat = NULL
             WHERE status = 'running'
                 AND lease_expires_at <= unixepoch()
                 AND EXISTS (

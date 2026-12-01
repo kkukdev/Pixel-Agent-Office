@@ -1,8 +1,11 @@
+from json import dumps
 from typing import Literal
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from app.agent_settings import AgentRole, AgentSeat
+from app.database import engine
 from app.tasks.permission_repository import expire_task_grants
 from app.tasks.task_history import record_task_status_change
 
@@ -28,6 +31,50 @@ RUN_SLOT_AVAILABLE = """
         AND active_task.lease_token IS NOT NULL
         AND active_task.lease_expires_at > unixepoch()
 """
+
+# 좌석 선택과 임대 점유가 같은 UPDATE 안에서 이루어진다.
+AVAILABLE_LEASE_SEAT = """
+    SELECT candidate.value
+    FROM json_each(:seat_candidates) AS candidate
+    WHERE NOT EXISTS (
+        SELECT 1 FROM tasks AS active_task
+        WHERE active_task.status = 'running'
+            AND active_task.lease_token IS NOT NULL
+            AND active_task.lease_expires_at > unixepoch()
+            AND json_extract(active_task.lease_seat, '$.seat_id') = json_extract(candidate.value, '$.seat_id')
+    )
+    ORDER BY CAST(candidate.key AS INTEGER)
+    LIMIT 1
+"""
+
+
+class LeasedOfficeSeat(AgentSeat):
+    role_id: str
+    role_label: str
+
+
+def seat_candidates(role: AgentRole | None) -> str | None:
+    """역할의 좌석을 설정 순서대로 작업 점유 후보에 넣는다."""
+    if role is None:
+        return None
+    return dumps([
+        {**seat.model_dump(), "role_id": role.role_id, "role_label": role.label}
+        for seat in role.seats
+    ])
+
+
+def read_leased_office_seats() -> list[LeasedOfficeSeat]:
+    """오피스에 적용할 유효한 임대의 좌석과 외형을 읽는다."""
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT lease_seat
+            FROM tasks
+            WHERE status = 'running'
+                AND lease_token IS NOT NULL
+                AND lease_expires_at > unixepoch()
+                AND lease_seat IS NOT NULL
+        """)).scalars()
+        return [LeasedOfficeSeat.model_validate_json(row) for row in rows]
 
 
 class TaskLeaseLostError(RuntimeError):
@@ -56,7 +103,8 @@ def finish_task_lease(
                 error_code = :error_code,
                 lease_token = NULL,
                 lease_expires_at = NULL,
-                lease_model = NULL
+                lease_model = NULL,
+                lease_seat = NULL
             WHERE task_id = :task_id
                 AND status = 'running'
                 AND lease_token = :lease_token

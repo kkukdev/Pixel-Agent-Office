@@ -28,6 +28,7 @@ from app.tasks.change_request_repository import (
 )
 from app.tasks.permission_repository import decide_review_permission
 from app.tasks.plan_repository import PlannedTask, TaskPlanRequest, read_task_plan, save_task_plan
+from app.tasks.task_leases import LeasedOfficeSeat, read_leased_office_seats
 from app.tasks.task_repository import (
     CommandRoutingMode,
     create_command_task,
@@ -174,6 +175,12 @@ class DeveloperReviewStatus(BaseModel):
     running: int
 
 
+class OfficeAgentSettings(AgentSettings):
+    leased_seats: list[LeasedOfficeSeat] = Field(
+        description="유효한 실행 임대가 점유한 좌석과 점유 당시의 역할·외형",
+    )
+
+
 @app.get("/api/health", summary="API 서버 상태 확인")
 def health_check() -> dict[str, str]:
     """
@@ -201,12 +208,13 @@ def read_developer_status() -> DeveloperReviewStatus:
         503: {"description": "에이전트 설정을 읽거나 검증할 수 없음"},
     },
 )
-def read_office_agents() -> AgentSettings:
-    """오피스 화면에 표시할 역할과 좌석 배치를 반환한다."""
+def read_office_agents() -> OfficeAgentSettings:
+    """설정의 좌석 배치와 실행 중인 작업의 좌석을 함께 반환한다."""
     try:
-        return load_agent_settings()
+        settings = load_agent_settings()
     except AgentSettingsError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
+    return OfficeAgentSettings(roles=settings.roles, leased_seats=read_leased_office_seats())
 
 
 @app.get(

@@ -246,7 +246,8 @@ export async function createOfficeLayout(
             const roleLabel = assignment?.roleId === 'pm'
                 ? `${assignment.roleLabel} (자동 계획)`
                 : assignment?.roleLabel
-            const label = roleLabel ? `${roleLabel} · ${seat.label}` : seat.label
+            const positionLabel = roleLabel ? `${roleLabel} · ${seat.label}` : seat.label
+            const label = assignment?.isRunning ? `${positionLabel} · 실행 중` : positionLabel
             seatOptions.push({ id, label, roleId: assignment?.roleId ?? null })
         }
 
