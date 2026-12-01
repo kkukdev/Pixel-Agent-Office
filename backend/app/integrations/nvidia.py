@@ -28,6 +28,7 @@ def complete_nvidia_text(
     *,
     max_tokens: int = 512,
     enable_thinking: bool | None = None,
+    timeout_seconds: float = 30.0,
 ) -> str:
     """
     NVIDIA Build에 대화를 보내고 모델의 최종 응답 텍스트를 반환
@@ -52,7 +53,7 @@ def complete_nvidia_text(
             CHAT_COMPLETIONS_URL,
             headers={"Authorization": f"Bearer {API_KEY}"},
             json=payload,
-            timeout=30.0,
+            timeout=timeout_seconds,
         )
     except httpx2.TimeoutException:
         raise LLMProviderError("timeout", "NVIDIA API 응답 시간이 초과됐습니다.") from None

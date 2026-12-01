@@ -18,6 +18,8 @@ from app.tasks.task_leases import TaskLeaseLostError, finish_task_lease
 
 
 logger = getLogger(__name__)
+PM_PLAN_TIMEOUT_SECONDS = 60.0
+NEMOTRON_LIGHTNING_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 
 
 def _generate_plan(instruction: str, roles: list[AgentRole], model: str) -> TaskPlanRequest:
@@ -51,6 +53,9 @@ def _generate_plan(instruction: str, roles: list[AgentRole], model: str) -> Task
             },
         ],
         max_tokens=4096,
+        # Nemotron Lightning은 기본 추론을 사용한다. 계획에는 구조화된 최종 JSON을 요청한다.
+        enable_thinking=False if model == NEMOTRON_LIGHTNING_MODEL else None,
+        timeout_seconds=PM_PLAN_TIMEOUT_SECONDS,
     )
     # 코드 블록으로 감싼 JSON도 본문만 꺼내 동일한 계획 검증을 거친다.
     opening, _, contents = response.partition("\n")
