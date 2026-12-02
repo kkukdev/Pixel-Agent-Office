@@ -2,7 +2,6 @@ import { useState } from 'react'
 
 import { statusLabels } from './taskStatusLabels'
 import { useApiList } from '../../shared/api/useApiList'
-import { ReviewTaskDetail } from '../reviews/ReviewTaskDetail'
 
 
 type TaskSummary = {
@@ -24,14 +23,13 @@ type TaskFilter = (typeof filters)[number][0]
 
 
 export function TaskList({
-    initialTaskId,
     eventRevision,
+    onOpenTask,
 }: {
-    initialTaskId: string | null
     eventRevision: number
+    onOpenTask: (taskId: string, trigger: HTMLButtonElement) => void
 }) {
     const [filter, setFilter] = useState<TaskFilter>('all')
-    const [selectedTaskId, setSelectedTaskId] = useState(initialTaskId)
     const [refreshCount, setRefreshCount] = useState(0)
 
     const state = useApiList<TaskSummary>('/api/tasks?limit=20', refreshCount + eventRevision)
@@ -59,10 +57,7 @@ export function TaskList({
                         key={value}
                         type="button"
                         aria-pressed={filter === value}
-                        onClick={() => {
-                            setFilter(value)
-                            setSelectedTaskId(null)
-                        }}
+                        onClick={() => setFilter(value)}
                     >
                         {label}
                     </button>
@@ -85,23 +80,14 @@ export function TaskList({
                         <li key={task.task_id}>
                             <button
                                 type="button"
-                                aria-pressed={selectedTaskId === task.task_id}
-                                onClick={() => setSelectedTaskId(task.task_id)}
+                                aria-haspopup="dialog"
+                                onClick={(event) => onOpenTask(task.task_id, event.currentTarget)}
                             >
                                 작업 {task.task_id.slice(0, 8)} · {statusLabels[task.status] ?? task.status}
                             </button>
                         </li>
                     ))}
                 </ul>
-            )}
-
-            {selectedTaskId && (
-                <ReviewTaskDetail
-                    key={selectedTaskId}
-                    taskId={selectedTaskId}
-                    eventRevision={eventRevision}
-                    onSelectTask={setSelectedTaskId}
-                />
             )}
         </>
     )

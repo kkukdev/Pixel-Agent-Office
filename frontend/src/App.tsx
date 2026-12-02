@@ -1,6 +1,6 @@
 import './App.css'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 
 import { GitHubAccount } from './features/auth/GitHubAccount'
 import { loadOfficeSeatAssignments } from './features/office/loadOfficeSeatAssignments'
@@ -8,6 +8,7 @@ import { OfficeCanvas } from './features/office/OfficeCanvas'
 import { ResearchSchedules } from './features/research/ResearchSchedules'
 import { ReviewTargetPicker } from './features/reviews/ReviewTargetPicker'
 import { TaskCommandForm } from './features/tasks/TaskCommandForm'
+import { TaskDetailDialog } from './features/tasks/TaskDetailDialog'
 import { TaskList } from './features/tasks/TaskList'
 
 import type { OfficeControls, DeveloperSeatStatus } from './engine/world/createOfficeLayout'
@@ -20,6 +21,8 @@ type DeveloperWorkload = {
     running: number
 }
 
+type OpenTask = { taskId: string; trigger: HTMLElement | null }
+
 
 function App() {
   const [selectedSeatId, setSelectedSeatId] = useState<string | null>(null)
@@ -28,8 +31,10 @@ function App() {
   const [seatSettingsError, setSeatSettingsError] = useState('')
   const [seatSettingsRetry, setSeatSettingsRetry] = useState(0)
   const [isGitHubConnected, setIsGitHubConnected] = useState(false)
-  const [lastRegisteredTaskId, setLastRegisteredTaskId] = useState<string | null>(null)
+  const [openTask, setOpenTask] = useState<OpenTask | null>(null)
+  const [taskListRevision, setTaskListRevision] = useState(0)
   const [developerWorkload, setDeveloperWorkload] = useState<DeveloperWorkload | null>(null)
+  const taskListHeadingRef = useRef<HTMLHeadingElement>(null)
 
   const { connectionStatus, eventRevision } = useTaskEvents(isGitHubConnected)
   const seatOptions = configuredSeats ?? officeControls?.seatOptions ?? []
@@ -38,11 +43,22 @@ function App() {
   const handleGitHubConnectionChange = useCallback((connected: boolean) => {
       setIsGitHubConnected(connected)
       if (!connected) {
-          setLastRegisteredTaskId(null)
+          setOpenTask(null)
           setConfiguredSeats(null)
           setSeatSettingsError('')
       }
   }, [])
+
+  function showTask(taskId: string, trigger: HTMLElement) {
+      setOpenTask({ taskId, trigger })
+  }
+
+  function showRegisteredTask(taskId: string) {
+      const focused = document.activeElement
+      const trigger = focused instanceof HTMLElement && focused !== document.body ? focused : null
+      setTaskListRevision((revision) => revision + 1)
+      setOpenTask({ taskId, trigger })
+  }
 
   useEffect(() => {
       if (!officeControls) return
@@ -191,14 +207,14 @@ function App() {
           </button>
           {isGitHubConnected && (
             <>
-              <TaskCommandForm selectedSeat={selectedSeat} onCommandRegistered={setLastRegisteredTaskId} />
-              <ReviewTargetPicker onReviewRegistered={setLastRegisteredTaskId} />
+              <TaskCommandForm selectedSeat={selectedSeat} onCommandRegistered={showRegisteredTask} />
+              <ReviewTargetPicker onReviewRegistered={showRegisteredTask} />
             </>
           )}
         </section>
 
         <section className="office-panel office-task-list" aria-labelledby="task-list-title">
-            <h2 id="task-list-title" tabIndex={-1}>작업 목록</h2>
+            <h2 id="task-list-title" tabIndex={-1} ref={taskListHeadingRef}>작업 목록</h2>
 
             {isGitHubConnected && connectionStatus === 'reconnecting' && (
                 <p role="status">실시간 연결을 다시 시도하는 중입니다.</p>
@@ -209,9 +225,8 @@ function App() {
 
             {isGitHubConnected ? (
                 <TaskList
-                    key={lastRegisteredTaskId ?? 'task-list'}
-                    initialTaskId={lastRegisteredTaskId}
-                    eventRevision={eventRevision}
+                    eventRevision={eventRevision + taskListRevision}
+                    onOpenTask={showTask}
                 />
             ) : (
                 <p>작업 목록을 보려면 GitHub 계정을 연결해 주세요.</p>
@@ -221,13 +236,20 @@ function App() {
         {isGitHubConnected && (
           <ResearchSchedules
             eventRevision={eventRevision}
-            onOpenTask={(taskId) => {
-              setLastRegisteredTaskId(taskId)
-              document.getElementById('task-list-title')?.focus()
-            }}
+            onOpenTask={showTask}
           />
         )}
       </div>
+      {isGitHubConnected && openTask && (
+        <TaskDetailDialog
+          taskId={openTask.taskId}
+          trigger={openTask.trigger}
+          fallbackFocusRef={taskListHeadingRef}
+          eventRevision={eventRevision}
+          onSelectTask={(taskId) => setOpenTask((current) => current && { ...current, taskId })}
+          onDismiss={() => setOpenTask(null)}
+        />
+      )}
     </main>
   )
 }

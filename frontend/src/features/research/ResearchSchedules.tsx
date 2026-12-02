@@ -46,7 +46,7 @@ function ResearchRuns({
 }: {
     schedule: ResearchSchedule
     eventRevision: number
-    onOpenTask: (taskId: string) => void
+    onOpenTask: (taskId: string, trigger: HTMLButtonElement) => void
 }) {
     const [refreshCount, setRefreshCount] = useState(0)
     const url = `${RESEARCH_SCHEDULES_PATH}/${encodeURIComponent(schedule.schedule_id)}/runs`
@@ -94,7 +94,8 @@ function ResearchRuns({
                                     <div><dt>완료</dt><dd>{localTime(run.completed_at)}</dd></div>
                                 )}
                             </dl>
-                            <button type="button" onClick={() => onOpenTask(run.task_id)}>
+                            <button type="button" aria-haspopup="dialog"
+                                onClick={(event) => onOpenTask(run.task_id, event.currentTarget)}>
                                 {run.status === 'completed' ? '결과 보기' : '작업 보기'}
                             </button>
                         </li>
@@ -117,7 +118,7 @@ function ResearchScheduleList({
     initiallyOpen: string | null
     eventRevision: number
     onPageChange: (page: number) => void
-    onOpenTask: (taskId: string) => void
+    onOpenTask: (taskId: string, trigger: HTMLButtonElement) => void
 }) {
     const [openScheduleId, setOpenScheduleId] = useState(initiallyOpen)
     const [refreshCount, setRefreshCount] = useState(0)
@@ -211,7 +212,7 @@ export function ResearchSchedules({
     onOpenTask,
 }: {
     eventRevision: number
-    onOpenTask: (taskId: string) => void
+    onOpenTask: (taskId: string, trigger: HTMLButtonElement) => void
 }) {
     const [page, setPage] = useState(0)
     const [registeredId, setRegisteredId] = useState<string | null>(null)
