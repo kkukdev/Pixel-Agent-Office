@@ -28,6 +28,7 @@ from app.tasks.change_request_repository import (
 )
 from app.tasks.permission_repository import decide_review_permission
 from app.tasks.plan_repository import PlannedTask, TaskPlanRequest, read_task_plan, save_task_plan
+from app.tasks.research_schedule_router import research_schedules_router
 from app.tasks.task_leases import LeasedOfficeSeat, read_leased_office_seats
 from app.tasks.task_repository import (
     CommandRoutingMode,
@@ -692,6 +693,7 @@ def register_review(
 
 
 app.include_router(tasks_router)
+app.include_router(research_schedules_router)
 app.include_router(projects_router)
 app.include_router(github_auth_router)
 app.include_router(github_webhook_router)

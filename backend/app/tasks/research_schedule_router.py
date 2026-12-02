@@ -1,0 +1,43 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+
+from app.auth.github_auth import require_github_session
+from app.tasks.research_schedule_repository import (
+    ResearchSchedule,
+    ResearchScheduleRequest,
+    create_research_schedule,
+    list_research_schedules,
+)
+
+
+research_schedules_router = APIRouter(
+    prefix="/api/research-schedules",
+    dependencies=[Depends(require_github_session)],
+    responses={401: {"description": "GitHub 세션이 없거나 유효하지 않음"}},
+)
+
+
+@research_schedules_router.post(
+    "",
+    status_code=201,
+    summary="정기 리서치 예약 등록",
+    responses={403: {"description": "예약 등록 요청을 확인할 수 없음"}},
+)
+def register_research_schedule(
+    request: ResearchScheduleRequest,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> ResearchSchedule:
+    """시작 시각 또는 전달 목표 시각으로 매일 반복하는 리서치 예약을 저장한다."""
+    if action != "research-schedule-create":
+        raise HTTPException(status_code=403, detail="리서치 예약 등록 요청을 확인할 수 없습니다.")
+    return create_research_schedule(request)
+
+
+@research_schedules_router.get("", summary="정기 리서치 예약 목록 조회")
+def read_research_schedules(
+    limit: Annotated[int, Query(ge=1, le=100, description="최대 반환 예약 수")] = 20,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1, description="목록 앞에서 건너뛸 예약 수")] = 0,
+) -> list[ResearchSchedule]:
+    """서버에 저장된 리서치 예약을 최신 등록순으로 반환한다."""
+    return list_research_schedules(limit, offset)
