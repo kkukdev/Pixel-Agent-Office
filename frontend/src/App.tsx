@@ -7,6 +7,7 @@ import { loadOfficeSeatAssignments } from './features/office/loadOfficeSeatAssig
 import { OfficeCanvas } from './features/office/OfficeCanvas'
 import { ResearchSchedules } from './features/research/ResearchSchedules'
 import { ReviewTargetPicker } from './features/reviews/ReviewTargetPicker'
+import { ModelSettings } from './features/settings/ModelSettings'
 import { TaskCommandForm } from './features/tasks/TaskCommandForm'
 import { TaskDetailDialog } from './features/tasks/TaskDetailDialog'
 import { TaskList } from './features/tasks/TaskList'
@@ -239,6 +240,7 @@ function App() {
             onOpenTask={showTask}
           />
         )}
+        {isGitHubConnected && <ModelSettings />}
       </div>
       {isGitHubConnected && openTask && (
         <TaskDetailDialog

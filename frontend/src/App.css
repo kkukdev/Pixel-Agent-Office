@@ -100,6 +100,41 @@ label[for='office-seat'], .review-target-picker label, .task-command-form label,
   grid-column: 1 / -1;
 }
 
+.model-settings, .model-settings fieldset {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.model-settings {
+  grid-column: 1 / -1;
+}
+
+.model-settings fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  border: 1px solid #64748b;
+  border-radius: 0.375rem;
+}
+
+.model-settings :is(input, select) {
+  display: block;
+  width: min(100%, 32rem);
+  box-sizing: border-box;
+  margin-block-start: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #64748b;
+  border-radius: 0.375rem;
+  background: #111827;
+  color: #e8eef7;
+  font: inherit;
+}
+
+.model-test-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .research-schedule-form fieldset {
   display: grid;
   gap: 0.75rem;

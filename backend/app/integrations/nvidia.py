@@ -5,6 +5,8 @@ import httpx2
 
 
 CHAT_COMPLETIONS_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+MODELS_URL = "https://integrate.api.nvidia.com/v1/models"
+NEMOTRON_LIGHTNING_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 
 
 class ChatMessage(TypedDict):
@@ -21,6 +23,25 @@ class LLMProviderError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.retryable = retryable
+
+
+def list_nvidia_model_ids() -> list[str]:
+    """백엔드 자격 증명으로 모델 목록을 조회하고 모델 ID만 반환한다."""
+    key = os.getenv("NVIDIA_API_KEY", "").strip()
+    if not key:
+        raise LLMProviderError("configuration", "NVIDIA API 키를 설정해 주세요.")
+
+    try:
+        response = httpx2.get(MODELS_URL, headers={"Authorization": f"Bearer {key}"}, timeout=10)
+        if response.status_code in {401, 403}:
+            raise LLMProviderError("authentication", "NVIDIA API 키 또는 접근 권한을 확인해 주세요.")
+        response.raise_for_status()
+        models = response.json()["data"]
+        if not isinstance(models, list):
+            raise ValueError
+        return sorted({model["id"] for model in models if isinstance(model, dict) and isinstance(model.get("id"), str)})
+    except (httpx2.HTTPError, ValueError, KeyError, TypeError):
+        raise LLMProviderError("catalog_unavailable", "NVIDIA 모델 목록을 조회하지 못했습니다.") from None
 
 
 def complete_nvidia_text(

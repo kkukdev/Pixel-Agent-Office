@@ -2,6 +2,7 @@ import argparse
 import os
 
 from app.agent_settings import AgentSettingsError
+from app.provider_settings import ProviderSettingsError
 from app.tasks.review_runner import run_next_review_task
 from app.tasks.scheduler_settings import SchedulerSettingsError
 from app.tasks.worker_loop import watch_tasks
@@ -12,7 +13,7 @@ def main() -> int:
     대기 중인 PR 리뷰를 한 번 또는 계속 처리
     """
     parser = argparse.ArgumentParser(description="대기 중인 PR 리뷰 실행")
-    parser.add_argument("--model", required=True, help="리뷰에 사용할 NVIDIA 모델 ID")
+    parser.add_argument("--model", help="Developer 역할 설정 대신 사용할 NVIDIA 모델 ID")
     parser.add_argument("--watch", action="store_true", help="종료 요청까지 대기열을 계속 확인")
     args = parser.parse_args()
 
@@ -23,7 +24,7 @@ def main() -> int:
         if args.watch:
             return watch_tasks("PR 리뷰", lambda: run_next_review_task(model=args.model))
         result = run_next_review_task(model=args.model)
-    except (AgentSettingsError, SchedulerSettingsError) as error:
+    except (AgentSettingsError, ProviderSettingsError, SchedulerSettingsError) as error:
         parser.error(str(error))
 
     if result is None:

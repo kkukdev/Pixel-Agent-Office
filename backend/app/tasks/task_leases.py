@@ -81,6 +81,24 @@ class TaskLeaseLostError(RuntimeError):
     """작업의 실행 임대가 만료됐거나 다른 워커로 넘어갔다."""
 
 
+def switch_task_lease_model(task_id: str, *, lease_token: str, model: str, limit: int) -> bool:
+    """유효한 작업의 역할과 좌석을 유지한 채 예비 모델의 실행 자리를 확보한다."""
+    with engine.begin() as connection:
+        updated = connection.execute(text("""
+            UPDATE tasks SET lease_model = :model
+            WHERE task_id = :task_id AND status = 'running' AND lease_token = :lease_token
+                AND lease_expires_at > unixepoch()
+                AND (
+                    SELECT COUNT(*) FROM tasks AS active
+                    WHERE active.task_id != :task_id AND active.status = 'running'
+                        AND active.lease_token IS NOT NULL AND active.lease_expires_at > unixepoch()
+                        AND (active.lease_model = :model OR active.lease_model IS NULL)
+                ) < :limit
+            RETURNING task_id
+        """), {"task_id": task_id, "lease_token": lease_token, "model": model, "limit": limit}).scalar_one_or_none()
+        return updated is not None
+
+
 def finish_task_lease(
     connection: Connection,
     task_id: str,

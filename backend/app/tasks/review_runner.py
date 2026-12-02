@@ -15,12 +15,14 @@ from app.integrations.github_app import (
     read_pull_request_files,
     sync_pull_request_review,
 )
-from app.integrations.nvidia import ChatMessage, LLMProviderError, complete_nvidia_text
+from app.integrations.nvidia import ChatMessage, LLMProviderError, NEMOTRON_LIGHTNING_MODEL, complete_nvidia_text
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
+from app.provider_settings import resolve_role_models
 from app.tasks.external_execution_repository import confirm_external_execution, reserve_external_execution
+from app.tasks.model_execution import TaskModelRunner
 from app.tasks.review_batches import ReviewBatchError, build_review_batches
 from app.tasks.review_publication_repository import prepare_review_publication, snapshot_review_publication
-from app.tasks.scheduler_settings import load_scheduler_settings
+from app.tasks.scheduler_settings import SchedulerSettings, load_scheduler_settings
 from app.tasks.task_leases import TaskLeaseLostError
 from app.tasks.task_repository import (
     ClaimedReviewTask,
@@ -35,16 +37,12 @@ from app.tasks.task_repository import (
 from app.tasks.tool_permissions import ReviewToolPermissionError, require_review_tool_permission
 
 
-def _load_review_limits(model: str) -> tuple[int, AgentRole | None, int | None]:
-    """전역 한도, Developer 역할 설정, 모델 한도를 읽는다."""
+def _load_review_limits() -> tuple[SchedulerSettings, AgentRole | None]:
+    """스케줄러와 Developer 역할의 실행 한도를 읽는다."""
     scheduler = load_scheduler_settings()
     agents = load_agent_settings()
     developer = next((role for role in agents.roles if role.role_id == "developer"), None)
-    return (
-        scheduler.max_concurrent_tasks,
-        developer,
-        scheduler.model_max_parallel_runs.get(model),
-    )
+    return scheduler, developer
 
 
 def _review_text(
@@ -80,7 +78,7 @@ def _review_text(
         },
         {"role": "user", "content": changes},
     ]
-    enable_thinking = False
+    enable_thinking = False if model == NEMOTRON_LIGHTNING_MODEL else None
     review_input = {
         "base_sha": base_sha,
         "head_sha": head_sha,
@@ -125,34 +123,37 @@ def run_review_task(
     task_id: str,
     project_id: str,
     *,
-    model: str,
+    model: str | None = None,
 ) -> Literal["completed", "failed", "not_claimed"]:
     """
     대기 중인 PR 리뷰 한 건을 실행하고 최종 상태를 저장
     """
-    global_limit, developer, model_limit = _load_review_limits(model)
+    scheduler, developer = _load_review_limits()
+    models = resolve_role_models("developer", model)
+    primary_model = models.primary.model_id
     with engine.begin() as connection:
         task = claim_review_task(
             connection,
             task_id,
-            max_concurrent_tasks=global_limit,
+            max_concurrent_tasks=scheduler.max_concurrent_tasks,
             max_role_parallel_runs=developer.max_parallel_runs if developer is not None else 0,
-            model=model,
-            max_model_parallel_runs=model_limit,
+            model=primary_model,
+            max_model_parallel_runs=scheduler.model_max_parallel_runs.get(primary_model),
             seat_role=developer,
         )
 
     if task is None:
         return "not_claimed"
 
-    return _run_claimed_review_task(task, project_id, model=model)
+    model_runner = TaskModelRunner(task.task_id, task.lease_token, models, scheduler)
+    return _run_claimed_review_task(task, project_id, model_runner=model_runner)
 
 
 def _run_claimed_review_task(
     task: ClaimedReviewTask,
     project_id: str,
     *,
-    model: str,
+    model_runner: TaskModelRunner,
 ) -> Literal["completed", "failed"]:
     """
     이미 점유한 리뷰를 실행하고 임대 토큰으로 결과를 저장
@@ -176,7 +177,7 @@ def _run_claimed_review_task(
 
         prepared = snapshot["prepared_markdown"]
         if prepared is None:
-            report = _generate_review_report(task, repository, model)
+            report = _generate_review_report(task, repository, model_runner)
         else:
             report = ReviewReport(snapshot["base_sha"], snapshot["head_sha"], prepared)
 
@@ -234,7 +235,7 @@ class ReviewReport:
     markdown: str
 
 
-def _generate_review_report(task: ClaimedReviewTask, repository: AllowedRepository, model: str) -> ReviewReport:
+def _generate_review_report(task: ClaimedReviewTask, repository: AllowedRepository, model_runner: TaskModelRunner) -> ReviewReport:
     require_review_tool_permission(
         "github.read_pull_request_diff",
         permission_mode=task.permission_mode,
@@ -276,19 +277,19 @@ def _generate_review_report(task: ClaimedReviewTask, repository: AllowedReposito
             f"- 리뷰 묶음: {len(batches)}개",
         ]
         for index, batch in enumerate(batches, start=1):
-            review = _review_text(
+            review = model_runner.run(lambda model: _review_text(
                 task, model, batch, requested_repo_id=repository.repo_id,
                 part_index=index, base_sha=files.base_sha, head_sha=files.head_sha,
-            )
+            ))
             sections.append(f"### 묶음 {index}/{len(batches)}\n\n{review}")
         return ReviewReport(files.base_sha, files.head_sha, "\n\n".join(sections))
 
     if not pull_request.diff.strip():
         raise ReviewBatchError("empty_diff", "리뷰할 변경 내용이 없습니다.")
-    review = _review_text(
+    review = model_runner.run(lambda model: _review_text(
         task, model, pull_request.diff, requested_repo_id=repository.repo_id, part_index=0,
         base_sha=pull_request.base_sha, head_sha=pull_request.head_sha, max_tokens=4096,
-    )
+    ))
     report = (
         f"## PR #{task.pull_number} 리뷰\n\n"
         f"- Base: `{pull_request.base_sha}`\n"
@@ -357,12 +358,14 @@ def _publish_review(task: ClaimedReviewTask, repository: AllowedRepository, repo
 
 def run_next_review_task(
     *,
-    model: str,
+    model: str | None = None,
 ) -> tuple[str, Literal["completed", "failed"]] | None:
     """
     허용된 저장소의 다음 리뷰를 실행하고 작업 ID와 결과를 반환
     """
-    global_limit, developer, model_limit = _load_review_limits(model)
+    scheduler, developer = _load_review_limits()
+    models = resolve_role_models("developer", model)
+    primary_model = models.primary.model_id
     project_ids_by_repo = {
         repository.repo_id: repository.project_id
         for repository in load_allowed_repositories().values()
@@ -374,20 +377,17 @@ def run_next_review_task(
         task = claim_next_review_task(
             connection,
             allowed_repo_ids,
-            max_concurrent_tasks=global_limit,
+            max_concurrent_tasks=scheduler.max_concurrent_tasks,
             max_role_parallel_runs=developer.max_parallel_runs if developer is not None else 0,
-            model=model,
-            max_model_parallel_runs=model_limit,
+            model=primary_model,
+            max_model_parallel_runs=scheduler.model_max_parallel_runs.get(primary_model),
             seat_role=developer,
         )
 
     if task is None:
         return None
 
-    status = _run_claimed_review_task(
-        task,
-        project_ids_by_repo[task.target_repo_id],
-        model=model,
-    )
+    model_runner = TaskModelRunner(task.task_id, task.lease_token, models, scheduler)
+    status = _run_claimed_review_task(task, project_ids_by_repo[task.target_repo_id], model_runner=model_runner)
 
     return task.task_id, status

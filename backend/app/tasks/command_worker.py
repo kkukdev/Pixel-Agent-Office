@@ -4,6 +4,7 @@ import sys
 from functools import partial
 
 from app.agent_settings import AgentSettingsError
+from app.provider_settings import ProviderSettingsError
 from app.tasks.command_runner import run_next_command_task
 from app.tasks.scheduler_settings import SchedulerSettingsError
 from app.tasks.task_leases import TaskLeaseLostError
@@ -14,7 +15,7 @@ def main() -> int:
     """지정한 역할의 명령을 한 번 또는 계속 실행한다."""
     parser = argparse.ArgumentParser(description="대기 중인 역할 명령 실행")
     parser.add_argument("--role", required=True, help="실행할 역할 ID (예: researcher)")
-    parser.add_argument("--model", required=True, help="명령에 사용할 NVIDIA 모델 ID")
+    parser.add_argument("--model", help="역할 설정 대신 사용할 NVIDIA 모델 ID")
     parser.add_argument("--watch", action="store_true", help="종료 요청까지 대기열을 계속 확인")
     args = parser.parse_args()
 
@@ -26,7 +27,7 @@ def main() -> int:
         if args.watch:
             return watch_tasks(f"{args.role} 명령", run_next)
         result = run_next()
-    except (AgentSettingsError, SchedulerSettingsError) as error:
+    except (AgentSettingsError, ProviderSettingsError, SchedulerSettingsError) as error:
         parser.error(str(error))
     except TaskLeaseLostError as error:
         print(str(error), file=sys.stderr)
