@@ -362,11 +362,13 @@ def finish_review_task(
     lease_token: str,
     result_markdown: str | None = None,
     error_code: str | None = None,
+    github_review_url: str | None = None,
+    review_publication_error: str | None = None,
 ) -> bool:
     """
     실행 중인 PR 리뷰의 최종 상태와 이력을 저장
     """
-    return finish_task_lease(
+    finished = finish_task_lease(
         connection,
         task_id,
         lease_token=lease_token,
@@ -374,6 +376,17 @@ def finish_review_task(
         result_markdown=result_markdown,
         error_code=error_code,
     )
+    if finished:
+        connection.execute(text("""
+            UPDATE github_review_publications
+            SET github_url = :github_url, error_code = :publication_error, prepared_markdown = NULL
+            WHERE task_id = :task_id
+        """), {
+            "task_id": task_id,
+            "github_url": github_review_url,
+            "publication_error": review_publication_error,
+        })
+    return finished
 
 
 def requeue_expired_review_tasks(
@@ -512,6 +525,9 @@ def get_task(task_id: str) -> RowMapping | None:
             text("""
                 SELECT t.task_id, t.parent_task_id, t.target_repo_id, t.status, t.priority, t.permission_mode,
                        t.result_markdown, t.error_code,
+                       publication.mode AS review_publish_mode,
+                       publication.github_url AS github_review_url,
+                       publication.error_code AS review_publication_error,
                        command.role_id AS command_role_id,
                        command.routing_mode AS command_routing_mode,
                        command.instruction AS command_instruction,
@@ -528,6 +544,7 @@ def get_task(task_id: str) -> RowMapping | None:
                        change.status AS change_status,
                        change.follow_up AS change_follow_up
                 FROM tasks AS t
+                LEFT JOIN github_review_publications AS publication ON publication.task_id = t.task_id
                 LEFT JOIN task_commands AS command ON command.task_id = t.task_id
                 LEFT JOIN permission_requests AS pending
                     ON t.status = 'waiting_approval'

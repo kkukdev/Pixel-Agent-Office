@@ -3,6 +3,9 @@
 - project_id: sample-project
   repo_id: 123456
   installation_id: 789012
+  # internal은 오피스, github는 GitHub PR, both는 양쪽에 게시합니다.
+  # GitHub 게시에는 비공개 저장소와 App의 Pull requests 쓰기 권한이 필요합니다.
+  review_publish_mode: internal
   auto_review:
     # 이 저장소의 PR을 자동으로 리뷰하려면 true로 변경합니다.
     enabled: false

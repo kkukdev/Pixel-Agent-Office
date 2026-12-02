@@ -14,6 +14,7 @@ REPOSITORIES_PATH = PROJECT_ROOT / "config" / "repos.yaml"
 
 
 ReviewAction = Literal["opened", "reopened", "synchronize", "ready_for_review"]
+ReviewPublishMode = Literal["internal", "github", "both"]
 FilterValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
@@ -60,6 +61,7 @@ class AllowedRepository(BaseModel):
     repo_id: int = Field(gt=0, le=2**63 - 1)
     installation_id: int = Field(gt=0)
     auto_review: AutoReviewPolicy = Field(default_factory=AutoReviewPolicy)
+    review_publish_mode: ReviewPublishMode = "internal"
 
 
 _repository_list = TypeAdapter(list[AllowedRepository])

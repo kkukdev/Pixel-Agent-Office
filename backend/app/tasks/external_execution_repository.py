@@ -5,6 +5,7 @@ from uuid import uuid4
 from sqlalchemy import text
 
 from app.database import engine
+from app.tasks.task_leases import TaskLeaseLostError
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,7 @@ def reserve_external_execution(
     task_id: str,
     *,
     target_repo_id: int,
+    lease_token: str,
     action: str,
     operation_key: str,
 ) -> ExternalExecution:
@@ -31,6 +33,7 @@ def reserve_external_execution(
         "execution_id": str(uuid4()),
         "task_id": task_id,
         "target_repo_id": target_repo_id,
+        "lease_token": lease_token,
         "action": action,
         "operation_key": operation_key,
     }
@@ -41,6 +44,7 @@ def reserve_external_execution(
             SELECT :execution_id, task_id, target_repo_id, :action, :operation_key
             FROM tasks
             WHERE task_id = :task_id AND target_repo_id = :target_repo_id
+                AND status = 'running' AND lease_token = :lease_token AND lease_expires_at > unixepoch()
             ON CONFLICT (target_repo_id, action, operation_key) DO NOTHING
             RETURNING execution_id
         """), params).scalar_one_or_none()
@@ -52,11 +56,13 @@ def reserve_external_execution(
             FROM external_executions AS execution
             JOIN tasks AS requested_task ON requested_task.task_id = :task_id
                 AND requested_task.target_repo_id = execution.target_repo_id
+                AND requested_task.status = 'running' AND requested_task.lease_token = :lease_token
+                AND requested_task.lease_expires_at > unixepoch()
             WHERE execution.target_repo_id = :target_repo_id
                 AND execution.action = :action AND execution.operation_key = :operation_key
         """), params).mappings().one_or_none()
         if existing is None:
-            raise LookupError("지정한 저장소에서 외부 실행을 요청한 작업을 찾을 수 없습니다.")
+            raise TaskLeaseLostError("지정한 저장소에서 외부 실행을 예약할 수 있는 작업 임대가 없습니다.")
         if existing["external_id"] is None:
             return ExternalExecution(existing["execution_id"], "needs_check")
         return ExternalExecution(existing["execution_id"], "completed", existing["external_id"])

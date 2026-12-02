@@ -19,7 +19,7 @@ from app.integrations.github_app import (
     pull_request_exists,
 )
 from app.integrations.github_webhook import github_webhook_router
-from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
+from app.projects.repository_settings import AllowedRepository, ReviewPublishMode, load_allowed_repositories
 from app.tasks.change_request_repository import (
     ChangeDecision,
     ChangeFollowUp,
@@ -129,6 +129,12 @@ class TaskCommand(BaseModel):
     instruction: str
 
 
+class ReviewPublication(BaseModel):
+    mode: ReviewPublishMode
+    github_url: str | None
+    error_code: str | None
+
+
 class TaskDetail(TaskSummary):
     parent_task_id: UUID | None = Field(default=None, description="계획에서 생성된 하위 작업의 부모 작업 ID")
     priority: int
@@ -136,6 +142,7 @@ class TaskDetail(TaskSummary):
     command: TaskCommand | None = None
     pending_permission_request: PendingPermissionRequest | None = None
     change_request: RequirementChangeRequest | None = None
+    review_publication: ReviewPublication | None = None
     result_markdown: str | None
     error_code: str | None = Field(
         description="실패 원인 코드. 저장된 오류 코드가 없으면 null.",
@@ -313,6 +320,12 @@ def read_task(task_id: UUID) -> TaskDetail:
         raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
 
     detail = TaskDetail.model_validate(task)
+    if task["review_publish_mode"] is not None:
+        detail.review_publication = ReviewPublication(
+            mode=task["review_publish_mode"],
+            github_url=task["github_review_url"],
+            error_code=task["review_publication_error"],
+        )
     if task["command_role_id"] is not None:
         detail.command = TaskCommand(
             role_id=task["command_role_id"],

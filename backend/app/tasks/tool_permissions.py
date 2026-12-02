@@ -13,6 +13,7 @@ class ReviewToolPermissionError(RuntimeError):
 _REVIEW_ACTION_MODES: dict[str, tuple[PermissionMode, ...]] = {
     "github.read_pull_request_diff": ("A", "B", "C"),
     "github.read_pull_request_files": ("A", "B", "C"),
+    "github.publish_pull_request_review": ("B", "C"),
     "nvidia.generate_review": ("A", "B", "C"),
 }
 

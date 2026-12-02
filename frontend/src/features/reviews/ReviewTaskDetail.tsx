@@ -21,6 +21,11 @@ type ReviewTask = {
     } | null
     pending_permission_request: PendingPermissionRequest | null
     change_request: RequirementChangeRequest | null
+    review_publication: {
+        mode: 'internal' | 'github' | 'both'
+        github_url: string | null
+        error_code: string | null
+    } | null
     result_markdown: string | null
     error_code: string | null
 }
@@ -31,6 +36,20 @@ type DetailState =
     | { status: 'error'; message: string }
 
 type PriorityFeedback = { status: 'saved' | 'error'; message: string }
+
+const publicationModeLabels = {
+    internal: '오피스 내부',
+    github: 'GitHub PR',
+    both: '오피스 내부 및 GitHub PR',
+}
+
+const publicationErrors: Record<string, string> = {
+    github_publish_permission_denied: '작업 또는 GitHub App에 리뷰 게시 권한이 없습니다.',
+    github_publish_visibility: '비공개 저장소로 확인할 수 없어 GitHub 게시를 중단했습니다.',
+    github_publish_pr_changed: '리뷰 이후 PR이 닫혔거나 커밋이 변경되었습니다.',
+    github_publish_unconfirmed: 'GitHub에서 게시 결과를 확인하지 못했습니다. PR에서 게시 여부를 확인해 주세요.',
+    github_publish_failed: 'GitHub에 리뷰를 게시하지 못했습니다.',
+}
 
 
 export function ReviewTaskDetail({
@@ -82,6 +101,7 @@ export function ReviewTaskDetail({
                 const pending = task?.pending_permission_request
                 const change = task?.change_request
                 const command = task?.command
+                const publication = task?.review_publication
                 if (
                     task?.task_id !== taskId
                     || (task.parent_task_id != null && typeof task.parent_task_id !== 'string')
@@ -109,6 +129,14 @@ export function ReviewTaskDetail({
                         || !['pending', 'approved', 'denied'].includes(change.status)
                         || (change.follow_up !== null
                             && !['explore_alternatives', 'pm_replan', 'stop'].includes(change.follow_up))
+                    ))
+                    || (publication != null && (
+                        !['internal', 'github', 'both'].includes(publication.mode)
+                        || (publication.github_url !== null && (
+                            typeof publication.github_url !== 'string'
+                            || !publication.github_url.startsWith('https://github.com/')
+                        ))
+                        || (publication.error_code !== null && typeof publication.error_code !== 'string')
                     ))
                     || (task.result_markdown !== null && typeof task.result_markdown !== 'string')
                     || (task.error_code !== null && typeof task.error_code !== 'string')
@@ -276,7 +304,26 @@ export function ReviewTaskDetail({
                             <p id="task-priority-hint">숫자가 높을수록 먼저 실행됩니다.</p>
                         </form>
                     )}
-                    {detail.task.error_code && <p>실패 코드 {detail.task.error_code}</p>}
+                    {detail.task.error_code && detail.task.error_code !== detail.task.review_publication?.error_code && (
+                        <p>실패 코드 {detail.task.error_code}</p>
+                    )}
+                    {detail.task.review_publication && (
+                        <div>
+                            <p>리뷰 게시 위치 · {publicationModeLabels[detail.task.review_publication.mode]}</p>
+                            {detail.task.review_publication.github_url && (
+                                <a href={detail.task.review_publication.github_url} target="_blank" rel="noreferrer">
+                                    GitHub에서 리뷰 열기
+                                </a>
+                            )}
+                            {detail.task.review_publication.error_code && (
+                                <p>
+                                    {detail.task.review_publication.mode === 'both' && '오피스 보고서를 저장했습니다. '}
+                                    {publicationErrors[detail.task.review_publication.error_code]
+                                        ?? detail.task.review_publication.error_code}
+                                </p>
+                            )}
+                        </div>
+                    )}
                     {detail.task.result_markdown && (
                         <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                             {detail.task.result_markdown}
