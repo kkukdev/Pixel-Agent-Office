@@ -80,7 +80,7 @@ def read_research_schedule_runs(
     limit: Annotated[int, Query(ge=1, le=100, description="최대 반환 회차 수")] = 20,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1, description="목록 앞에서 건너뛸 회차 수")] = 0,
 ) -> list[ResearchScheduleRun]:
-    """최신 회차부터 예정 시각, 대기열 등록 시각, 작업 상태를 조회한다."""
+    """최신 회차의 작업 상태, 예정·등록·완료 시각과 전달 지연 여부를 조회한다."""
     runs = list_research_schedule_runs(str(schedule_id), limit, offset)
     if runs is None:
         raise HTTPException(status_code=404, detail="리서치 예약을 찾을 수 없습니다.")

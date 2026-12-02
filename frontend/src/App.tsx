@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { GitHubAccount } from './features/auth/GitHubAccount'
 import { loadOfficeSeatAssignments } from './features/office/loadOfficeSeatAssignments'
 import { OfficeCanvas } from './features/office/OfficeCanvas'
+import { ResearchSchedules } from './features/research/ResearchSchedules'
 import { ReviewTargetPicker } from './features/reviews/ReviewTargetPicker'
 import { TaskCommandForm } from './features/tasks/TaskCommandForm'
 import { TaskList } from './features/tasks/TaskList'
@@ -197,7 +198,7 @@ function App() {
         </section>
 
         <section className="office-panel office-task-list" aria-labelledby="task-list-title">
-            <h2 id="task-list-title">작업 목록</h2>
+            <h2 id="task-list-title" tabIndex={-1}>작업 목록</h2>
 
             {isGitHubConnected && connectionStatus === 'reconnecting' && (
                 <p role="status">실시간 연결을 다시 시도하는 중입니다.</p>
@@ -216,6 +217,16 @@ function App() {
                 <p>작업 목록을 보려면 GitHub 계정을 연결해 주세요.</p>
             )}
         </section>
+
+        {isGitHubConnected && (
+          <ResearchSchedules
+            eventRevision={eventRevision}
+            onOpenTask={(taskId) => {
+              setLastRegisteredTaskId(taskId)
+              document.getElementById('task-list-title')?.focus()
+            }}
+          />
+        )}
       </div>
     </main>
   )
