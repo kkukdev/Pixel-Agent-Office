@@ -63,7 +63,7 @@ def enqueue_due_research_runs(now: datetime | None = None) -> int:
                         (schedule_id, local_date, scheduled_start_at, delivery_due_at, enqueued_at, max_retries)
                     SELECT schedule_id, :local_date, :scheduled_start_at, :delivery_due_at, :enqueued_at, max_retries
                     FROM research_schedules
-                    WHERE schedule_id = :schedule_id AND enabled = 1
+                    WHERE schedule_id = :schedule_id AND enabled = 1 AND deleted_at IS NULL
                         AND NOT EXISTS (
                             SELECT 1 FROM research_schedule_runs
                             WHERE schedule_id = :schedule_id AND local_date >= :local_date

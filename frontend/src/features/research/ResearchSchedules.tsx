@@ -5,6 +5,7 @@ import { statusLabels } from '../tasks/taskStatusLabels'
 import { ResearchScheduleForm } from './ResearchScheduleForm'
 import {
     RESEARCH_SCHEDULES_PATH,
+    deleteResearchSchedule,
     saveResearchSchedule,
     type DeliveryStatus,
     type ResearchRun,
@@ -140,8 +141,9 @@ function ResearchScheduleList({
 }) {
     const [openScheduleId, setOpenScheduleId] = useState(initiallyOpen)
     const [refreshCount, setRefreshCount] = useState(0)
-    const [savingId, setSavingId] = useState<string | null>(null)
-    const [errorMessage, setErrorMessage] = useState('')
+    const [saving, setSaving] = useState<{ scheduleId: string; action: 'toggle' | 'delete' } | null>(null)
+    const [feedback, setFeedback] = useState<{ error: boolean; message: string } | null>(null)
+    const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set())
     const [changedSchedule, setChangedSchedule] = useState<ResearchSchedule | null>(null)
     const pending = useRef<AbortController | null>(null)
     const state = useApiList<ResearchSchedule>(
@@ -151,36 +153,52 @@ function ResearchScheduleList({
 
     useEffect(() => () => pending.current?.abort(), [])
 
-    async function toggleSchedule(schedule: ResearchSchedule) {
+    async function changeSchedule(schedule: ResearchSchedule, action: 'toggle' | 'delete') {
         if (pending.current) return
+        if (action === 'delete' && !window.confirm(
+            '이 예약을 삭제할까요? 새 회차 생성이 중단됩니다. 이미 생성된 작업과 결과는 보존됩니다.',
+        )) return
+
         const controller = new AbortController()
         pending.current = controller
-        setSavingId(schedule.schedule_id)
-        setErrorMessage('')
+        setSaving({ scheduleId: schedule.schedule_id, action })
+        setFeedback(null)
         try {
             const path = `${RESEARCH_SCHEDULES_PATH}/${encodeURIComponent(schedule.schedule_id)}`
-            const updated = await saveResearchSchedule(path, 'PATCH', { enabled: !schedule.enabled }, controller.signal)
-            if (controller.signal.aborted) return
-            setChangedSchedule(updated)
+            if (action === 'delete') {
+                await deleteResearchSchedule(path, controller.signal)
+                if (controller.signal.aborted) return
+
+                setDeletedIds((ids) => new Set([...ids, schedule.schedule_id]))
+                setOpenScheduleId((id) => id === schedule.schedule_id ? null : id)
+                setFeedback({ error: false, message: '리서치 예약을 삭제했습니다.' })
+            } else {
+                const updated = await saveResearchSchedule(path, 'PATCH', { enabled: !schedule.enabled }, controller.signal)
+                if (controller.signal.aborted) return
+                setChangedSchedule(updated)
+            }
             setRefreshCount((count) => count + 1)
         } catch (error) {
             if (!controller.signal.aborted) {
-                setErrorMessage(error instanceof Error ? error.message : '예약 상태를 변경하지 못했습니다.')
+                setFeedback({
+                    error: true,
+                    message: error instanceof Error ? error.message : '예약 상태를 변경하지 못했습니다.',
+                })
             }
         } finally {
             pending.current = null
-            if (!controller.signal.aborted) setSavingId(null)
+            if (!controller.signal.aborted) setSaving(null)
         }
     }
 
-    const items = state.status === 'ready' ? state.items : []
+    const items = state.status === 'ready' ? state.items.filter((item) => !deletedIds.has(item.schedule_id)) : []
 
     return (
         <div className="research-schedule-list">
             <h3>등록된 예약</h3>
             {state.status === 'loading' && <p role="status">예약을 불러오는 중입니다.</p>}
             {state.status === 'error' && <p role="alert">{state.message}</p>}
-            {errorMessage && <p role="alert">{errorMessage}</p>}
+            {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
             {state.status === 'ready' && items.length === 0 && <p>등록된 리서치 예약이 없습니다.</p>}
             {items.slice(0, PAGE_SIZE).map((item) => {
                 const schedule = changedSchedule?.schedule_id === item.schedule_id ? changedSchedule : item
@@ -202,13 +220,21 @@ function ResearchScheduleList({
                             {' · 최대 재시도 '}{schedule.max_retries}회
                         </p>
                         <div className="research-actions">
-                            <button type="button" disabled={savingId !== null}
-                                onClick={() => void toggleSchedule(schedule)}>
-                                {savingId === schedule.schedule_id ? '변경 중…' : (schedule.enabled ? '일시 중지' : '재개')}
+                            <button type="button" disabled={saving !== null}
+                                onClick={() => void changeSchedule(schedule, 'toggle')}>
+                                {saving?.scheduleId === schedule.schedule_id && saving.action === 'toggle'
+                                    ? '변경 중…'
+                                    : (schedule.enabled ? '일시 중지' : '재개')}
                             </button>
                             <button type="button" aria-expanded={expanded}
                                 onClick={() => setOpenScheduleId(expanded ? null : schedule.schedule_id)}>
                                 {expanded ? '회차 접기' : '최근 회차 보기'}
+                            </button>
+                            <button type="button" disabled={saving !== null}
+                                onClick={() => void changeSchedule(schedule, 'delete')}>
+                                {saving?.scheduleId === schedule.schedule_id && saving.action === 'delete'
+                                    ? '삭제 중…'
+                                    : '예약 삭제'}
                             </button>
                         </div>
                         {expanded && <ResearchRuns schedule={schedule} eventRevision={eventRevision} onOpenTask={onOpenTask} />}

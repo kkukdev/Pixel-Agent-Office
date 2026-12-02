@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 
 from app.auth.github_auth import require_github_session
 from app.tasks.research_schedule_repository import (
@@ -9,6 +9,7 @@ from app.tasks.research_schedule_repository import (
     ResearchScheduleActivity,
     ResearchScheduleRequest,
     ResearchScheduleRun,
+    archive_research_schedule,
     create_research_schedule,
     list_research_schedule_runs,
     list_research_schedules,
@@ -68,6 +69,27 @@ def update_research_schedule_activity(
     if schedule is None:
         raise HTTPException(status_code=404, detail="리서치 예약을 찾을 수 없습니다.")
     return schedule
+
+
+@research_schedules_router.delete(
+    "/{schedule_id}",
+    status_code=204,
+    summary="정기 리서치 예약 삭제",
+    responses={
+        403: {"description": "예약 삭제 요청을 확인할 수 없음"},
+        404: {"description": "해당 예약을 찾을 수 없음"},
+    },
+)
+def delete_research_schedule(
+    schedule_id: UUID,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> Response:
+    """예약을 삭제해 새 회차 생성을 중단하고 기존 이력을 보존한다."""
+    if action != "research-schedule-delete":
+        raise HTTPException(status_code=403, detail="리서치 예약 삭제 요청을 확인할 수 없습니다.")
+    if not archive_research_schedule(str(schedule_id)):
+        raise HTTPException(status_code=404, detail="리서치 예약을 찾을 수 없습니다.")
+    return Response(status_code=204)
 
 
 @research_schedules_router.get(

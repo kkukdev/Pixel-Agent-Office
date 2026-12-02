@@ -39,6 +39,15 @@ export type ResearchRun = {
 }
 
 
+async function requireOk(response: Response, message: string) {
+    if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
+    if (response.ok) return
+
+    const payload = await response.json().catch(() => null)
+    throw new Error(typeof payload?.detail === 'string' ? payload.detail : message)
+}
+
+
 export async function saveResearchSchedule(
     path: string,
     method: 'POST' | 'PATCH',
@@ -54,16 +63,21 @@ export async function saveResearchSchedule(
         body: JSON.stringify(body),
         signal,
     })
-    if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-
+    await requireOk(response, '리서치 예약을 저장하지 못했습니다.')
     const payload = await response.json().catch(() => null)
-    if (!response.ok) {
-        throw new Error(typeof payload?.detail === 'string'
-            ? payload.detail
-            : '리서치 예약을 저장하지 못했습니다.')
-    }
     if (typeof payload?.schedule_id !== 'string' || typeof payload.enabled !== 'boolean') {
         throw new Error('저장된 예약 정보를 확인할 수 없습니다.')
     }
     return payload
+}
+
+
+export async function deleteResearchSchedule(path: string, signal: AbortSignal): Promise<void> {
+    const response = await fetch(path, {
+        method: 'DELETE',
+        headers: { 'X-Office-Action': 'research-schedule-delete' },
+        signal,
+    })
+    await requireOk(response, '리서치 예약을 삭제하지 못했습니다.')
+    if (response.status !== 204) throw new Error('예약 삭제 결과를 확인할 수 없습니다.')
 }

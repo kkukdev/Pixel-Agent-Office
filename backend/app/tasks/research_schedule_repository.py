@@ -126,6 +126,7 @@ def list_research_schedules(limit: int, offset: int) -> list[ResearchSchedule]:
             text(f"""
                 SELECT {_SCHEDULE_COLUMNS}
                 FROM research_schedules
+                WHERE deleted_at IS NULL
                 ORDER BY created_at DESC, rowid DESC
                 LIMIT :limit OFFSET :offset
             """),
@@ -141,12 +142,26 @@ def set_research_schedule_enabled(schedule_id: str, enabled: bool) -> ResearchSc
             text(f"""
                 UPDATE research_schedules
                 SET enabled = :enabled
-                WHERE schedule_id = :schedule_id
+                WHERE schedule_id = :schedule_id AND deleted_at IS NULL
                 RETURNING {_SCHEDULE_COLUMNS}
             """),
             {"schedule_id": schedule_id, "enabled": enabled},
         ).mappings().one_or_none()
         return _read_schedule(row) if row is not None else None
+
+
+def archive_research_schedule(schedule_id: str) -> bool:
+    """예약을 목록에서 제외하고 새 회차 생성을 중단한다."""
+    with engine.begin() as connection:
+        return connection.execute(
+            text("""
+                UPDATE research_schedules
+                SET enabled = 0, deleted_at = COALESCE(deleted_at, CURRENT_TIMESTAMP)
+                WHERE schedule_id = :schedule_id
+                RETURNING schedule_id
+            """),
+            {"schedule_id": schedule_id},
+        ).scalar_one_or_none() is not None
 
 
 def list_enabled_research_schedules() -> list[tuple[ResearchSchedule, str | None]]:
@@ -157,7 +172,7 @@ def list_enabled_research_schedules() -> list[tuple[ResearchSchedule, str | None
                    (SELECT MAX(run.local_date) FROM research_schedule_runs AS run
                     WHERE run.schedule_id = research_schedules.schedule_id) AS last_local_date
             FROM research_schedules
-            WHERE enabled = 1
+            WHERE enabled = 1 AND deleted_at IS NULL
             ORDER BY created_at, rowid
         """)).mappings()
         return [
