@@ -1,8 +1,16 @@
 import hmac
 import os
 import re
+from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from ruamel.yaml.error import YAMLError
+
+from app.projects.repository_settings import load_allowed_repositories
+from app.tasks.github_webhook_repository import record_pull_request_delivery
 
 
 MAX_WEBHOOK_PAYLOAD_BYTES = 25 * 1024 * 1024
@@ -10,20 +18,94 @@ MAX_WEBHOOK_PAYLOAD_BYTES = 25 * 1024 * 1024
 github_webhook_router = APIRouter(prefix="/api/webhooks/github", tags=["GitHub Webhook"])
 
 
+GitHubId = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
+
+
+class _GitHubResource(BaseModel):
+    id: GitHubId
+
+
+class _NamedReference(BaseModel):
+    ref: str
+
+
+class _HeadCommit(BaseModel):
+    sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+
+
+class _Author(BaseModel):
+    login: str
+
+
+class _Label(BaseModel):
+    name: str
+
+
+class _PullRequest(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    head: _HeadCommit
+    base: _NamedReference
+    state: str
+    draft: bool = False
+    user: _Author | None = None
+    labels: list[_Label] = Field(default_factory=list)
+
+
+class _PullRequestDelivery(BaseModel):
+    action: str
+    number: GitHubId
+    repository: _GitHubResource
+    installation: _GitHubResource
+    pull_request: _PullRequest
+
+
+def _register_pull_request_delivery(delivery_id: str, payload: _PullRequestDelivery) -> None:
+    try:
+        repositories = load_allowed_repositories()
+    except (OSError, ValueError, YAMLError):
+        raise HTTPException(status_code=503, detail="저장소별 자동 리뷰 설정을 확인해 주세요.") from None
+
+    repository = next((item for item in repositories.values() if item.repo_id == payload.repository.id), None)
+    if repository is None or repository.installation_id != payload.installation.id:
+        return
+
+    policy = repository.auto_review
+    pull = payload.pull_request
+    authors = {author.casefold() for author in policy.authors}
+    required_labels = {label.casefold() for label in policy.required_labels}
+    should_review = (
+        policy.enabled
+        and payload.action in policy.actions
+        and pull.state == "open"
+        and (policy.include_drafts or not pull.draft)
+        and (not policy.base_branches or pull.base.ref in policy.base_branches)
+        and (not authors or (pull.user is not None and pull.user.login.casefold() in authors))
+        and required_labels <= {label.name.casefold() for label in pull.labels}
+    )
+    record_pull_request_delivery(
+        delivery_id=delivery_id,
+        repository=repository,
+        pull_number=payload.number,
+        head_sha=pull.head.sha,
+        should_review=should_review,
+    )
+
+
 @github_webhook_router.post(
     "",
     status_code=204,
     summary="GitHub 웹훅 수신",
     responses={
-        400: {"description": "이벤트 헤더가 올바르지 않음"},
+        400: {"description": "이벤트 헤더 또는 본문이 올바르지 않음"},
         401: {"description": "웹훅 서명 검증 실패"},
         413: {"description": "요청 본문 크기 초과"},
         501: {"description": "아직 처리할 수 없는 웹훅 이벤트"},
-        503: {"description": "웹훅 시크릿 미설정"},
+        503: {"description": "웹훅 시크릿 또는 저장소 설정 오류"},
     },
 )
 async def receive_github_webhook(request: Request) -> Response:
-    """원본 요청 본문의 서명을 검증하고 연결 확인 이벤트에 응답한다."""
+    """원본 요청 본문의 서명을 검증하고 정책에 맞는 PR을 리뷰 대기열에 등록한다."""
     secret = os.getenv("GITHUB_WEBHOOK_SECRET", "")
     if not secret.strip():
         raise HTTPException(status_code=503, detail="GitHub 웹훅 시크릿을 설정해 주세요.")
@@ -34,22 +116,40 @@ async def receive_github_webhook(request: Request) -> Response:
 
     # 본문을 변환하기 전에 수신한 바이트 그대로 서명을 계산한다.
     signature = hmac.new(secret.encode("utf-8"), digestmod="sha256")
+    events = request.headers.getlist("X-GitHub-Event")
+    payload = bytearray() if events == ["pull_request"] else None
     payload_size = 0
     async for chunk in request.stream():
         payload_size += len(chunk)
         if payload_size > MAX_WEBHOOK_PAYLOAD_BYTES:
             raise HTTPException(status_code=413, detail="GitHub 웹훅 본문이 너무 큽니다.")
         signature.update(chunk)
+        if payload is not None:
+            payload.extend(chunk)
 
     expected = f"sha256={signature.hexdigest()}"
     if not hmac.compare_digest(expected, signatures[0]):
         raise HTTPException(status_code=401, detail="GitHub 웹훅 서명을 확인할 수 없습니다.")
 
-    events = request.headers.getlist("X-GitHub-Event")
     if len(events) != 1 or not events[0].strip():
         raise HTTPException(status_code=400, detail="GitHub 이벤트 헤더를 확인할 수 없습니다.")
 
     if events[0] == "ping":
         return Response(status_code=204)
 
-    raise HTTPException(status_code=501, detail="아직 처리할 수 없는 GitHub 웹훅 이벤트입니다.")
+    if payload is None:
+        raise HTTPException(status_code=501, detail="아직 처리할 수 없는 GitHub 웹훅 이벤트입니다.")
+
+    deliveries = request.headers.getlist("X-GitHub-Delivery")
+    if len(deliveries) != 1 or re.fullmatch(
+        r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", deliveries[0],
+    ) is None:
+        raise HTTPException(status_code=400, detail="GitHub 웹훅 전달 ID를 확인할 수 없습니다.")
+
+    try:
+        event = _PullRequestDelivery.model_validate_json(payload)
+    except ValidationError:
+        raise HTTPException(status_code=400, detail="PR 웹훅 본문을 확인할 수 없습니다.") from None
+
+    await run_in_threadpool(_register_pull_request_delivery, str(UUID(deliveries[0])), event)
+    return Response(status_code=204)

@@ -170,6 +170,7 @@ def _open_project(
     *,
     read_contents: bool = False,
     expected_repo_id: int | None = None,
+    expected_installation_id: int | None = None,
 ) -> Generator[tuple[httpx2.Client, str, dict[str, str]]]:
     """
     허용된 저장소의 API 경로와 읽기 전용 인증 헤더를 제공
@@ -180,6 +181,8 @@ def _open_project(
 
     if expected_repo_id is not None and repository.repo_id != expected_repo_id:
         raise ValueError("작업에 저장된 저장소 ID가 현재 프로젝트 설정과 일치하지 않습니다.")
+    if expected_installation_id is not None and repository.installation_id != expected_installation_id:
+        raise ValueError("작업에 저장된 App 설치 ID가 현재 프로젝트 설정과 일치하지 않습니다.")
 
     with _github_client() as client:
         repository_path, auth_headers = _get_repository_access(
@@ -239,6 +242,15 @@ class PullRequestDiff:
     diff: str
 
 
+class PullRequestHeadChangedError(RuntimeError):
+    """자동 리뷰가 등록된 HEAD와 GitHub의 현재 HEAD가 다르다."""
+
+
+def _check_expected_head(head_sha: str, expected_head_sha: str | None) -> None:
+    if expected_head_sha is not None and head_sha != expected_head_sha:
+        raise PullRequestHeadChangedError("자동 리뷰 등록 이후 PR HEAD가 변경됐습니다.")
+
+
 def _get_pull_request_shas(
         client: httpx2.Client,
         pull_path: str,
@@ -260,6 +272,8 @@ def read_pull_request_diff(
     pull_number: int,
     *,
     expected_repo_id: int | None = None,
+    expected_installation_id: int | None = None,
+    expected_head_sha: str | None = None,
 ) -> PullRequestDiff:
     """
     현재 PR의 diff와 조회 전후에 확인한 커밋 SHA를 반환
@@ -271,9 +285,11 @@ def read_pull_request_diff(
         project_id,
         read_contents=True,
         expected_repo_id=expected_repo_id,
+        expected_installation_id=expected_installation_id,
     ) as (client, repository_path, auth_headers):
         pull_path = f"{repository_path}/pulls/{pull_number}"
         before = _get_pull_request_shas(client, pull_path, auth_headers)
+        _check_expected_head(before[1], expected_head_sha)
 
         response = client.get(
             pull_path,
@@ -282,6 +298,7 @@ def read_pull_request_diff(
         response.raise_for_status()
 
         after = _get_pull_request_shas(client, pull_path, auth_headers)
+        _check_expected_head(after[1], expected_head_sha)
         if before != after:
             raise RuntimeError("diff 조회 중 PR의 커밋이 변경됐습니다. 다시 조회해 주세요.")
 
@@ -318,6 +335,8 @@ def read_pull_request_files(
     pull_number: int,
     *,
     expected_repo_id: int | None = None,
+    expected_installation_id: int | None = None,
+    expected_head_sha: str | None = None,
 ) -> PullRequestFiles:
     """파일별 변경을 모두 조회하고 조회 중 PR의 커밋이 바뀌었는지 확인한다."""
     if pull_number < 1:
@@ -326,6 +345,7 @@ def read_pull_request_files(
     with _open_project(
         project_id,
         expected_repo_id=expected_repo_id,
+        expected_installation_id=expected_installation_id,
     ) as (client, repository_path, auth_headers):
         pull_path = f"{repository_path}/pulls/{pull_number}"
 
@@ -334,6 +354,7 @@ def read_pull_request_files(
         metadata = response.json()
         base_sha = metadata["base"]["sha"]
         head_sha = metadata["head"]["sha"]
+        _check_expected_head(head_sha, expected_head_sha)
         changed_files = metadata["changed_files"]
 
         if changed_files > 3000:
@@ -356,7 +377,9 @@ def read_pull_request_files(
 
             page += 1
 
-        if _get_pull_request_shas(client, pull_path, auth_headers) != (base_sha, head_sha):
+        after = _get_pull_request_shas(client, pull_path, auth_headers)
+        _check_expected_head(after[1], expected_head_sha)
+        if after != (base_sha, head_sha):
             raise RuntimeError("파일 조회 중 PR의 커밋이 변경됐습니다. 다시 조회해 주세요.")
 
         if len(files) != changed_files or len({file.filename for file in files}) != changed_files:

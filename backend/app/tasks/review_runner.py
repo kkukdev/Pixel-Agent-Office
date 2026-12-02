@@ -6,7 +6,7 @@ import httpx2
 
 from app.agent_settings import AgentRole, load_agent_settings
 from app.database import engine
-from app.integrations.github_app import read_pull_request_diff, read_pull_request_files
+from app.integrations.github_app import PullRequestHeadChangedError, read_pull_request_diff, read_pull_request_files
 from app.integrations.nvidia import ChatMessage, LLMProviderError, complete_nvidia_text
 from app.projects.repository_settings import load_allowed_repositories
 from app.tasks.review_batches import ReviewBatchError, build_review_batches
@@ -153,6 +153,8 @@ def _run_claimed_review_task(
         repository = load_allowed_repositories().get(project_id)
         if repository is None:
             raise ReviewToolPermissionError("허용 목록에 등록되지 않은 프로젝트입니다.")
+        if task.expected_installation_id is not None and task.expected_installation_id != repository.installation_id:
+            raise ReviewToolPermissionError("웹훅 작업의 App 설치가 현재 프로젝트 설정과 일치하지 않습니다.")
 
         require_review_tool_permission(
             "github.read_pull_request_diff",
@@ -165,6 +167,8 @@ def _run_claimed_review_task(
                 project_id,
                 task.pull_number,
                 expected_repo_id=task.target_repo_id,
+                expected_installation_id=task.expected_installation_id,
+                expected_head_sha=task.expected_head_sha,
             )
         except httpx2.HTTPStatusError as error:
             if (
@@ -183,6 +187,8 @@ def _run_claimed_review_task(
                 project_id,
                 task.pull_number,
                 expected_repo_id=task.target_repo_id,
+                expected_installation_id=task.expected_installation_id,
+                expected_head_sha=task.expected_head_sha,
             )
             batches = build_review_batches(pull_request_files)
 
@@ -234,6 +240,8 @@ def _run_claimed_review_task(
         raise
     except ReviewToolPermissionError:
         error_code = "permission_denied"
+    except PullRequestHeadChangedError:
+        error_code = "github_head_changed"
     except ReviewBatchError as error:
         error_code = error.code
     except LLMProviderError as error:

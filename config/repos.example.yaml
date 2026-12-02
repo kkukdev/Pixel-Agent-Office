@@ -3,3 +3,14 @@
 - project_id: sample-project
   repo_id: 123456
   installation_id: 789012
+  auto_review:
+    # 이 저장소의 PR을 자동으로 리뷰하려면 true로 변경합니다.
+    enabled: false
+    actions: [opened, synchronize, ready_for_review]
+    include_drafts: false
+    # 빈 목록은 브랜치·작성자·라벨 조건을 적용하지 않습니다.
+    base_branches: []
+    authors: []
+    required_labels: []
+    permission_mode: B
+    confirm_autonomous: false

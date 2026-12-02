@@ -109,25 +109,25 @@ def create_review_task(
     작업, 최초 상태 이력, 리뷰 대상 PR을 한 트랜잭션에 저장
     """
     with engine.begin() as connection:
-        task_id = _insert_task(connection, target_repo_id, permission_mode=permission_mode)
+        return insert_review_task(connection, target_repo_id, pull_number, permission_mode=permission_mode)
 
-        connection.execute(
-            text("""
-                INSERT INTO github_review_runs (
-                    task_id,
-                    pull_number
-                )
-                VALUES (
-                    :task_id,
-                    :pull_number
-                )
-            """),
-            {
-                "task_id": task_id,
-                "pull_number": pull_number,
-            },
-        )
 
+def insert_review_task(
+    connection: Connection,
+    target_repo_id: int,
+    pull_number: int,
+    *,
+    permission_mode: PermissionMode,
+) -> str:
+    """수동 등록과 웹훅이 같은 리뷰 작업 생성 방식을 사용한다."""
+    task_id = _insert_task(connection, target_repo_id, permission_mode=permission_mode)
+    connection.execute(
+        text("""
+            INSERT INTO github_review_runs (task_id, pull_number)
+            VALUES (:task_id, :pull_number)
+        """),
+        {"task_id": task_id, "pull_number": pull_number},
+    )
     return task_id
 
 
@@ -195,6 +195,8 @@ class ClaimedReviewTask:
     pull_number: int
     lease_token: str
     permission_mode: PermissionMode
+    expected_head_sha: str | None = None
+    expected_installation_id: int | None = None
 
 
 def claim_review_task(
@@ -314,14 +316,15 @@ def _claim_review_task(
 
     task_id = task["task_id"]
 
-    pull_number = connection.execute(
-            text("""
-                SELECT pull_number
-                FROM github_review_runs
-                WHERE task_id = :task_id
-            """),
-            {"task_id": task_id},
-        ).scalar_one()
+    review = connection.execute(
+        text("""
+            SELECT run.pull_number, delivery.head_sha, delivery.installation_id
+            FROM github_review_runs AS run
+            LEFT JOIN github_webhook_deliveries AS delivery ON delivery.task_id = run.task_id
+            WHERE run.task_id = :task_id
+        """),
+        {"task_id": task_id},
+    ).mappings().one()
 
     connection.execute(
         text("""
@@ -344,9 +347,11 @@ def _claim_review_task(
     return ClaimedReviewTask(
         task_id=task_id,
         target_repo_id=task["target_repo_id"],
-        pull_number=pull_number,
+        pull_number=review["pull_number"],
         lease_token=lease_token,
         permission_mode=task["permission_mode"],
+        expected_head_sha=review["head_sha"],
+        expected_installation_id=review["installation_id"],
     )
 
 
