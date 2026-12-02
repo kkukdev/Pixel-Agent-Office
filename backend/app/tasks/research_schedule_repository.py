@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from app.database import engine
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
@@ -29,6 +29,7 @@ class ResearchScheduleDefinition(BaseModel):
         default=60, ge=0, le=1440, strict=True,
         description="놓친 시작 시각으로부터 복구할 수 있는 시간. 0이면 예정 시각이 속한 분에만 등록",
     )
+    max_retries: int = Field(default=2, ge=0, le=5, strict=True, description="일시적인 실패 후 다시 시도할 최대 횟수")
 
 
 class ResearchScheduleRequest(ResearchScheduleDefinition):
@@ -63,6 +64,15 @@ class ResearchScheduleActivity(BaseModel):
     enabled: bool = Field(strict=True)
 
 
+class ResearchRunAttempt(BaseModel):
+    model_config = ConfigDict(val_temporal_unit="seconds")
+
+    attempt_number: int
+    finished_at: datetime
+    error_code: str | None
+    retry_at: datetime | None
+
+
 class ResearchScheduleRun(BaseModel):
     model_config = ConfigDict(val_temporal_unit="seconds")
 
@@ -74,11 +84,14 @@ class ResearchScheduleRun(BaseModel):
     enqueued_at: datetime
     completed_at: datetime | None
     delivery_status: Literal["pending", "on_time", "late", "overdue", "undelivered"] | None
+    max_retries: int
+    next_retry_at: datetime | None
+    attempts: list[ResearchRunAttempt] = Field(default_factory=list)
 
 
 _SCHEDULE_COLUMNS = """
     schedule_id, instruction, time_mode, local_time, utc_offset_minutes, lead_minutes,
-    permission_mode, enabled, recovery_window_minutes, created_at
+    permission_mode, enabled, recovery_window_minutes, max_retries, created_at
 """
 
 
@@ -93,11 +106,11 @@ def create_research_schedule(request: ResearchScheduleRequest) -> ResearchSchedu
             text(f"""
                 INSERT INTO research_schedules (
                     schedule_id, instruction, time_mode, local_time, utc_offset_minutes,
-                    lead_minutes, permission_mode, enabled, recovery_window_minutes
+                    lead_minutes, permission_mode, enabled, recovery_window_minutes, max_retries
                 )
                 VALUES (
                     :schedule_id, :instruction, :time_mode, :local_time, :utc_offset_minutes,
-                    :lead_minutes, :permission_mode, :enabled, :recovery_window_minutes
+                    :lead_minutes, :permission_mode, :enabled, :recovery_window_minutes, :max_retries
                 )
                 RETURNING {_SCHEDULE_COLUMNS}
             """),
@@ -169,7 +182,7 @@ def list_research_schedule_runs(
             text("""
                 WITH recent_runs AS (
                     SELECT run.local_date, run.task_id, task.status, run.scheduled_start_at,
-                           run.delivery_due_at, run.enqueued_at
+                           run.delivery_due_at, run.enqueued_at, run.max_retries, run.next_retry_at
                     FROM research_schedule_runs AS run
                     JOIN tasks AS task ON task.task_id = run.task_id
                     WHERE run.schedule_id = :schedule_id
@@ -200,4 +213,19 @@ def list_research_schedule_runs(
             """),
             {"schedule_id": schedule_id, "limit": limit, "offset": offset},
         ).mappings()
-        return [ResearchScheduleRun.model_validate(row) for row in rows]
+        runs = {row["task_id"]: ResearchScheduleRun.model_validate(row) for row in rows}
+        if not runs:
+            return []
+
+        attempts = connection.execute(
+            text("""
+                SELECT task_id, attempt_number, finished_at, error_code, retry_at
+                FROM research_run_attempts
+                WHERE task_id IN :task_ids
+                ORDER BY task_id, attempt_number
+            """).bindparams(bindparam("task_ids", expanding=True)),
+            {"task_ids": tuple(runs)},
+        ).mappings()
+        for attempt in attempts:
+            runs[attempt["task_id"]].attempts.append(ResearchRunAttempt.model_validate(attempt))
+        return list(runs.values())

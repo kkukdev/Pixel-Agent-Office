@@ -17,9 +17,10 @@ class LLMProviderError(RuntimeError):
     호출한 쪽에서 원인을 구분할 수 있도록 오류 코드를 제공
     """
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
         super().__init__(message)
         self.code = code
+        self.retryable = retryable
 
 
 def complete_nvidia_text(
@@ -56,20 +57,21 @@ def complete_nvidia_text(
             timeout=timeout_seconds,
         )
     except httpx2.TimeoutException:
-        raise LLMProviderError("timeout", "NVIDIA API 응답 시간이 초과됐습니다.") from None
+        raise LLMProviderError("timeout", "NVIDIA API 응답 시간이 초과됐습니다.", retryable=True) from None
     except httpx2.RequestError:
-        raise LLMProviderError("connection", "NVIDIA API에 연결할 수 없습니다.") from None
+        raise LLMProviderError("connection", "NVIDIA API에 연결할 수 없습니다.", retryable=True) from None
 
     if response.status_code in (401, 403):
         raise LLMProviderError("authentication", "NVIDIA API 키 또는 접근 권한을 확인해 주세요.")
 
     if response.status_code == 429:
-        raise LLMProviderError("rate_limit", "NVIDIA API 요청 한도에 도달했습니다.")
+        raise LLMProviderError("rate_limit", "NVIDIA API 요청 한도에 도달했습니다.", retryable=True)
 
     if response.status_code != 200:
         raise LLMProviderError(
             "upstream",
             f"NVIDIA API가 HTTP {response.status_code}를 반환했습니다.",
+            retryable=response.status_code in {500, 502, 503, 504},
         )
 
     try:

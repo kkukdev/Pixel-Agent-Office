@@ -38,7 +38,7 @@ export function TaskList({
         ? state.items.filter((task) => {
             if (filter === 'all') return true
             if (filter === 'active') {
-                return ['queued', 'running', 'planning', 'waiting_children', 'waiting_dependencies']
+                return ['queued', 'running', 'planning', 'waiting_children', 'waiting_dependencies', 'waiting_retry']
                     .includes(task.status)
             }
             if (filter === 'awaiting_decision') {

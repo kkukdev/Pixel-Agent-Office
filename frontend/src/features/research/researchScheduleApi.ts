@@ -12,8 +12,16 @@ export type ResearchSchedule = {
     utc_offset_minutes: number
     lead_minutes: number | null
     recovery_window_minutes: number
+    max_retries: number
     permission_mode: PermissionMode
     enabled: boolean
+}
+
+type ResearchRunAttempt = {
+    attempt_number: number
+    finished_at: string
+    error_code: string | null
+    retry_at: string | null
 }
 
 export type ResearchRun = {
@@ -25,6 +33,9 @@ export type ResearchRun = {
     enqueued_at: string
     completed_at: string | null
     delivery_status: DeliveryStatus | null
+    max_retries: number
+    next_retry_at: string | null
+    attempts: ResearchRunAttempt[]
 }
 
 

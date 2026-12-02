@@ -14,6 +14,7 @@ export function ResearchScheduleForm({ onRegistered }: { onRegistered: (schedule
     const [localTime, setLocalTime] = useState('08:00')
     const [leadMinutes, setLeadMinutes] = useState('30')
     const [recoveryWindow, setRecoveryWindow] = useState('60')
+    const [maxRetries, setMaxRetries] = useState('2')
     const [permissionMode, setPermissionMode] = useState<PermissionMode>('B')
     const [confirmAutonomous, setConfirmAutonomous] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
@@ -36,6 +37,7 @@ export function ResearchScheduleForm({ onRegistered }: { onRegistered: (schedule
                 utc_offset_minutes: 540,
                 lead_minutes: timeMode === 'deliver_by' ? Number(leadMinutes) : undefined,
                 recovery_window_minutes: Number(recoveryWindow),
+                max_retries: Number(maxRetries),
                 permission_mode: permissionMode,
                 confirm_autonomous: permissionMode === 'C' && confirmAutonomous,
             }, controller.signal)
@@ -96,6 +98,11 @@ export function ResearchScheduleForm({ onRegistered }: { onRegistered: (schedule
                         <label htmlFor="research-recovery">누락 복구 유예 (분)</label>
                         <input id="research-recovery" type="number" min={0} max={1440} step={1} required
                             value={recoveryWindow} onChange={(event) => setRecoveryWindow(event.target.value)} />
+                    </div>
+                    <div>
+                        <label htmlFor="research-retries">최대 재시도 횟수</label>
+                        <input id="research-retries" type="number" min={0} max={5} step={1} required
+                            value={maxRetries} onChange={(event) => setMaxRetries(event.target.value)} />
                     </div>
                     <div>
                         <label htmlFor="research-permission">권한 모드</label>

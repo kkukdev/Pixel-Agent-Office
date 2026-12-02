@@ -93,7 +93,25 @@ function ResearchRuns({
                                 {run.completed_at && (
                                     <div><dt>완료</dt><dd>{localTime(run.completed_at)}</dd></div>
                                 )}
+                                {run.next_retry_at && (
+                                    <div><dt>다음 재시도</dt><dd>{localTime(run.next_retry_at)}</dd></div>
+                                )}
                             </dl>
+                            {run.attempts?.length > 0 && (
+                                <details>
+                                    <summary>실행 시도 {run.attempts.length}/{run.max_retries + 1}회</summary>
+                                    <ol>
+                                        {run.attempts.map((attempt) => (
+                                            <li key={attempt.attempt_number}>
+                                                {localTime(attempt.finished_at)} · {attempt.error_code
+                                                    ? `실패 (${attempt.error_code})`
+                                                    : '완료'}
+                                                {attempt.retry_at && ` · 재시도 예정 ${localTime(attempt.retry_at)}`}
+                                            </li>
+                                        ))}
+                                    </ol>
+                                </details>
+                            )}
                             <button type="button" aria-haspopup="dialog"
                                 onClick={(event) => onOpenTask(run.task_id, event.currentTarget)}>
                                 {run.status === 'completed' ? '결과 보기' : '작업 보기'}
@@ -181,6 +199,7 @@ function ResearchScheduleList({
                                 ? '예정 시각에만 등록'
                                 : `복구 유예 ${schedule.recovery_window_minutes}분`}
                             {' · 권한 '}{schedule.permission_mode}
+                            {' · 최대 재시도 '}{schedule.max_retries}회
                         </p>
                         <div className="research-actions">
                             <button type="button" disabled={savingId !== null}

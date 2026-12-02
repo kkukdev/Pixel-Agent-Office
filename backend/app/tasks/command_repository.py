@@ -33,18 +33,15 @@ def claim_next_command_task(
     lease_token = str(uuid4())
     row = connection.execute(
         text(f"""
-            WITH free_seat AS MATERIALIZED ({AVAILABLE_LEASE_SEAT})
-            UPDATE tasks
-            SET status = 'running',
-                lease_token = :lease_token,
-                lease_expires_at = unixepoch() + :lease_seconds,
-                lease_model = :model,
-                lease_seat = (SELECT value FROM free_seat)
-            WHERE task_id = (
-                SELECT candidate.task_id
+            WITH free_seat AS MATERIALIZED ({AVAILABLE_LEASE_SEAT}),
+            next_command AS MATERIALIZED (
+                SELECT candidate.task_id, candidate.status
                 FROM tasks AS candidate
                 JOIN task_commands AS command ON command.task_id = candidate.task_id
-                WHERE candidate.status = 'queued'
+                LEFT JOIN research_schedule_runs AS research_run ON research_run.task_id = candidate.task_id
+                WHERE (candidate.status = 'queued' OR (
+                        candidate.status = 'waiting_retry' AND research_run.next_retry_at <= unixepoch()
+                    ))
                     AND command.role_id = :role_id
                     AND (candidate.parent_task_id IS NULL OR EXISTS (
                         SELECT 1 FROM tasks AS parent
@@ -59,10 +56,17 @@ def claim_next_command_task(
                 ORDER BY candidate.priority DESC, candidate.created_at, candidate.task_id
                 LIMIT 1
             )
-                AND status = 'queued'
+            UPDATE tasks
+            SET status = 'running',
+                lease_token = :lease_token,
+                lease_expires_at = unixepoch() + :lease_seconds,
+                lease_model = :model,
+                lease_seat = (SELECT value FROM free_seat)
+            WHERE task_id = (SELECT task_id FROM next_command)
+                AND status = (SELECT status FROM next_command)
                 AND ({RUN_SLOT_AVAILABLE})
                 AND (:seat_candidates IS NULL OR EXISTS (SELECT 1 FROM free_seat))
-            RETURNING task_id, parent_task_id
+            RETURNING task_id, parent_task_id, (SELECT status FROM next_command) AS previous_status
         """),
         {
             "lease_token": lease_token,
@@ -82,7 +86,12 @@ def claim_next_command_task(
         text("SELECT instruction, routing_mode FROM task_commands WHERE task_id = :task_id"),
         {"task_id": row["task_id"]},
     ).mappings().one()
-    record_task_status_change(connection, row["task_id"], "queued", "running")
+    if row["previous_status"] == "waiting_retry":
+        connection.execute(
+            text("UPDATE research_schedule_runs SET next_retry_at = NULL WHERE task_id = :task_id"),
+            {"task_id": row["task_id"]},
+        )
+    record_task_status_change(connection, row["task_id"], row["previous_status"], "running")
     return ClaimedCommandTask(
         task_id=row["task_id"],
         lease_token=lease_token,

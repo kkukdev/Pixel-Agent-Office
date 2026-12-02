@@ -60,8 +60,8 @@ def enqueue_due_research_runs(now: datetime | None = None) -> int:
             chosen = connection.execute(
                 text("""
                     INSERT INTO research_schedule_runs
-                        (schedule_id, local_date, scheduled_start_at, delivery_due_at, enqueued_at)
-                    SELECT schedule_id, :local_date, :scheduled_start_at, :delivery_due_at, :enqueued_at
+                        (schedule_id, local_date, scheduled_start_at, delivery_due_at, enqueued_at, max_retries)
+                    SELECT schedule_id, :local_date, :scheduled_start_at, :delivery_due_at, :enqueued_at, max_retries
                     FROM research_schedules
                     WHERE schedule_id = :schedule_id AND enabled = 1
                         AND NOT EXISTS (

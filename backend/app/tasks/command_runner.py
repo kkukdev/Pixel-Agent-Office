@@ -13,6 +13,7 @@ from app.tasks.command_repository import (
     requeue_expired_command_tasks,
 )
 from app.tasks.plan_repository import TaskPlanRequest, advance_task_plan, attach_task_plan
+from app.tasks.research_retry_repository import finish_research_attempt
 from app.tasks.research_scheduler import enqueue_due_research_runs
 from app.tasks.scheduler_settings import load_scheduler_settings
 from app.tasks.task_leases import TaskLeaseLostError, finish_task_lease
@@ -77,7 +78,7 @@ def run_next_command_task(
     *,
     role_id: str,
     model: str,
-) -> tuple[str, Literal["completed", "failed", "waiting_children"]] | None:
+) -> tuple[str, Literal["completed", "failed", "waiting_children", "waiting_retry"]] | None:
     """대기 중인 명령 한 건에서 계획을 만들거나 답변을 저장한다."""
     scheduler = load_scheduler_settings()
     agents = load_agent_settings()
@@ -106,6 +107,7 @@ def run_next_command_task(
     plan = None
     result = None
     error_code = None
+    retryable = False
     try:
         if task.routing_mode == "orchestrated":
             plan = _generate_plan(task.instruction, agents.roles, model)
@@ -134,6 +136,7 @@ def run_next_command_task(
             )
     except LLMProviderError as error:
         error_code = error.code
+        retryable = error.retryable
     except Exception as error:
         logger.error("명령 실행 실패 task_id=%s error=%s", task.task_id, type(error).__name__)
         error_code = "command_execution_failed"
@@ -143,6 +146,14 @@ def run_next_command_task(
             if not attach_task_plan(connection, task.task_id, plan, lease_token=task.lease_token):
                 raise TaskLeaseLostError("PM 작업의 실행 임대를 잃어 계획을 저장하지 못했습니다.")
             return task.task_id, "waiting_children"
+
+        if role_id == "researcher":
+            outcome = finish_research_attempt(
+                connection, task.task_id, lease_token=task.lease_token,
+                result_markdown=result, error_code=error_code, retryable=retryable,
+            )
+            if outcome is not None:
+                return task.task_id, outcome
 
         if not finish_task_lease(
             connection,
