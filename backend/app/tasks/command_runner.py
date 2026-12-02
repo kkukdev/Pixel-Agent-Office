@@ -13,6 +13,7 @@ from app.tasks.command_repository import (
     requeue_expired_command_tasks,
 )
 from app.tasks.plan_repository import TaskPlanRequest, advance_task_plan, attach_task_plan
+from app.tasks.research_scheduler import enqueue_due_research_runs
 from app.tasks.scheduler_settings import load_scheduler_settings
 from app.tasks.task_leases import TaskLeaseLostError, finish_task_lease
 
@@ -83,6 +84,9 @@ def run_next_command_task(
     role = next((role for role in agents.roles if role.role_id == role_id), None)
     if role is None:
         raise AgentSettingsError("오피스에 설정된 역할 ID를 지정해 주세요.")
+
+    if role_id == "researcher":
+        enqueue_due_research_runs()
 
     with engine.begin() as connection:
         requeue_expired_command_tasks(connection, role_id)

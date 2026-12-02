@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+from collections.abc import Mapping
+from datetime import UTC, date, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -23,6 +24,11 @@ class ResearchScheduleDefinition(BaseModel):
         default=None, ge=1, le=1439, strict=True, description="전달 목표 시각보다 먼저 시작할 분. 전달 목표의 기본값은 30분",
     )
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
+    enabled: bool = Field(default=True, strict=True, description="새 회차를 생성할지 여부")
+    recovery_window_minutes: int = Field(
+        default=60, ge=0, le=1440, strict=True,
+        description="놓친 시작 시각으로부터 복구할 수 있는 시간. 0이면 예정 시각이 속한 분에만 등록",
+    )
 
 
 class ResearchScheduleRequest(ResearchScheduleDefinition):
@@ -51,38 +57,122 @@ class ResearchSchedule(ResearchScheduleDefinition):
         return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
+class ResearchScheduleActivity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(strict=True)
+
+
+class ResearchScheduleRun(BaseModel):
+    model_config = ConfigDict(val_temporal_unit="seconds")
+
+    local_date: date
+    task_id: UUID
+    status: str
+    scheduled_start_at: datetime
+    delivery_due_at: datetime | None
+    enqueued_at: datetime
+
+
+_SCHEDULE_COLUMNS = """
+    schedule_id, instruction, time_mode, local_time, utc_offset_minutes, lead_minutes,
+    permission_mode, enabled, recovery_window_minutes, created_at
+"""
+
+
+def _read_schedule(row: Mapping[str, object]) -> ResearchSchedule:
+    return ResearchSchedule.model_validate({**row, "enabled": bool(row["enabled"])})
+
+
 def create_research_schedule(request: ResearchScheduleRequest) -> ResearchSchedule:
     """검증한 예약을 저장한 뒤 클라이언트가 조회할 예약 ID를 반환한다."""
     with engine.begin() as connection:
         row = connection.execute(
-            text("""
+            text(f"""
                 INSERT INTO research_schedules (
                     schedule_id, instruction, time_mode, local_time, utc_offset_minutes,
-                    lead_minutes, permission_mode
+                    lead_minutes, permission_mode, enabled, recovery_window_minutes
                 )
                 VALUES (
                     :schedule_id, :instruction, :time_mode, :local_time, :utc_offset_minutes,
-                    :lead_minutes, :permission_mode
+                    :lead_minutes, :permission_mode, :enabled, :recovery_window_minutes
                 )
-                RETURNING schedule_id, instruction, time_mode, local_time, utc_offset_minutes,
-                          lead_minutes, permission_mode, created_at
+                RETURNING {_SCHEDULE_COLUMNS}
             """),
             {"schedule_id": str(uuid4()), **request.model_dump(exclude={"confirm_autonomous"})},
         ).mappings().one()
-        return ResearchSchedule.model_validate(row)
+        return _read_schedule(row)
 
 
 def list_research_schedules(limit: int, offset: int) -> list[ResearchSchedule]:
     """등록 시간이 최근인 예약부터 지정된 범위를 반환한다."""
     with engine.connect() as connection:
         rows = connection.execute(
-            text("""
-                SELECT schedule_id, instruction, time_mode, local_time, utc_offset_minutes,
-                       lead_minutes, permission_mode, created_at
+            text(f"""
+                SELECT {_SCHEDULE_COLUMNS}
                 FROM research_schedules
                 ORDER BY created_at DESC, rowid DESC
                 LIMIT :limit OFFSET :offset
             """),
             {"limit": limit, "offset": offset},
         ).mappings()
-        return [ResearchSchedule.model_validate(row) for row in rows]
+        return [_read_schedule(row) for row in rows]
+
+
+def set_research_schedule_enabled(schedule_id: str, enabled: bool) -> ResearchSchedule | None:
+    """새 회차 생성 여부를 변경하고 저장된 예약을 반환한다."""
+    with engine.begin() as connection:
+        row = connection.execute(
+            text(f"""
+                UPDATE research_schedules
+                SET enabled = :enabled
+                WHERE schedule_id = :schedule_id
+                RETURNING {_SCHEDULE_COLUMNS}
+            """),
+            {"schedule_id": schedule_id, "enabled": enabled},
+        ).mappings().one_or_none()
+        return _read_schedule(row) if row is not None else None
+
+
+def list_enabled_research_schedules() -> list[tuple[ResearchSchedule, str | None]]:
+    """활성 예약과 각 예약에서 마지막으로 생성한 회차의 현지 날짜를 읽는다."""
+    with engine.connect() as connection:
+        rows = connection.execute(text(f"""
+            SELECT {_SCHEDULE_COLUMNS},
+                   (SELECT MAX(run.local_date) FROM research_schedule_runs AS run
+                    WHERE run.schedule_id = research_schedules.schedule_id) AS last_local_date
+            FROM research_schedules
+            WHERE enabled = 1
+            ORDER BY created_at, rowid
+        """)).mappings()
+        return [
+            (_read_schedule({key: row[key] for key in row if key != "last_local_date"}), row["last_local_date"])
+            for row in rows
+        ]
+
+
+def list_research_schedule_runs(
+    schedule_id: str, limit: int, offset: int,
+) -> list[ResearchScheduleRun] | None:
+    """예약별 회차와 연결된 작업의 현재 상태를 반환한다."""
+    with engine.connect() as connection:
+        exists = connection.execute(
+            text("SELECT 1 FROM research_schedules WHERE schedule_id = :schedule_id"),
+            {"schedule_id": schedule_id},
+        ).scalar()
+        if exists is None:
+            return None
+
+        rows = connection.execute(
+            text("""
+                SELECT run.local_date, run.task_id, task.status, run.scheduled_start_at,
+                       run.delivery_due_at, run.enqueued_at
+                FROM research_schedule_runs AS run
+                JOIN tasks AS task ON task.task_id = run.task_id
+                WHERE run.schedule_id = :schedule_id
+                ORDER BY run.local_date DESC
+                LIMIT :limit OFFSET :offset
+            """),
+            {"schedule_id": schedule_id, "limit": limit, "offset": offset},
+        ).mappings()
+        return [ResearchScheduleRun.model_validate(row) for row in rows]

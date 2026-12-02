@@ -1,13 +1,18 @@
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
 from app.auth.github_auth import require_github_session
 from app.tasks.research_schedule_repository import (
     ResearchSchedule,
+    ResearchScheduleActivity,
     ResearchScheduleRequest,
+    ResearchScheduleRun,
     create_research_schedule,
+    list_research_schedule_runs,
     list_research_schedules,
+    set_research_schedule_enabled,
 )
 
 
@@ -41,3 +46,42 @@ def read_research_schedules(
 ) -> list[ResearchSchedule]:
     """서버에 저장된 리서치 예약을 최신 등록순으로 반환한다."""
     return list_research_schedules(limit, offset)
+
+
+@research_schedules_router.patch(
+    "/{schedule_id}",
+    summary="정기 리서치 예약 일시 중지 또는 재개",
+    responses={
+        403: {"description": "예약 변경 요청을 확인할 수 없음"},
+        404: {"description": "해당 예약을 찾을 수 없음"},
+    },
+)
+def update_research_schedule_activity(
+    schedule_id: UUID,
+    request: ResearchScheduleActivity,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> ResearchSchedule:
+    """새 회차를 생성할지 변경한다. 이미 생성된 작업에는 현재 상태를 유지한다."""
+    if action != "research-schedule-update":
+        raise HTTPException(status_code=403, detail="리서치 예약 변경 요청을 확인할 수 없습니다.")
+    schedule = set_research_schedule_enabled(str(schedule_id), request.enabled)
+    if schedule is None:
+        raise HTTPException(status_code=404, detail="리서치 예약을 찾을 수 없습니다.")
+    return schedule
+
+
+@research_schedules_router.get(
+    "/{schedule_id}/runs",
+    summary="정기 리서치 예약 회차 조회",
+    responses={404: {"description": "해당 예약을 찾을 수 없음"}},
+)
+def read_research_schedule_runs(
+    schedule_id: UUID,
+    limit: Annotated[int, Query(ge=1, le=100, description="최대 반환 회차 수")] = 20,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1, description="목록 앞에서 건너뛸 회차 수")] = 0,
+) -> list[ResearchScheduleRun]:
+    """최신 회차부터 예정 시각, 대기열 등록 시각, 작업 상태를 조회한다."""
+    runs = list_research_schedule_runs(str(schedule_id), limit, offset)
+    if runs is None:
+        raise HTTPException(status_code=404, detail="리서치 예약을 찾을 수 없습니다.")
+    return runs
