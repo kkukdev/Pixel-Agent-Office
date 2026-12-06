@@ -2,7 +2,10 @@
 # 파일이 없으면 전역 동시 실행 한도 2를 사용합니다.
 max_concurrent_tasks: 2
 
-# 키는 역할 설정이나 워커의 --model에 지정하는 모델 ID입니다.
+# 기존 NVIDIA 모델 한도입니다. 아래 공급자별 설정에 같은 모델이 있으면 그 값을 사용합니다.
+model_max_parallel_runs: {}
+
+# 공급자 ID 아래에 역할 설정에 지정하는 모델 ID와 한도를 입력합니다.
 # 목록에 없는 모델의 동시 실행 한도는 전역 한도와 같습니다.
 # 한도를 0으로 지정하면 해당 모델의 새 작업 점유를 일시 중지합니다.
-model_max_parallel_runs: {}
+provider_model_max_parallel_runs: {}

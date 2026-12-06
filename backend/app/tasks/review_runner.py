@@ -15,9 +15,10 @@ from app.integrations.github_app import (
     read_pull_request_files,
     sync_pull_request_review,
 )
-from app.integrations.nvidia import ChatMessage, LLMProviderError, NEMOTRON_LIGHTNING_MODEL, complete_nvidia_text
+from app.integrations.llm import ChatMessage, LLMProviderError
+from app.integrations.llm_providers import LLM_PROVIDERS, complete_model_text
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
-from app.provider_settings import resolve_role_models
+from app.provider_settings import ModelReference, resolve_role_models
 from app.tasks.external_execution_repository import confirm_external_execution, reserve_external_execution
 from app.tasks.model_execution import TaskModelRunner
 from app.tasks.review_batches import ReviewBatchError, build_review_batches
@@ -47,7 +48,7 @@ def _load_review_limits() -> tuple[SchedulerSettings, AgentRole | None]:
 
 def _review_text(
     task: ClaimedReviewTask,
-    model: str,
+    model: ModelReference,
     changes: str,
     *,
     requested_repo_id: int,
@@ -59,8 +60,9 @@ def _review_text(
     """
     같은 입력의 응답을 재사용하고, 새 응답은 부분별로 저장
     """
+    provider = LLM_PROVIDERS[model.provider]
     require_review_tool_permission(
-        "nvidia.generate_review",
+        provider.review_tool_action,
         permission_mode=task.permission_mode,
         target_repo_id=task.target_repo_id,
         requested_repo_id=requested_repo_id,
@@ -78,14 +80,13 @@ def _review_text(
         },
         {"role": "user", "content": changes},
     ]
-    enable_thinking = False if model == NEMOTRON_LIGHTNING_MODEL else None
     review_input = {
+        **provider.completion_options(model.model_id, direct=True),
         "base_sha": base_sha,
         "head_sha": head_sha,
-        "model": model,
+        "model": model.execution_key,
         "messages": messages,
         "max_tokens": max_tokens,
-        "enable_thinking": enable_thinking,
     }
     serialized_input = json.dumps(
         review_input, sort_keys=True, ensure_ascii=False, separators=(",", ":")
@@ -100,11 +101,8 @@ def _review_text(
     if saved_result is not None:
         return saved_result
 
-    result = complete_nvidia_text(
-        model=model,
-        messages=messages,
-        max_tokens=max_tokens,
-        enable_thinking=enable_thinking,
+    result = complete_model_text(
+        model.provider, model.model_id, messages, max_tokens=max_tokens, direct=True,
     )
 
     with engine.begin() as connection:
@@ -130,15 +128,15 @@ def run_review_task(
     """
     scheduler, developer = _load_review_limits()
     models = resolve_role_models("developer", model)
-    primary_model = models.primary.model_id
+    primary_model = models.primary
     with engine.begin() as connection:
         task = claim_review_task(
             connection,
             task_id,
             max_concurrent_tasks=scheduler.max_concurrent_tasks,
             max_role_parallel_runs=developer.max_parallel_runs if developer is not None else 0,
-            model=primary_model,
-            max_model_parallel_runs=scheduler.model_max_parallel_runs.get(primary_model),
+            model=primary_model.execution_key,
+            max_model_parallel_runs=scheduler.model_limit(primary_model),
             seat_role=developer,
         )
 
@@ -365,7 +363,7 @@ def run_next_review_task(
     """
     scheduler, developer = _load_review_limits()
     models = resolve_role_models("developer", model)
-    primary_model = models.primary.model_id
+    primary_model = models.primary
     project_ids_by_repo = {
         repository.repo_id: repository.project_id
         for repository in load_allowed_repositories().values()
@@ -379,8 +377,8 @@ def run_next_review_task(
             allowed_repo_ids,
             max_concurrent_tasks=scheduler.max_concurrent_tasks,
             max_role_parallel_runs=developer.max_parallel_runs if developer is not None else 0,
-            model=primary_model,
-            max_model_parallel_runs=scheduler.model_max_parallel_runs.get(primary_model),
+            model=primary_model.execution_key,
+            max_model_parallel_runs=scheduler.model_limit(primary_model),
             seat_role=developer,
         )
 

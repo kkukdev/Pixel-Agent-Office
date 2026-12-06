@@ -1,10 +1,11 @@
 import argparse
-import os
 import sys
 from functools import partial
 
 from app.agent_settings import AgentSettingsError
-from app.provider_settings import ProviderSettingsError
+from app.integrations.llm import LLMProviderError
+from app.integrations.llm_providers import require_provider_key
+from app.provider_settings import ProviderSettingsError, resolve_role_models
 from app.tasks.command_runner import run_next_command_task
 from app.tasks.scheduler_settings import SchedulerSettingsError
 from app.tasks.task_leases import TaskLeaseLostError
@@ -19,15 +20,13 @@ def main() -> int:
     parser.add_argument("--watch", action="store_true", help="종료 요청까지 대기열을 계속 확인")
     args = parser.parse_args()
 
-    if not os.getenv("NVIDIA_API_KEY", "").strip():
-        parser.error("NVIDIA_API_KEY를 설정해 주세요.")
-
     run_next = partial(run_next_command_task, role_id=args.role, model=args.model)
     try:
+        require_provider_key(resolve_role_models(args.role, args.model).primary.provider)
         if args.watch:
             return watch_tasks(f"{args.role} 명령", run_next)
         result = run_next()
-    except (AgentSettingsError, ProviderSettingsError, SchedulerSettingsError) as error:
+    except (AgentSettingsError, LLMProviderError, ProviderSettingsError, SchedulerSettingsError) as error:
         parser.error(str(error))
     except TaskLeaseLostError as error:
         print(str(error), file=sys.stderr)

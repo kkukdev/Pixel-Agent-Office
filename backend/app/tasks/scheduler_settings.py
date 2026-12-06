@@ -6,6 +6,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from app.paths import PROJECT_ROOT
+from app.provider_settings import ModelReference, ProviderId
 
 
 SCHEDULER_SETTINGS_PATH = PROJECT_ROOT / "config" / "scheduler.yaml"
@@ -24,6 +25,16 @@ class SchedulerSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     max_concurrent_tasks: int = Field(default=DEFAULT_MAX_CONCURRENT_TASKS, ge=1, le=2**63 - 1)
     model_max_parallel_runs: dict[ModelId, ModelRunLimit] = Field(default_factory=dict)
+    provider_model_max_parallel_runs: dict[ProviderId, dict[ModelId, ModelRunLimit]] = Field(default_factory=dict)
+
+    def nvidia_model_limits(self) -> dict[str, int]:
+        """기존 NVIDIA 모델 한도를 유지하고 공급자별 설정을 우선 적용한다."""
+        return self.model_max_parallel_runs | self.provider_model_max_parallel_runs.get("nvidia", {})
+
+    def model_limit(self, model: ModelReference) -> int | None:
+        if model.provider == "nvidia":
+            return self.nvidia_model_limits().get(model.model_id)
+        return self.provider_model_max_parallel_runs.get(model.provider, {}).get(model.model_id)
 
 
 def load_scheduler_settings(path: Path = SCHEDULER_SETTINGS_PATH) -> SchedulerSettings:

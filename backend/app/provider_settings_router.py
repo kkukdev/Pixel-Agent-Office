@@ -1,4 +1,3 @@
-import os
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
@@ -6,7 +5,8 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from app.agent_settings import AgentSettingsError, load_agent_settings
 from app.auth.github_auth import require_github_session
-from app.integrations.nvidia import LLMProviderError, NEMOTRON_LIGHTNING_MODEL, complete_nvidia_text, list_nvidia_model_ids
+from app.integrations.llm import LLMProviderError
+from app.integrations.llm_providers import LLM_PROVIDERS, complete_model_text, list_provider_models, provider_has_key
 from app.provider_settings import ModelId, ProviderSettingsError, RoleModels, load_provider_settings, save_role_models
 from app.tasks.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
 
@@ -45,9 +45,9 @@ def read_model_settings() -> ModelSettingsView:
         raise HTTPException(status_code=503, detail=str(error)) from None
 
     return ModelSettingsView(
-        nvidia_key_configured=bool(os.getenv("NVIDIA_API_KEY", "").strip()),
+        nvidia_key_configured=provider_has_key("nvidia"),
         max_concurrent_tasks=scheduler.max_concurrent_tasks,
-        model_max_parallel_runs=scheduler.model_max_parallel_runs,
+        model_max_parallel_runs=scheduler.nvidia_model_limits(),
         roles=[
             RoleModelView(
                 role_id=role.role_id, label=role.label, max_parallel_runs=role.max_parallel_runs,
@@ -58,10 +58,12 @@ def read_model_settings() -> ModelSettingsView:
     )
 
 
-@provider_settings_router.get("/nvidia/models", summary="NVIDIA 모델 목록 조회")
-def read_nvidia_models() -> list[ModelId]:
+@provider_settings_router.get("/{provider_id}/models", summary="공급자의 모델 목록 조회")
+def read_provider_models(provider_id: str) -> list[ModelId]:
+    if provider_id not in LLM_PROVIDERS:
+        raise HTTPException(status_code=404, detail="지원하는 LLM 공급자를 찾을 수 없습니다.")
     try:
-        model_ids = list_nvidia_model_ids()
+        model_ids = list_provider_models(provider_id)
     except LLMProviderError as error:
         raise HTTPException(status_code=503 if error.code == "configuration" else 502, detail=str(error)) from None
     catalog = []
@@ -73,19 +75,21 @@ def read_nvidia_models() -> list[ModelId]:
     return catalog
 
 
-@provider_settings_router.post("/nvidia/test", status_code=204, summary="NVIDIA 모델 텍스트 응답 확인")
-def test_nvidia_model(
+@provider_settings_router.post("/{provider_id}/test", status_code=204, summary="공급자의 모델 텍스트 응답 확인")
+def test_provider_model(
+    provider_id: str,
     request: ModelTestRequest,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
-    if action != "nvidia-model-test":
+    if provider_id not in LLM_PROVIDERS:
+        raise HTTPException(status_code=404, detail="지원하는 LLM 공급자를 찾을 수 없습니다.")
+    if action != f"{provider_id}-model-test":
         raise HTTPException(status_code=403, detail="모델 테스트 요청을 확인할 수 없습니다.")
     try:
-        complete_nvidia_text(
-            request.model_id,
+        complete_model_text(
+            provider_id, request.model_id,
             [{"role": "user", "content": "Reply briefly with OK."}],
-            max_tokens=128,
-            enable_thinking=False if request.model_id == NEMOTRON_LIGHTNING_MODEL else None,
+            max_tokens=128, direct=True,
         )
     except LLMProviderError as error:
         status_code = {"configuration": 503, "rate_limit": 429}.get(error.code, 502)

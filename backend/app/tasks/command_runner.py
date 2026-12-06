@@ -6,8 +6,9 @@ from pydantic import ValidationError
 
 from app.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
 from app.database import engine
-from app.integrations.nvidia import ChatMessage, LLMProviderError, NEMOTRON_LIGHTNING_MODEL, complete_nvidia_text
-from app.provider_settings import resolve_role_models
+from app.integrations.llm import ChatMessage, LLMProviderError
+from app.integrations.llm_providers import complete_model_text
+from app.provider_settings import ModelReference, resolve_role_models
 from app.tasks.command_repository import (
     claim_next_command_task,
     read_prerequisite_results,
@@ -25,7 +26,7 @@ logger = getLogger(__name__)
 PM_PLAN_TIMEOUT_SECONDS = 60.0
 
 
-def _generate_plan(instruction: str, roles: list[AgentRole], model: str) -> TaskPlanRequest:
+def _generate_plan(instruction: str, roles: list[AgentRole], model: ModelReference) -> TaskPlanRequest:
     """PM의 텍스트 응답을 검증된 하위 작업 계획으로 변환한다."""
     available_roles = {
         role.role_id: role.label
@@ -35,8 +36,8 @@ def _generate_plan(instruction: str, roles: list[AgentRole], model: str) -> Task
     if not available_roles:
         raise LLMProviderError("no_plan_roles", "PM이 하위 작업을 맡길 수 있는 역할이 없습니다.")
 
-    response = complete_nvidia_text(
-        model=model,
+    response = complete_model_text(
+        model.provider, model.model_id,
         messages=[
             {
                 "role": "system",
@@ -55,10 +56,7 @@ def _generate_plan(instruction: str, roles: list[AgentRole], model: str) -> Task
                 "content": dumps({"instruction": instruction, "available_roles": available_roles}, ensure_ascii=False),
             },
         ],
-        max_tokens=4096,
-        # Nemotron Lightning은 기본 추론을 사용한다. 계획에는 구조화된 최종 JSON을 요청한다.
-        enable_thinking=False if model == NEMOTRON_LIGHTNING_MODEL else None,
-        timeout_seconds=PM_PLAN_TIMEOUT_SECONDS,
+        max_tokens=4096, direct=True, timeout_seconds=PM_PLAN_TIMEOUT_SECONDS,
     )
     # 코드 블록으로 감싼 JSON도 본문만 꺼내 동일한 계획 검증을 거친다.
     opening, _, contents = response.partition("\n")
@@ -87,7 +85,7 @@ def run_next_command_task(
     if role is None:
         raise AgentSettingsError("오피스에 설정된 역할 ID를 지정해 주세요.")
     models = resolve_role_models(role_id, model)
-    primary_model = models.primary.model_id
+    primary_model = models.primary
 
     if role_id == "researcher":
         enqueue_due_research_runs()
@@ -97,10 +95,10 @@ def run_next_command_task(
         task = claim_next_command_task(
             connection,
             role_id=role_id,
-            model=primary_model,
+            model=primary_model.execution_key,
             max_concurrent_tasks=scheduler.max_concurrent_tasks,
             max_role_parallel_runs=role.max_parallel_runs,
-            max_model_parallel_runs=scheduler.model_max_parallel_runs.get(primary_model),
+            max_model_parallel_runs=scheduler.model_limit(primary_model),
             seat_role=role,
         )
         if task is None:
@@ -134,7 +132,9 @@ def run_next_command_task(
                 },
                 {"role": "user", "content": content},
             ]
-            result = model_runner.run(lambda selected: complete_nvidia_text(selected, messages, max_tokens=2048))
+            result = model_runner.run(lambda selected: complete_model_text(
+                selected.provider, selected.model_id, messages, max_tokens=2048,
+            ))
     except LLMProviderError as error:
         error_code = error.code
         retryable = error.retryable
