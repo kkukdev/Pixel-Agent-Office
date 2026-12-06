@@ -22,10 +22,18 @@ class RoleModelView(BaseModel):
     models: RoleModels
 
 
+class ProviderView(BaseModel):
+    provider_id: str
+    label: str
+    key_configured: bool
+    model_max_parallel_runs: dict[str, int]
+
+
 class ModelSettingsView(BaseModel):
     nvidia_key_configured: bool
     max_concurrent_tasks: int
     model_max_parallel_runs: dict[str, int]
+    providers: list[ProviderView]
     roles: list[RoleModelView]
 
 
@@ -47,7 +55,14 @@ def read_model_settings() -> ModelSettingsView:
     return ModelSettingsView(
         nvidia_key_configured=provider_has_key("nvidia"),
         max_concurrent_tasks=scheduler.max_concurrent_tasks,
-        model_max_parallel_runs=scheduler.nvidia_model_limits(),
+        model_max_parallel_runs=scheduler.model_limits_for("nvidia"),
+        providers=[
+            ProviderView(
+                provider_id=provider_id, label=provider.label, key_configured=provider_has_key(provider_id),
+                model_max_parallel_runs=scheduler.model_limits_for(provider_id),
+            )
+            for provider_id, provider in LLM_PROVIDERS.items()
+        ],
         roles=[
             RoleModelView(
                 role_id=role.role_id, label=role.label, max_parallel_runs=role.max_parallel_runs,

@@ -2,10 +2,14 @@ import os
 
 from app.integrations.llm import ChatMessage, LLMProvider, LLMProviderError
 from app.integrations.nvidia import NvidiaProvider
+from app.integrations.openai_api import OpenAIProvider
 
 
 DEFAULT_PROVIDER_ID = "nvidia"
-LLM_PROVIDERS: dict[str, LLMProvider] = {DEFAULT_PROVIDER_ID: NvidiaProvider()}
+LLM_PROVIDERS: dict[str, LLMProvider] = {
+    DEFAULT_PROVIDER_ID: NvidiaProvider(),
+    "openai": OpenAIProvider(),
+}
 
 
 def provider_has_key(provider_id: str) -> bool:

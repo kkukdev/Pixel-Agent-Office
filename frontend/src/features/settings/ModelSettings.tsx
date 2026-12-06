@@ -3,13 +3,18 @@ import { useEffect, useState } from 'react'
 
 const settingsPath = '/api/model-settings'
 
-type Model = { provider: 'nvidia'; model_id: string }
+type Model = { provider: string; model_id: string }
 type Models = { primary: Model; fallback: Model | null }
 type RoleSettings = { role_id: string; label: string; max_parallel_runs: number; models: Models }
-type Settings = {
-    nvidia_key_configured: boolean
-    max_concurrent_tasks: number
+type Provider = {
+    provider_id: string
+    label: string
+    key_configured: boolean
     model_max_parallel_runs: Record<string, number>
+}
+type Settings = {
+    max_concurrent_tasks: number
+    providers: Provider[]
     roles: RoleSettings[]
 }
 
@@ -22,9 +27,9 @@ export function ModelSettings() {
     const [settings, setSettings] = useState<Settings | null>(null)
     const [roleId, setRoleId] = useState('')
     const [loadError, setLoadError] = useState('')
-    const [catalog, setCatalog] = useState<string[]>([])
+    const [catalogs, setCatalogs] = useState<Record<string, string[]>>({})
     const [catalogStatus, setCatalogStatus] = useState('')
-    const [loadingCatalog, setLoadingCatalog] = useState(false)
+    const [loadingCatalog, setLoadingCatalog] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
 
     useEffect(() => {
@@ -45,19 +50,19 @@ export function ModelSettings() {
         return () => controller.abort()
     }, [])
 
-    async function loadCatalog() {
-        setLoadingCatalog(true)
+    async function loadCatalog(provider: Provider) {
+        setLoadingCatalog(provider.provider_id)
         setCatalogStatus('')
         try {
-            const response = await fetch(`${settingsPath}/nvidia/models`, { cache: 'no-store' })
+            const response = await fetch(`${settingsPath}/${encodeURIComponent(provider.provider_id)}/models`, { cache: 'no-store' })
             if (!response.ok) throw await requestError(response, '모델 목록을 불러오지 못했습니다.')
             const ids: string[] = await response.json()
-            setCatalog(ids)
-            setCatalogStatus(ids.length ? `등록 후보 ${ids.length}개를 불러왔습니다.` : '조회된 모델이 없습니다.')
+            setCatalogs((current) => ({ ...current, [provider.provider_id]: ids }))
+            setCatalogStatus(ids.length ? `${provider.label} 모델 후보 ${ids.length}개를 불러왔습니다.` : '조회된 모델이 없습니다.')
         } catch (error) {
             setCatalogStatus(error instanceof Error ? error.message : '모델 목록 조회 실패')
         } finally {
-            setLoadingCatalog(false)
+            setLoadingCatalog(null)
         }
     }
 
@@ -70,14 +75,19 @@ export function ModelSettings() {
             {!settings && !loadError && <p role="status">모델 설정을 불러오는 중입니다.</p>}
             {settings && (
                 <>
-                    <p>NVIDIA Build · {settings.nvidia_key_configured ? 'API 키 설정됨' : 'API 키 미설정'}</p>
-                    <button type="button" disabled={!settings.nvidia_key_configured || loadingCatalog} onClick={() => void loadCatalog()}>
-                        {loadingCatalog ? '목록 조회 중…' : 'NVIDIA 모델 목록 조회'}
-                    </button>
+                    {settings.providers.map((provider) => (
+                        <div key={provider.provider_id} className="model-test-actions">
+                            <p>{provider.label} · {provider.key_configured ? 'API 키 설정됨' : 'API 키 미설정'}</p>
+                            <button type="button" disabled={!provider.key_configured || loadingCatalog !== null}
+                                onClick={() => void loadCatalog(provider)}>
+                                {loadingCatalog === provider.provider_id ? '목록 조회 중…' : `${provider.label} 모델 목록 조회`}
+                            </button>
+                            <datalist id={`model-catalog-${provider.provider_id}`}>
+                                {(catalogs[provider.provider_id] ?? []).map((id) => <option key={id} value={id} />)}
+                            </datalist>
+                        </div>
+                    ))}
                     {catalogStatus && <p role="status">{catalogStatus} 모델 ID는 직접 입력할 수 있어요.</p>}
-                    <datalist id="nvidia-model-catalog">
-                        {catalog.map((id) => <option key={id} value={id} />)}
-                    </datalist>
                     <label>
                         역할
                         <select value={roleId} disabled={saving} onChange={(event) => setRoleId(event.target.value)}>
@@ -104,34 +114,38 @@ function RoleModelForm({ role, settings, onSaving, onSaved }: {
     onSaving: (saving: boolean) => void
     onSaved: (models: Models) => void
 }) {
-    const [primary, setPrimary] = useState(role.models.primary.model_id)
-    const [fallback, setFallback] = useState(role.models.fallback?.model_id ?? '')
+    const [primary, setPrimary] = useState(role.models.primary)
+    const [fallback, setFallback] = useState(role.models.fallback)
     const [saving, setSaving] = useState(false)
     const [testing, setTesting] = useState(false)
     const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
     const [testFeedback, setTestFeedback] = useState<{ error: boolean; text: string } | null>(null)
-    const duplicate = fallback.trim() !== '' && primary.trim() === fallback.trim()
+    const duplicate = fallback !== null && primary.provider === fallback.provider
+        && primary.model_id.trim() === fallback.model_id.trim() && primary.model_id.trim() !== ''
+    const canSave = primary.model_id.trim() !== '' && (fallback === null || fallback.model_id.trim() !== '') && !duplicate
 
-    function modelLimit(model: string) {
-        const configured = Object.hasOwn(settings.model_max_parallel_runs, model.trim())
-            ? settings.model_max_parallel_runs[model.trim()]
+    function modelLimit(model: Model) {
+        const limits = settings.providers.find((provider) => provider.provider_id === model.provider)?.model_max_parallel_runs ?? {}
+        const configured = Object.hasOwn(limits, model.model_id.trim())
+            ? limits[model.model_id.trim()]
             : settings.max_concurrent_tasks
         return Math.min(configured, role.max_parallel_runs, settings.max_concurrent_tasks)
     }
 
-    async function test(modelId: string) {
-        if (!modelId.trim() || saving || testing) return
+    async function test(model: Model) {
+        const modelId = model.model_id.trim()
+        if (!modelId || saving || testing) return
         setTesting(true)
         onSaving(true)
         setTestFeedback(null)
         try {
-            const response = await fetch(`${settingsPath}/nvidia/test`, {
+            const response = await fetch(`${settingsPath}/${encodeURIComponent(model.provider)}/test`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Office-Action': 'nvidia-model-test' },
-                body: JSON.stringify({ model_id: modelId.trim() }),
+                headers: { 'Content-Type': 'application/json', 'X-Office-Action': `${model.provider}-model-test` },
+                body: JSON.stringify({ model_id: modelId }),
             })
             if (!response.ok) throw await requestError(response, '모델 ID를 확인해 주세요.')
-            setTestFeedback({ error: false, text: `${modelId.trim()} · 텍스트 응답 확인` })
+            setTestFeedback({ error: false, text: `${modelId} · 텍스트 응답 확인` })
         } catch (error) {
             setTestFeedback({ error: true, text: error instanceof Error ? error.message : '모델 응답 확인 실패' })
         } finally {
@@ -141,13 +155,13 @@ function RoleModelForm({ role, settings, onSaving, onSaved }: {
     }
 
     async function save() {
-        if (!primary.trim() || duplicate || saving || testing) return
+        if (!canSave || saving || testing) return
         setSaving(true)
         onSaving(true)
         setFeedback(null)
         const models: Models = {
-            primary: { provider: 'nvidia', model_id: primary.trim() },
-            fallback: fallback.trim() ? { provider: 'nvidia', model_id: fallback.trim() } : null,
+            primary: { ...primary, model_id: primary.model_id.trim() },
+            fallback: fallback && { ...fallback, model_id: fallback.model_id.trim() },
         }
         try {
             const response = await fetch(`${settingsPath}/roles/${encodeURIComponent(role.role_id)}`, {
@@ -170,34 +184,60 @@ function RoleModelForm({ role, settings, onSaving, onSaved }: {
         <form onSubmit={(event) => { event.preventDefault(); void save() }}>
             <fieldset disabled={saving || testing}>
                 <legend>{role.label} 모델</legend>
-                <label>
-                    주 모델 ID
-                    <input list="nvidia-model-catalog" value={primary} onChange={(event) => setPrimary(event.target.value)}
-                        required maxLength={200} />
-                </label>
-                <label>
-                    예비 모델 ID
-                    <input list="nvidia-model-catalog" value={fallback} onChange={(event) => setFallback(event.target.value)}
-                        maxLength={200} placeholder="선택 사항" />
-                </label>
-                <div className="model-test-actions">
-                    <button type="button" disabled={!settings.nvidia_key_configured || !primary.trim()}
-                        onClick={() => void test(primary)}>주 모델 테스트</button>
-                    <button type="button" disabled={!settings.nvidia_key_configured || !fallback.trim()}
-                        onClick={() => void test(fallback)}>예비 모델 테스트</button>
-                </div>
+                <ModelFields label="주 모델" model={primary} providers={settings.providers}
+                    onChange={(model) => { if (model) setPrimary(model) }} onTest={test} />
+                <ModelFields label="예비 모델" model={fallback} providers={settings.providers}
+                    optional onChange={setFallback} onTest={test} />
                 {testing && <p role="status">모델 응답을 확인하는 중입니다.</p>}
                 {testFeedback && <p role={testFeedback.error ? 'alert' : 'status'}>{testFeedback.text}</p>}
                 <p>
                     오피스 동시 실행 한도 · 전체 {settings.max_concurrent_tasks}건 · 역할 {role.max_parallel_runs}건
-                    {primary.trim() && ` · 주 모델 적용 ${modelLimit(primary)}건`}
-                    {fallback.trim() && ` · 예비 모델 적용 ${modelLimit(fallback)}건`}
+                    {primary.model_id.trim() && ` · 주 모델 적용 ${modelLimit(primary)}건`}
+                    {fallback?.model_id.trim() && ` · 예비 모델 적용 ${modelLimit(fallback)}건`}
                 </p>
-                <p>계정별 분당 요청·토큰 한도는 NVIDIA에서 확인해 주세요.</p>
+                <p>계정별 분당 요청·토큰 한도는 해당 공급자에서 확인해 주세요.</p>
                 {duplicate && <p role="alert">주 모델과 예비 모델을 서로 다르게 설정해 주세요.</p>}
-                <button type="submit" disabled={!primary.trim() || duplicate}>{saving ? '저장 중…' : '모델 설정 저장'}</button>
+                <button type="submit" disabled={!canSave}>{saving ? '저장 중…' : '모델 설정 저장'}</button>
             </fieldset>
             {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
         </form>
+    )
+}
+
+function ModelFields({ label, model, providers, optional = false, onChange, onTest }: {
+    label: string
+    model: Model | null
+    providers: Provider[]
+    optional?: boolean
+    onChange: (model: Model | null) => void
+    onTest: (model: Model) => Promise<void>
+}) {
+    const provider = providers.find((entry) => entry.provider_id === model?.provider)
+
+    return (
+        <fieldset>
+            <legend>{label}</legend>
+            <label>
+                공급자
+                <select value={model?.provider ?? ''} onChange={(event) => {
+                    const id = event.target.value
+                    onChange(id ? { provider: id, model_id: '' } : null)
+                }}>
+                    {optional && <option value="">사용 안 함</option>}
+                    {providers.map((entry) => <option key={entry.provider_id} value={entry.provider_id}>{entry.label}</option>)}
+                </select>
+            </label>
+            {model && (
+                <>
+                    <label>
+                        {label} ID
+                        <input list={`model-catalog-${model.provider}`} value={model.model_id}
+                            onChange={(event) => onChange({ ...model, model_id: event.target.value })} required maxLength={200} />
+                    </label>
+                    <button type="button" disabled={!provider?.key_configured || !model.model_id.trim()}
+                        onClick={() => void onTest(model)}>{label} 테스트</button>
+                </>
+            )}
+        </fieldset>
     )
 }

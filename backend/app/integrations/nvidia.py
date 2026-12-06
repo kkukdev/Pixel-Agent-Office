@@ -9,6 +9,7 @@ NEMOTRON_LIGHTNING_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 
 
 class NvidiaProvider:
+    label = "NVIDIA Build"
     api_key_env = "NVIDIA_API_KEY"
     review_tool_action = "nvidia.generate_review"
 

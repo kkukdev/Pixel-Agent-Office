@@ -27,14 +27,13 @@ class SchedulerSettings(BaseModel):
     model_max_parallel_runs: dict[ModelId, ModelRunLimit] = Field(default_factory=dict)
     provider_model_max_parallel_runs: dict[ProviderId, dict[ModelId, ModelRunLimit]] = Field(default_factory=dict)
 
-    def nvidia_model_limits(self) -> dict[str, int]:
-        """기존 NVIDIA 모델 한도를 유지하고 공급자별 설정을 우선 적용한다."""
-        return self.model_max_parallel_runs | self.provider_model_max_parallel_runs.get("nvidia", {})
+    def model_limits_for(self, provider_id: str) -> dict[str, int]:
+        """NVIDIA의 기존 설정을 읽고 공급자별 설정이 있으면 해당 값을 우선 적용한다."""
+        limits = self.provider_model_max_parallel_runs.get(provider_id, {})
+        return self.model_max_parallel_runs | limits if provider_id == "nvidia" else limits
 
     def model_limit(self, model: ModelReference) -> int | None:
-        if model.provider == "nvidia":
-            return self.nvidia_model_limits().get(model.model_id)
-        return self.provider_model_max_parallel_runs.get(model.provider, {}).get(model.model_id)
+        return self.model_limits_for(model.provider).get(model.model_id)
 
 
 def load_scheduler_settings(path: Path = SCHEDULER_SETTINGS_PATH) -> SchedulerSettings:

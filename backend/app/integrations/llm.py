@@ -16,6 +16,7 @@ class LLMProviderError(RuntimeError):
 
 
 class LLMProvider(Protocol):
+    label: str
     api_key_env: str
     review_tool_action: str
 

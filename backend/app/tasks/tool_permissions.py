@@ -15,6 +15,7 @@ _REVIEW_ACTION_MODES: dict[str, tuple[PermissionMode, ...]] = {
     "github.read_pull_request_files": ("A", "B", "C"),
     "github.publish_pull_request_review": ("B", "C"),
     "nvidia.generate_review": ("A", "B", "C"),
+    "openai.generate_review": ("A", "B", "C"),
 }
 
 
