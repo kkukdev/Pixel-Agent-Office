@@ -17,6 +17,7 @@ _REVIEW_ACTION_MODES: dict[str, tuple[PermissionMode, ...]] = {
     "nvidia.generate_review": ("A", "B", "C"),
     "openai.generate_review": ("A", "B", "C"),
     "gemini.generate_review": ("A", "B", "C"),
+    "exaone.generate_review": ("A", "B", "C"),
 }
 
 

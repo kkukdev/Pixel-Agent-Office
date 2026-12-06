@@ -1,5 +1,6 @@
 import os
 
+from app.integrations.exaone import ExaoneProvider
 from app.integrations.gemini import GeminiProvider
 from app.integrations.llm import ChatMessage, LLMProvider, LLMProviderError
 from app.integrations.nvidia import NvidiaProvider
@@ -11,6 +12,7 @@ LLM_PROVIDERS: dict[str, LLMProvider] = {
     DEFAULT_PROVIDER_ID: NvidiaProvider(),
     "openai": OpenAIProvider(),
     "gemini": GeminiProvider(),
+    "exaone": ExaoneProvider(),
 }
 
 

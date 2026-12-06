@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationIn
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from app.integrations.exaone import K_EXAONE_MODEL_ID
 from app.integrations.gemini import normalize_gemini_model_id
 from app.integrations.llm_providers import DEFAULT_PROVIDER_ID, LLM_PROVIDERS
 from app.integrations.nvidia import NEMOTRON_LIGHTNING_MODEL
@@ -42,6 +43,8 @@ class ModelReference(BaseModel):
     def normalize_model_id(cls, model_id: str, info: ValidationInfo) -> str:
         if info.data.get("provider") == "gemini":
             return normalize_gemini_model_id(model_id)
+        if info.data.get("provider") == "exaone" and model_id != K_EXAONE_MODEL_ID:
+            raise ValueError(f"LG EXAONE 모델 ID는 {K_EXAONE_MODEL_ID}를 사용해 주세요.")
         return model_id
 
     @property

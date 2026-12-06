@@ -1,5 +1,6 @@
 import httpx2
 
+from app.integrations.chat_completions import complete_chat_text
 from app.integrations.llm import ChatMessage, LLMProviderError
 
 
@@ -49,34 +50,6 @@ class NvidiaProvider:
         if options.get("enable_thinking") is not None:
             payload["chat_template_kwargs"] = options
 
-        try:
-            response = httpx2.post(
-                CHAT_COMPLETIONS_URL, headers={"Authorization": f"Bearer {api_key}"},
-                json=payload, timeout=timeout_seconds,
-            )
-        except httpx2.TimeoutException:
-            raise LLMProviderError("timeout", "NVIDIA API 응답 시간이 초과됐습니다.", retryable=True) from None
-        except httpx2.RequestError:
-            raise LLMProviderError("connection", "NVIDIA API에 연결할 수 없습니다.", retryable=True) from None
-
-        if response.status_code in (401, 403):
-            raise LLMProviderError("authentication", "NVIDIA API 키 또는 접근 권한을 확인해 주세요.")
-        if response.status_code == 429:
-            raise LLMProviderError("rate_limit", "NVIDIA API 요청 한도에 도달했습니다.", retryable=True)
-        if response.status_code != 200:
-            raise LLMProviderError(
-                "upstream", f"NVIDIA API가 HTTP {response.status_code}를 반환했습니다.",
-                retryable=response.status_code in {500, 502, 503, 504},
-            )
-
-        try:
-            choice = response.json()["choices"][0]
-            content = choice["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError):
-            raise LLMProviderError("invalid_response", "NVIDIA 응답 형식을 확인할 수 없습니다.") from None
-
-        if choice.get("finish_reason") == "length":
-            raise LLMProviderError("incomplete_response", "모델 응답이 토큰 한도에서 잘렸습니다.")
-        if not isinstance(content, str) or not content.strip():
-            raise LLMProviderError("invalid_response", "NVIDIA 응답에 최종 텍스트가 없습니다.")
-        return content.strip()
+        return complete_chat_text(
+            CHAT_COMPLETIONS_URL, provider="NVIDIA", api_key=api_key, payload=payload, timeout_seconds=timeout_seconds,
+        )

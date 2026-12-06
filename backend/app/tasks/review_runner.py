@@ -24,7 +24,7 @@ from app.tasks.model_execution import TaskModelRunner
 from app.tasks.review_batches import ReviewBatchError, build_review_batches
 from app.tasks.review_publication_repository import prepare_review_publication, snapshot_review_publication
 from app.tasks.scheduler_settings import SchedulerSettings, load_scheduler_settings
-from app.tasks.task_leases import TaskLeaseLostError
+from app.tasks.task_leases import TASK_LEASE_SECONDS, TaskLeaseLostError, extend_task_lease
 from app.tasks.task_repository import (
     ClaimedReviewTask,
     ReviewLeaseLostError,
@@ -36,6 +36,12 @@ from app.tasks.task_repository import (
     save_review_checkpoint,
 )
 from app.tasks.tool_permissions import ReviewToolPermissionError, require_review_tool_permission
+
+
+REVIEW_TIMEOUT_SECONDS = {"exaone": 3600}
+REVIEW_LEASE_RESULT_BUFFER_SECONDS = 120
+# EXAONE은 추론과 최종 답변에 같은 생성 토큰 한도를 사용한다.
+REVIEW_MAX_TOKENS = {"exaone": 8192}
 
 
 def _load_review_limits() -> tuple[SchedulerSettings, AgentRole | None]:
@@ -61,6 +67,7 @@ def _review_text(
     같은 입력의 응답을 재사용하고, 새 응답은 부분별로 저장
     """
     provider = LLM_PROVIDERS[model.provider]
+    max_tokens = REVIEW_MAX_TOKENS.get(model.provider, max_tokens)
     require_review_tool_permission(
         provider.review_tool_action,
         permission_mode=task.permission_mode,
@@ -101,8 +108,16 @@ def _review_text(
     if saved_result is not None:
         return saved_result
 
+    timeout_seconds = REVIEW_TIMEOUT_SECONDS.get(model.provider, 30)
+    if timeout_seconds >= TASK_LEASE_SECONDS:
+        extend_task_lease(
+            task.task_id, lease_token=task.lease_token,
+            minimum_seconds=timeout_seconds + REVIEW_LEASE_RESULT_BUFFER_SECONDS,
+        )
+
     result = complete_model_text(
         model.provider, model.model_id, messages, max_tokens=max_tokens, direct=True,
+        timeout_seconds=timeout_seconds,
     )
 
     with engine.begin() as connection:
