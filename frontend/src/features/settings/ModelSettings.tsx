@@ -35,6 +35,7 @@ export function ModelSettings() {
     const [catalogs, setCatalogs] = useState<Record<string, string[]>>({})
     const [catalogStatus, setCatalogStatus] = useState('')
     const [loadingCatalog, setLoadingCatalog] = useState<string | null>(null)
+    const [savingKey, setSavingKey] = useState(false)
     const [saving, setSaving] = useState(false)
 
     useEffect(() => {
@@ -71,6 +72,17 @@ export function ModelSettings() {
         }
     }
 
+    function updateKeyStatus(providerId: string, configured: boolean) {
+        setSettings((current) => current && ({
+            ...current,
+            providers: current.providers.map((provider) => provider.provider_id === providerId
+                ? { ...provider, key_configured: configured }
+                : provider),
+        }))
+        setCatalogs((current) => ({ ...current, [providerId]: [] }))
+        setCatalogStatus('')
+    }
+
     const role = settings?.roles.find((entry) => entry.role_id === roleId)
 
     return (
@@ -81,16 +93,20 @@ export function ModelSettings() {
             {settings && (
                 <>
                     {settings.providers.map((provider) => (
-                        <div key={provider.provider_id} className="model-test-actions">
-                            <p>{provider.label} · {provider.key_configured ? 'API 키 설정됨' : 'API 키 미설정'}</p>
-                            <button type="button" disabled={!provider.key_configured || loadingCatalog !== null}
-                                onClick={() => void loadCatalog(provider)}>
-                                {loadingCatalog === provider.provider_id ? '목록 조회 중…' : `${provider.label} 모델 목록 조회`}
-                            </button>
+                        <fieldset key={provider.provider_id}>
+                            <legend>{provider.label}</legend>
+                            <ProviderKeyForm provider={provider} disabled={loadingCatalog !== null || savingKey}
+                                onSaving={setSavingKey} onSaved={(configured) => updateKeyStatus(provider.provider_id, configured)} />
+                            <div>
+                                <button type="button" disabled={!provider.key_configured || loadingCatalog !== null || savingKey}
+                                    onClick={() => void loadCatalog(provider)}>
+                                    {loadingCatalog === provider.provider_id ? '목록 조회 중…' : `${provider.label} 모델 목록 조회`}
+                                </button>
+                            </div>
                             <datalist id={`model-catalog-${provider.provider_id}`}>
                                 {(catalogs[provider.provider_id] ?? []).map((id) => <option key={id} value={id} />)}
                             </datalist>
-                        </div>
+                        </fieldset>
                     ))}
                     {catalogStatus && <p role="status">{catalogStatus} 모델 ID는 직접 입력할 수 있어요.</p>}
                     <label>
@@ -110,6 +126,68 @@ export function ModelSettings() {
                 </>
             )}
         </section>
+    )
+}
+
+function ProviderKeyForm({ provider, disabled, onSaving, onSaved }: {
+    provider: Provider
+    disabled: boolean
+    onSaving: (saving: boolean) => void
+    onSaved: (configured: boolean) => void
+}) {
+    const [apiKey, setApiKey] = useState('')
+    const [pending, setPending] = useState<'PUT' | 'DELETE' | null>(null)
+    const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
+
+    async function changeKey(method: 'PUT' | 'DELETE') {
+        const key = apiKey.trim()
+        if (disabled || pending || (method === 'PUT' && !key)) return
+        if (method === 'DELETE' && !window.confirm(`${provider.label} API 키를 삭제할까요?`)) return
+
+        setPending(method)
+        onSaving(true)
+        setFeedback(null)
+        setApiKey('')
+        try {
+            const response = await fetch(`${settingsPath}/providers/${encodeURIComponent(provider.provider_id)}/key`, {
+                method,
+                ...(method === 'PUT' ? {
+                    headers: { 'Content-Type': 'application/json', 'X-Office-Action': 'provider-key-update' },
+                    body: JSON.stringify({ api_key: key }),
+                } : { headers: { 'X-Office-Action': 'provider-key-delete' } }),
+            })
+            if (!response.ok) throw await requestError(response, 'API 키를 변경하지 못했습니다.')
+            onSaved(method === 'PUT')
+            setFeedback({
+                error: false,
+                text: method === 'PUT' ? '키를 검증하고 저장했습니다. 새 요청부터 적용됩니다.' : 'API 키를 삭제했습니다.',
+            })
+        } catch (error) {
+            setFeedback({ error: true, text: error instanceof Error ? error.message : 'API 키 변경 실패' })
+        } finally {
+            setPending(null)
+            onSaving(false)
+        }
+    }
+
+    return (
+        <form onSubmit={(event) => { event.preventDefault(); void changeKey('PUT') }}>
+            <p>{provider.key_configured ? 'API 키 설정됨' : 'API 키 미설정'}</p>
+            <label>
+                새 {provider.label} API 키
+                <input type="password" autoComplete="new-password" spellCheck={false} maxLength={2048}
+                    value={apiKey} disabled={disabled} onChange={(event) => setApiKey(event.target.value)} />
+            </label>
+            <div className="model-test-actions">
+                <button type="submit" disabled={disabled || !apiKey.trim()}>
+                    {pending === 'PUT' ? '키 검증 중…' : '키 검증 후 저장'}
+                </button>
+                <button type="button" disabled={disabled || !provider.key_configured} onClick={() => void changeKey('DELETE')}>
+                    {pending === 'DELETE' ? '삭제 중…' : '키 삭제'}
+                </button>
+            </div>
+            {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+        </form>
     )
 }
 
