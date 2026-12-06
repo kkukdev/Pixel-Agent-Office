@@ -23,6 +23,7 @@ type DeveloperWorkload = {
 }
 
 type OpenTask = { taskId: string; trigger: HTMLElement | null }
+type MobileView = 'office' | 'dashboard'
 
 
 function App() {
@@ -35,6 +36,8 @@ function App() {
   const [openTask, setOpenTask] = useState<OpenTask | null>(null)
   const [taskListRevision, setTaskListRevision] = useState(0)
   const [developerWorkload, setDeveloperWorkload] = useState<DeveloperWorkload | null>(null)
+  const [mobileView, setMobileView] = useState<MobileView>('office')
+  const taskCommandHeadingRef = useRef<HTMLHeadingElement>(null)
   const taskListHeadingRef = useRef<HTMLHeadingElement>(null)
 
   const { connectionStatus, eventRevision } = useTaskEvents(isGitHubConnected)
@@ -51,6 +54,7 @@ function App() {
   }, [])
 
   function showTask(taskId: string, trigger: HTMLElement) {
+      setMobileView('dashboard')
       setOpenTask({ taskId, trigger })
   }
 
@@ -58,7 +62,19 @@ function App() {
       const focused = document.activeElement
       const trigger = focused instanceof HTMLElement && focused !== document.body ? focused : null
       setTaskListRevision((revision) => revision + 1)
+      setMobileView('dashboard')
       setOpenTask({ taskId, trigger })
+  }
+
+  function selectMobileView(view: MobileView) {
+      if (view === mobileView) return
+      setMobileView(view)
+      window.scrollTo(0, 0)
+  }
+
+  function showSeatCommand() {
+      setMobileView('dashboard')
+      window.requestAnimationFrame(() => taskCommandHeadingRef.current?.focus())
   }
 
   useEffect(() => {
@@ -152,8 +168,15 @@ function App() {
         <GitHubAccount onConnectionChange={handleGitHubConnectionChange} />
       </header>
 
-      <div className="office-layout">
-        <section className="office-panel" aria-labelledby="office-title">
+      <div className="office-view-switch" role="group" aria-label="모바일 화면">
+        <button type="button" aria-controls="office-view" aria-pressed={mobileView === 'office'}
+          onClick={() => selectMobileView('office')}>오피스</button>
+        <button type="button" aria-controls="task-dashboard" aria-pressed={mobileView === 'dashboard'}
+          onClick={() => selectMobileView('dashboard')}>작업 대시보드</button>
+      </div>
+
+      <div className="office-layout" data-mobile-view={mobileView}>
+        <section id="office-view" className="office-panel" aria-labelledby="office-title">
           <h2 id="office-title">오피스</h2>
 
           {isGitHubConnected && (
@@ -180,67 +203,79 @@ function App() {
           )}
 
           <OfficeCanvas onSeatSelect={setSelectedSeatId} onOfficeReady={setOfficeControls} />
+          <div className="office-view-actions">
+            <button
+              type="button"
+              disabled={
+                !officeControls?.playMovementDemo
+                || !seatOptions.some(({ id }) => id === OFFICE_UPPER_CENTER_SEAT_ID)
+              }
+              onClick={() => officeControls?.playMovementDemo?.()}
+            >
+              끝자리 이동 시연
+            </button>
+            {isGitHubConnected && selectedSeat?.roleId && (
+              <button className="mobile-dashboard-shortcut" type="button" onClick={showSeatCommand}>
+                {selectedSeat.label}에 작업 지시
+              </button>
+            )}
+          </div>
         </section>
 
-        <section className="office-panel" aria-labelledby="task-command-title">
-          <h2 id="task-command-title">작업 지시</h2>
-          <label htmlFor="office-seat">좌석 선택</label>
-          <select
-            id="office-seat"
-            value={selectedSeatId ?? ''}
-            disabled={seatOptions.length === 0}
-            onChange={(event) => setSelectedSeatId(event.target.value || null)}
-          >
-            <option value="">좌석을 선택해 주세요</option>
-            {seatOptions.map(({ id, label }) => (
-              <option key={id} value={id}>{label}</option>
-            ))}
-          </select>
-          <button
-            type="button"
-            disabled={
-              !officeControls?.playMovementDemo
-              || !seatOptions.some(({ id }) => id === OFFICE_UPPER_CENTER_SEAT_ID)
-            }
-            onClick={() => officeControls?.playMovementDemo?.()}
-          >
-            끝자리 이동 시연
-          </button>
+        <div id="task-dashboard" className="office-dashboard">
+          <section className="office-panel" aria-labelledby="task-command-title">
+            <h2 id="task-command-title" tabIndex={-1} ref={taskCommandHeadingRef}>작업 지시</h2>
+            <button className="mobile-dashboard-shortcut" type="button" onClick={() => taskListHeadingRef.current?.focus()}>
+              작업 목록 바로가기
+            </button>
+            <label htmlFor="office-seat">좌석 선택</label>
+            <select
+              id="office-seat"
+              value={selectedSeatId ?? ''}
+              disabled={seatOptions.length === 0}
+              onChange={(event) => setSelectedSeatId(event.target.value || null)}
+            >
+              <option value="">좌석을 선택해 주세요</option>
+              {seatOptions.map(({ id, label }) => (
+                <option key={id} value={id}>{label}</option>
+              ))}
+            </select>
+            {isGitHubConnected && (
+              <>
+                <TaskCommandForm selectedSeat={selectedSeat} onCommandRegistered={showRegisteredTask} />
+                <ReviewTargetPicker onReviewRegistered={showRegisteredTask} />
+              </>
+            )}
+          </section>
+
+          <section className="office-panel office-task-list" aria-labelledby="task-list-title">
+              <h2 id="task-list-title" tabIndex={-1} ref={taskListHeadingRef}>작업 목록</h2>
+
+              {isGitHubConnected && connectionStatus === 'reconnecting' && (
+                  <p role="status">실시간 연결을 다시 시도하는 중입니다.</p>
+              )}
+              {isGitHubConnected && connectionStatus === 'disconnected' && (
+                  <p role="status">실시간 연결이 끊겼습니다. 로그인 상태를 확인해 주세요.</p>
+              )}
+
+              {isGitHubConnected ? (
+                  <TaskList
+                      eventRevision={eventRevision + taskListRevision}
+                      onOpenTask={showTask}
+                  />
+              ) : (
+                  <p>작업 목록을 보려면 GitHub 계정을 연결해 주세요.</p>
+              )}
+          </section>
+
           {isGitHubConnected && (
-            <>
-              <TaskCommandForm selectedSeat={selectedSeat} onCommandRegistered={showRegisteredTask} />
-              <ReviewTargetPicker onReviewRegistered={showRegisteredTask} />
-            </>
+            <ResearchSchedules
+              eventRevision={eventRevision}
+              onOpenTask={showTask}
+            />
           )}
-        </section>
-
-        <section className="office-panel office-task-list" aria-labelledby="task-list-title">
-            <h2 id="task-list-title" tabIndex={-1} ref={taskListHeadingRef}>작업 목록</h2>
-
-            {isGitHubConnected && connectionStatus === 'reconnecting' && (
-                <p role="status">실시간 연결을 다시 시도하는 중입니다.</p>
-            )}
-            {isGitHubConnected && connectionStatus === 'disconnected' && (
-                <p role="status">실시간 연결이 끊겼습니다. 로그인 상태를 확인해 주세요.</p>
-            )}
-
-            {isGitHubConnected ? (
-                <TaskList
-                    eventRevision={eventRevision + taskListRevision}
-                    onOpenTask={showTask}
-                />
-            ) : (
-                <p>작업 목록을 보려면 GitHub 계정을 연결해 주세요.</p>
-            )}
-        </section>
-
-        {isGitHubConnected && (
-          <ResearchSchedules
-            eventRevision={eventRevision}
-            onOpenTask={showTask}
-          />
-        )}
-        {isGitHubConnected && <ModelSettings />}
+          {isGitHubConnected && <ModelSettings />}
+        </div>
       </div>
       {isGitHubConnected && openTask && (
         <TaskDetailDialog

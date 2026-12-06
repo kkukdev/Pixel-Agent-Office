@@ -51,7 +51,7 @@ export function TaskList({
     return (
         <>
             <p>최근 작업 20개</p>
-            <div role="group" aria-label="작업 상태 필터">
+            <div className="task-list-filters" role="group" aria-label="작업 상태 필터">
                 {filters.map(([value, label]) => (
                     <button
                         key={value}
@@ -75,7 +75,7 @@ export function TaskList({
             )}
 
             {visibleTasks.length > 0 && (
-                <ul>
+                <ul className="task-list-items">
                     {visibleTasks.map((task) => (
                         <li key={task.task_id}>
                             <button

@@ -15,6 +15,22 @@
   gap: 1rem;
 }
 
+.office-dashboard {
+  display: contents;
+}
+
+.office-view-switch,
+.mobile-dashboard-shortcut {
+  display: none;
+}
+
+.office-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+
 @media (min-width: 48rem) {
   .office-layout {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
@@ -279,4 +295,98 @@ body:has(.task-detail-dialog[open]) {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+@media (width < 48rem) {
+  .office-view-switch {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    padding-block: 0.75rem;
+    background: #111827;
+  }
+
+  .office-view-switch button {
+    border: 1px solid #64748b;
+    border-radius: 0.375rem;
+    color: inherit;
+    background: #1e293b;
+  }
+
+  .office-view-switch button[aria-pressed='true'] {
+    border-color: #93c5fd;
+    background: #27466b;
+    font-weight: 600;
+  }
+
+  .office-dashboard {
+    display: grid;
+    min-inline-size: 0;
+    gap: 1rem;
+  }
+
+  .office-layout[data-mobile-view='office'] > .office-dashboard,
+  .office-layout[data-mobile-view='dashboard'] > #office-view {
+    display: none;
+  }
+
+  .mobile-dashboard-shortcut {
+    display: inline-block;
+    margin-block-end: 0.5rem;
+  }
+
+  :is(#task-command-title, #task-list-title) {
+    scroll-margin-block-start: 5rem;
+  }
+
+  :is(.office-view-switch, .office-layout, .task-detail-dialog)
+    :is(button, select, input:not([type='checkbox'], [type='radio'])) {
+    min-block-size: 44px;
+    font-size: 1rem;
+  }
+
+  .office-layout textarea {
+    font-size: 1rem;
+  }
+
+  .task-list-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block: 0.5rem;
+  }
+
+  .task-list-items {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  .task-list-items button {
+    width: 100%;
+    text-align: start;
+  }
+
+  .task-detail-dialog {
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .task-detail-dialog-header {
+    flex-shrink: 0;
+  }
+
+  .task-detail-dialog-content {
+    flex: 1;
+    padding-block-end: max(1rem, env(safe-area-inset-bottom));
+  }
 }
