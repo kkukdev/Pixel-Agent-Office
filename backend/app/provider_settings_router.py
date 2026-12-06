@@ -104,7 +104,7 @@ def test_provider_model(
         complete_model_text(
             provider_id, request.model_id,
             [{"role": "user", "content": "Reply briefly with OK."}],
-            max_tokens=128, direct=True,
+            max_tokens=LLM_PROVIDERS[provider_id].probe_max_tokens, direct=True,
         )
     except LLMProviderError as error:
         status_code = {"configuration": 503, "rate_limit": 429}.get(error.code, 502)

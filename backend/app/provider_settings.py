@@ -3,10 +3,11 @@ from tempfile import NamedTemporaryFile
 from threading import Lock
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from app.integrations.gemini import normalize_gemini_model_id
 from app.integrations.llm_providers import DEFAULT_PROVIDER_ID, LLM_PROVIDERS
 from app.integrations.nvidia import NEMOTRON_LIGHTNING_MODEL
 from app.paths import PROJECT_ROOT
@@ -35,6 +36,13 @@ class ModelReference(BaseModel):
         if provider not in LLM_PROVIDERS:
             raise ValueError("지원하는 LLM 공급자를 지정해 주세요.")
         return provider
+
+    @field_validator("model_id")
+    @classmethod
+    def normalize_model_id(cls, model_id: str, info: ValidationInfo) -> str:
+        if info.data.get("provider") == "gemini":
+            return normalize_gemini_model_id(model_id)
+        return model_id
 
     @property
     def execution_key(self) -> str:

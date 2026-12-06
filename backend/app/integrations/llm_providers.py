@@ -1,5 +1,6 @@
 import os
 
+from app.integrations.gemini import GeminiProvider
 from app.integrations.llm import ChatMessage, LLMProvider, LLMProviderError
 from app.integrations.nvidia import NvidiaProvider
 from app.integrations.openai_api import OpenAIProvider
@@ -9,6 +10,7 @@ DEFAULT_PROVIDER_ID = "nvidia"
 LLM_PROVIDERS: dict[str, LLMProvider] = {
     DEFAULT_PROVIDER_ID: NvidiaProvider(),
     "openai": OpenAIProvider(),
+    "gemini": GeminiProvider(),
 }
 
 

@@ -23,6 +23,7 @@ class OpenAIProvider:
     label = "OpenAI"
     api_key_env = "OPENAI_API_KEY"
     review_tool_action = "openai.generate_review"
+    probe_max_tokens = 128
 
     def list_models(self, *, api_key: str) -> list[str]:
         """연결된 OpenAI 프로젝트에서 조회한 모델 ID를 반환한다."""

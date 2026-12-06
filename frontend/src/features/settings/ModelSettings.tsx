@@ -23,6 +23,11 @@ async function requestError(response: Response, fallback: string) {
     return new Error(typeof payload?.detail === 'string' ? payload.detail : fallback)
 }
 
+function normalizedModelId(model: Model) {
+    const id = model.model_id.trim()
+    return model.provider === 'gemini' ? id.replace(/^models\//, '') : id
+}
+
 export function ModelSettings() {
     const [settings, setSettings] = useState<Settings | null>(null)
     const [roleId, setRoleId] = useState('')
@@ -120,20 +125,22 @@ function RoleModelForm({ role, settings, onSaving, onSaved }: {
     const [testing, setTesting] = useState(false)
     const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
     const [testFeedback, setTestFeedback] = useState<{ error: boolean; text: string } | null>(null)
-    const duplicate = fallback !== null && primary.provider === fallback.provider
-        && primary.model_id.trim() === fallback.model_id.trim() && primary.model_id.trim() !== ''
-    const canSave = primary.model_id.trim() !== '' && (fallback === null || fallback.model_id.trim() !== '') && !duplicate
+    const primaryId = normalizedModelId(primary)
+    const fallbackId = fallback ? normalizedModelId(fallback) : ''
+    const duplicate = fallback !== null && primary.provider === fallback.provider && primaryId !== '' && primaryId === fallbackId
+    const canSave = primaryId !== '' && (fallback === null || fallbackId !== '') && !duplicate
 
     function modelLimit(model: Model) {
         const limits = settings.providers.find((provider) => provider.provider_id === model.provider)?.model_max_parallel_runs ?? {}
-        const configured = Object.hasOwn(limits, model.model_id.trim())
-            ? limits[model.model_id.trim()]
+        const modelId = normalizedModelId(model)
+        const configured = Object.hasOwn(limits, modelId)
+            ? limits[modelId]
             : settings.max_concurrent_tasks
         return Math.min(configured, role.max_parallel_runs, settings.max_concurrent_tasks)
     }
 
     async function test(model: Model) {
-        const modelId = model.model_id.trim()
+        const modelId = normalizedModelId(model)
         if (!modelId || saving || testing) return
         setTesting(true)
         onSaving(true)
@@ -160,8 +167,8 @@ function RoleModelForm({ role, settings, onSaving, onSaved }: {
         onSaving(true)
         setFeedback(null)
         const models: Models = {
-            primary: { ...primary, model_id: primary.model_id.trim() },
-            fallback: fallback && { ...fallback, model_id: fallback.model_id.trim() },
+            primary: { ...primary, model_id: primaryId },
+            fallback: fallback && { ...fallback, model_id: fallbackId },
         }
         try {
             const response = await fetch(`${settingsPath}/roles/${encodeURIComponent(role.role_id)}`, {
@@ -170,6 +177,8 @@ function RoleModelForm({ role, settings, onSaving, onSaved }: {
                 body: JSON.stringify(models),
             })
             if (!response.ok) throw await requestError(response, '모델 ID를 확인해 주세요.')
+            setPrimary(models.primary)
+            setFallback(models.fallback)
             onSaved(models)
             setFeedback({ error: false, text: '저장했습니다. 다음 작업부터 적용됩니다.' })
         } catch (error) {
@@ -192,8 +201,8 @@ function RoleModelForm({ role, settings, onSaving, onSaved }: {
                 {testFeedback && <p role={testFeedback.error ? 'alert' : 'status'}>{testFeedback.text}</p>}
                 <p>
                     오피스 동시 실행 한도 · 전체 {settings.max_concurrent_tasks}건 · 역할 {role.max_parallel_runs}건
-                    {primary.model_id.trim() && ` · 주 모델 적용 ${modelLimit(primary)}건`}
-                    {fallback?.model_id.trim() && ` · 예비 모델 적용 ${modelLimit(fallback)}건`}
+                    {primaryId && ` · 주 모델 적용 ${modelLimit(primary)}건`}
+                    {fallback && fallbackId && ` · 예비 모델 적용 ${modelLimit(fallback)}건`}
                 </p>
                 <p>계정별 분당 요청·토큰 한도는 해당 공급자에서 확인해 주세요.</p>
                 {duplicate && <p role="alert">주 모델과 예비 모델을 서로 다르게 설정해 주세요.</p>}
@@ -234,7 +243,7 @@ function ModelFields({ label, model, providers, optional = false, onChange, onTe
                         <input list={`model-catalog-${model.provider}`} value={model.model_id}
                             onChange={(event) => onChange({ ...model, model_id: event.target.value })} required maxLength={200} />
                     </label>
-                    <button type="button" disabled={!provider?.key_configured || !model.model_id.trim()}
+                    <button type="button" disabled={!provider?.key_configured || !normalizedModelId(model)}
                         onClick={() => void onTest(model)}>{label} 테스트</button>
                 </>
             )}

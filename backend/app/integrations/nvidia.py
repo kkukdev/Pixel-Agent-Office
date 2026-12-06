@@ -12,6 +12,7 @@ class NvidiaProvider:
     label = "NVIDIA Build"
     api_key_env = "NVIDIA_API_KEY"
     review_tool_action = "nvidia.generate_review"
+    probe_max_tokens = 128
 
     def list_models(self, *, api_key: str) -> list[str]:
         """NVIDIA 카탈로그에서 모델 ID만 반환한다."""

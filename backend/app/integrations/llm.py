@@ -19,6 +19,7 @@ class LLMProvider(Protocol):
     label: str
     api_key_env: str
     review_tool_action: str
+    probe_max_tokens: int
 
     def list_models(self, *, api_key: str) -> list[str]: ...
 
