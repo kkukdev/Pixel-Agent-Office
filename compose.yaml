@@ -1,0 +1,128 @@
+name: pixel-agent-office
+
+x-data: &office-data
+  type: bind
+  source: ./data
+  target: /app/data
+  bind:
+    create_host_path: false
+
+x-config: &office-config
+  type: bind
+  source: ./config
+  target: /app/config
+  bind:
+    create_host_path: false
+
+x-secrets: &office-secrets
+  type: bind
+  source: ./secrets
+  target: /app/secrets
+  bind:
+    create_host_path: false
+
+x-backend: &backend
+  image: pixel-agent-office-backend:local
+  pull_policy: never
+  platform: linux/amd64
+  user: "${OFFICE_UID:-1000}:${OFFICE_GID:-1000}"
+  init: true
+
+x-worker: &worker
+  <<: *backend
+  restart: unless-stopped
+  stop_grace_period: 2m
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  volumes:
+    - *office-data
+    - <<: *office-config
+      read_only: true
+    - <<: *office-secrets
+      read_only: true
+
+services:
+  migrate:
+    <<: *backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    volumes:
+      - *office-data
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      GITHUB_AUTH_LOCAL_DEV: "0"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - *office-data
+      - *office-config
+      - *office-secrets
+    networks:
+      default:
+        aliases: [pixel-agent-office-api]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  review-worker:
+    <<: *worker
+    environment:
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+    command: ["python", "-m", "app.tasks.review_worker", "--watch"]
+
+  developer-worker:
+    <<: *worker
+    command: ["python", "-m", "app.tasks.command_worker", "--role", "developer", "--watch"]
+
+  pm-worker:
+    <<: *worker
+    command: ["python", "-m", "app.tasks.command_worker", "--role", "pm", "--watch"]
+
+  planner-worker:
+    <<: *worker
+    command: ["python", "-m", "app.tasks.command_worker", "--role", "planner", "--watch"]
+
+  researcher-worker:
+    <<: *worker
+    command: ["python", "-m", "app.tasks.command_worker", "--role", "researcher", "--watch"]
+
+  qa-worker:
+    <<: *worker
+    command: ["python", "-m", "app.tasks.command_worker", "--role", "qa", "--watch"]
+
+  editor-worker:
+    <<: *worker
+    command: ["python", "-m", "app.tasks.command_worker", "--role", "editor", "--watch"]
+
+  web:
+    image: pixel-agent-office-web:local
+    pull_policy: never
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      default: {}
+      tunnel:
+        aliases: [pixel-agent-office-web]
+
+networks:
+  tunnel:
+    external: true
+    name: ${CLOUDFLARE_NETWORK:-cloudflare-tunnel}

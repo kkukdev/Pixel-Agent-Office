@@ -8,12 +8,13 @@
   <a href="#주요-기능">주요 기능</a> ·
   <a href="#기술-스택">기술 스택</a> ·
   <a href="#개발-계획">개발 계획</a> ·
+  <a href="docs/DEPLOYMENT.md">미니 PC 배포</a> ·
   <a href="docs/COMMIT_CONVENTION.md">커밋 규칙</a>
 </p>
 
 ---
 
-**Pixel Agent Office**는 라즈베리파이 홈서버에 직접 설치해 쓰는 1인용 AI 업무 플랫폼입니다. 에이전트가 PR을 리뷰하거나 코드와 리서치 보고서를 만들면, 16비트풍 사무실의 캐릭터가 실제 작업 상태에 맞춰 움직입니다. PC와 모바일에서 작업을 지시하고, 승인 요청에 응답하고, 결과를 확인할 수 있습니다.
+**Pixel Agent Office**는 미니 PC 홈서버에 직접 설치해 쓰는 1인용 AI 업무 플랫폼입니다. 에이전트가 PR을 리뷰하거나 코드와 리서치 보고서를 만들면, 16비트풍 사무실의 캐릭터가 실제 작업 상태에 맞춰 움직입니다. PC와 모바일에서 작업을 지시하고, 승인 요청에 응답하고, 결과를 확인할 수 있습니다.
 
 > **개발 상태** · 초기 개발 단계입니다. 아래 기능과 기술 스택은 첫 릴리스 계획을 기준으로 소개합니다.
 
@@ -35,7 +36,7 @@
 | 실시간 통신  | Server-Sent Events(SSE)                         | 작업 및 캐릭터 상태 변경 전달                     |
 | AI 모델      | NVIDIA Build 등 외부 LLM API                    | 공급자와 역할별 모델 선택                         |
 | GitHub       | GitHub App, Webhooks, GitHub Actions            | 저장소 접근, PR 이벤트 수신, 외부 CI 검증         |
-| 배포 및 인증 | Docker Compose, Nginx, Cloudflare Tunnel·Access | 라즈베리파이 배포, 외부 접속, 단일 관리자 인증    |
+| 배포 및 인증 | Docker Compose, Nginx, Cloudflare Tunnel·Access | x86-64 미니 PC 배포, 외부 접속, 단일 관리자 인증   |
 
 ## 개발 계획
 
