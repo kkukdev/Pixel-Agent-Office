@@ -70,7 +70,13 @@ services:
       default:
         aliases: [pixel-agent-office-api]
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()",
+        ]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -84,27 +90,61 @@ services:
 
   developer-worker:
     <<: *worker
-    command: ["python", "-m", "app.tasks.command_worker", "--role", "developer", "--watch"]
+    command:
+      [
+        "python",
+        "-m",
+        "app.tasks.command_worker",
+        "--role",
+        "developer",
+        "--watch",
+      ]
 
   pm-worker:
     <<: *worker
-    command: ["python", "-m", "app.tasks.command_worker", "--role", "pm", "--watch"]
+    command:
+      ["python", "-m", "app.tasks.command_worker", "--role", "pm", "--watch"]
 
   planner-worker:
     <<: *worker
-    command: ["python", "-m", "app.tasks.command_worker", "--role", "planner", "--watch"]
+    command:
+      [
+        "python",
+        "-m",
+        "app.tasks.command_worker",
+        "--role",
+        "planner",
+        "--watch",
+      ]
 
   researcher-worker:
     <<: *worker
-    command: ["python", "-m", "app.tasks.command_worker", "--role", "researcher", "--watch"]
+    command:
+      [
+        "python",
+        "-m",
+        "app.tasks.command_worker",
+        "--role",
+        "researcher",
+        "--watch",
+      ]
 
   qa-worker:
     <<: *worker
-    command: ["python", "-m", "app.tasks.command_worker", "--role", "qa", "--watch"]
+    command:
+      ["python", "-m", "app.tasks.command_worker", "--role", "qa", "--watch"]
 
   editor-worker:
     <<: *worker
-    command: ["python", "-m", "app.tasks.command_worker", "--role", "editor", "--watch"]
+    command:
+      [
+        "python",
+        "-m",
+        "app.tasks.command_worker",
+        "--role",
+        "editor",
+        "--watch",
+      ]
 
   web:
     image: pixel-agent-office-web:local
@@ -125,4 +165,4 @@ services:
 networks:
   tunnel:
     external: true
-    name: ${CLOUDFLARE_NETWORK:-cloudflare-tunnel}
+    name: cloudflare-tunnel-net

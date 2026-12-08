@@ -19,7 +19,7 @@ chmod 600 .env
 ```
 
 - `.env`의 `OFFICE_UID`, `OFFICE_GID`는 파일을 관리하는 서버 계정의 `id -u`, `id -g` 출력과 맞춥니다. 해당 계정에 `data/`, `config/`, `secrets/` 쓰기 권한이 필요합니다.
-- `.env`의 `CLOUDFLARE_NETWORK`는 공용 `cloudflared`와 공유할 Docker 네트워크 이름으로 맞춥니다. 기본값은 `cloudflare-tunnel`입니다.
+- 공용 `cloudflared`와 공유할 실제 Docker 네트워크 이름은 `compose.yaml`의 `networks.tunnel.name`에 설정합니다. 현재 설정은 `cloudflare-tunnel-net`입니다.
 - `.env`에 GitHub App ID, Client ID, Client Secret, 관리자 숫자 ID를 입력합니다. `GITHUB_AUTH_REDIRECT_URI`에는 GitHub App에 등록한 운영 HTTPS 콜백(`https://office.example.com/api/auth/github/callback`)을 넣습니다. Compose에서 운영 인증 모드를 적용합니다.
 - `config/repos.yaml`에 저장소와 GitHub App 설치 정보를 설정합니다. GitHub App 개인 키는 `secrets/github-app.pem`에 두고 `chmod 600 secrets/github-app.pem`으로 접근 권한을 설정합니다.
 - 운영에 사용할 LLM 키가 이미 있으면 `secrets/providers.env`에 넣고 `chmod 600 secrets/providers.env`을 적용합니다. 워커를 실행할 역할의 주 모델에 키가 필요합니다. 역할별 모델 설정이 없으면 기본값으로 NVIDIA를 사용합니다.
@@ -27,7 +27,7 @@ chmod 600 .env
 
 ## 공용 cloudflared 네트워크 연결
 
-같은 Docker 호스트에서 공용 네트워크를 처음 만들 때만 `docker network create cloudflare-tunnel`을 실행합니다. 이미 사용할 네트워크가 있으면 그 이름을 두 Compose 설정에서 사용합니다. [Docker Compose 외부 네트워크 문서](https://docs.docker.com/compose/how-tos/networking/#use-an-existing-external-network)
+같은 Docker 호스트에서 공용 네트워크를 처음 만들 때만 `docker network create cloudflare-tunnel-net`을 실행합니다. 이미 사용할 네트워크가 있으면 그 이름을 두 Compose 설정에서 사용합니다. [Docker Compose 외부 네트워크 문서](https://docs.docker.com/compose/how-tos/networking/#use-an-existing-external-network)
 
 공용 `cloudflared`를 관리하는 **별도 Compose 파일**의 해당 서비스에 `tunnel` 네트워크를 추가합니다. 아래는 네트워크 설정을 합치는 예시입니다. 기존 네트워크와 Tunnel 설정을 함께 유지합니다.
 
@@ -40,7 +40,7 @@ services:
 networks:
   tunnel:
     external: true
-    name: cloudflare-tunnel
+    name: cloudflare-tunnel-net
 ```
 
 공용 Tunnel에 아래 두 호스트를 등록합니다. 오피스 전체에 Cloudflare Access 애플리케이션을 적용하고, 그 호스트의 **Protect with Access**를 켭니다. 외부 브라우저는 Access를 통과한 뒤 GitHub로 로그인합니다. [Cloudflare 원본 설정](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#access-settings)
