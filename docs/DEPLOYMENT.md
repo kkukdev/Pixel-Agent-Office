@@ -79,14 +79,29 @@ docker compose ps -a
 docker compose exec -T web wget -qO- http://127.0.0.1:8080/api/health
 ```
 
-`migrate`는 성공하면 `Exited (0)`으로 표시되고, API 상태 확인 결과는 `{"status":"ok"}`입니다. 운영 호스트에 접속해 Cloudflare Access 인증과 GitHub 로그인을 차례로 확인합니다.
+`migrate`는 성공하면 `Exited (0)`으로 표시되고, API 상태 확인 결과는 `{"status":"ok"}`입니다.
 
-관리자 화면에서 사용할 공급자의 키와 역할별 모델을 저장한 뒤, 아래 명령으로 워커를 시작합니다. 연결한 저장소에서 수동 PR 리뷰를 한 건 요청해 대기 작업이 실행되고 결과가 표시되는지 확인합니다.
+운영 호스트에서 Cloudflare Access 인증과 GitHub 로그인을 차례로 진행합니다. 관리자 화면에서 사용할 공급자의 키와 역할별 모델을 저장한 뒤, 아래 명령으로 워커를 시작합니다.
 
 ```bash
 docker compose up -d
 docker compose ps -a
 ```
+
+## 배포 검증
+
+아래 예시의 `office.example.com`을 운영 호스트로 바꿔 실행합니다. 쿠키 없이 오피스 화면, 상태 확인 API, GitHub 세션 API에 각각 요청합니다. 각 경로가 Cloudflare Access 로그인으로 리디렉션되거나 인증 단계에서 차단되는지 확인합니다. 리디렉션이 있으면 상태 코드 뒤에 이동할 주소가 표시됩니다.
+
+```bash
+office_url='https://office.example.com'
+for path in / /api/health /api/auth/github/session; do
+  curl -q -sS -o /dev/null -w "${path} %{http_code} %{redirect_url}\n" "${office_url}${path}"
+done
+```
+
+Cloudflare Access 인증을 마친 뒤 GitHub 연결 전에는 브라우저에서 `/api/auth/github/session`을 열었을 때 `401`을 확인합니다. 등록한 관리자 계정으로 GitHub 로그인을 완료한 뒤에는 같은 경로가 `200`을 반환합니다.
+
+연결한 저장소에서 수동 PR 리뷰를 한 건 요청합니다. 작업이 실행되고 설정한 `review_publish_mode`에 따라 결과가 오피스, GitHub PR 또는 양쪽에 표시되는지 확인합니다.
 
 ## 업데이트와 데이터 유지
 
