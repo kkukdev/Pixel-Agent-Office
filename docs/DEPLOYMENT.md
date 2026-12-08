@@ -1,14 +1,26 @@
-# Intel 미니 PC 배포
+# 서버 배포
 
-Intel N95 미니 PC에서 `linux/amd64` 컨테이너를 실행하는 구성입니다. 서버에서 Docker Engine과 Compose 플러그인을 사용할 수 있어야 합니다. `uname -m`이 `x86_64`인지 확인합니다.
+Docker Compose로 Pixel Agent Office를 설치하고 Cloudflare Tunnel을 통해 접속하는 방법입니다. 저장소에서 제공하는 Compose 구성은 `linux/amd64`를 대상으로 합니다.
 
-Nginx가 프런트엔드 정적 파일을 제공하고 `/api/`와 SSE를 FastAPI로 전달합니다. API와 워커는 같은 백엔드 이미지를 사용합니다. 처음 기동할 때는 Alembic 마이그레이션이 끝난 뒤 API와 워커가 시작됩니다.
+## 설치 전 준비
 
-외부 요청은 같은 미니 PC의 공용 `cloudflared` 컨테이너를 통해 들어옵니다. 오피스 Compose에서는 `web`(Nginx) 서비스만 공용 네트워크에 연결합니다. `8080`과 `8081`은 Nginx 컨테이너의 내부 포트입니다.
+- Docker Engine과 Compose 플러그인을 사용할 수 있는 Linux x86-64 서버
+- Cloudflare에서 관리하는 도메인과 해당 도메인에 Tunnel 및 Access를 설정할 권한
+- 리뷰할 저장소에 설치할 GitHub App과 오피스에 로그인할 관리자 GitHub 계정
+- 작업에 사용할 LLM 공급자의 API 키
 
-## 서버에 설정 준비
+Nginx는 프런트엔드를 제공하고 `/api/`와 SSE를 FastAPI로 전달합니다. API와 워커는 같은 백엔드 이미지를 사용하고, 서버에 저장된 SQLite와 설정 파일을 공유합니다. 같은 Docker 호스트에서 별도로 실행한 `cloudflared`가 오피스 Nginx에 연결합니다.
 
-저장소의 루트에서 아래 명령을 실행합니다. 기존 `.env`와 `repos.yaml`이 있으면 그대로 사용합니다.
+## 저장소와 운영 파일 준비
+
+서버에서 애플리케이션을 관리할 계정으로 저장소를 클론합니다. 아래 경로는 예시입니다. 이후 명령은 `compose.yaml`이 있는 디렉터리에서 실행합니다.
+
+```bash
+git clone https://github.com/kkukdev/Pixel-Agent-Office.git pixel-agent-office
+cd pixel-agent-office
+```
+
+데이터와 키를 저장할 디렉터리를 만들고 설정 파일을 준비합니다. `id -u`와 `id -g`를 실행해 관리 계정의 UID와 GID를 확인합니다.
 
 ```bash
 mkdir -p data secrets
@@ -18,18 +30,29 @@ chmod 700 data secrets
 chmod 600 .env
 ```
 
-- `.env`의 `OFFICE_UID`, `OFFICE_GID`는 파일을 관리하는 서버 계정의 `id -u`, `id -g` 출력과 맞춥니다. 해당 계정에 `data/`, `config/`, `secrets/` 쓰기 권한이 필요합니다.
-- 공용 `cloudflared`와 공유할 실제 Docker 네트워크 이름은 `compose.yaml`의 `networks.tunnel.name`에 설정합니다. 현재 설정은 `cloudflare-tunnel-net`입니다.
-- `.env`에 GitHub App ID, Client ID, Client Secret, 관리자 숫자 ID를 입력합니다. `GITHUB_AUTH_REDIRECT_URI`에는 GitHub App에 등록한 운영 HTTPS 콜백(`https://office.example.com/api/auth/github/callback`)을 넣습니다. Compose에서 운영 인증 모드를 적용합니다.
-- `config/repos.yaml`에 저장소와 GitHub App 설치 정보를 설정합니다. GitHub App 개인 키는 `secrets/github-app.pem`에 두고 `chmod 600 secrets/github-app.pem`으로 접근 권한을 설정합니다.
-- 운영에 사용할 LLM 키가 이미 있으면 `secrets/providers.env`에 넣고 `chmod 600 secrets/providers.env`을 적용합니다. 워커를 실행할 역할의 주 모델에 키가 필요합니다. 역할별 모델 설정이 없으면 기본값으로 NVIDIA를 사용합니다.
-- `config/agents.yaml`, `config/scheduler.yaml`, `config/providers.yaml`을 개발 환경에서 사용 중이라면 운영에 사용할 설정을 준비합니다. 역할 ID를 커스텀한 경우 Compose의 `command_worker --role` 서비스도 맞춰야 합니다.
+`.env`의 `OFFICE_UID`와 `OFFICE_GID`를 확인한 값으로 설정합니다. API와 워커는 이 계정의 권한으로 시작하므로, 해당 계정이 `data/`, `config/`, `secrets/`에 쓸 수 있어야 합니다.
 
-## 공용 cloudflared 네트워크 연결
+### GitHub App 설정
 
-같은 Docker 호스트에서 공용 네트워크를 처음 만들 때만 `docker network create cloudflare-tunnel-net`을 실행합니다. 이미 사용할 네트워크가 있으면 그 이름을 두 Compose 설정에서 사용합니다. [Docker Compose 외부 네트워크 문서](https://docs.docker.com/compose/how-tos/networking/#use-an-existing-external-network)
+설치 환경에서 사용할 GitHub App을 등록하고 리뷰할 저장소에 설치합니다. PR을 읽고 리뷰를 생성하려면 `Contents`와 `Pull requests` 읽기 권한이 필요합니다. GitHub PR에 결과를 게시하려면 비공개 저장소와 `Pull requests` 쓰기 권한을 준비합니다. [GitHub App 등록 문서](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
 
-공용 `cloudflared`를 관리하는 **별도 Compose 파일**의 해당 서비스에 `tunnel` 네트워크를 추가합니다. 아래는 네트워크 설정을 합치는 예시입니다. 기존 네트워크와 Tunnel 설정을 함께 유지합니다.
+- 서버 `.env`에 `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_AUTH_ADMIN_USER_ID`를 입력합니다. 관리자 식별자는 해당 GitHub 계정의 숫자 ID입니다.
+- GitHub App의 Redirect URI와 `.env`의 `GITHUB_AUTH_REDIRECT_URI`에 같은 운영 HTTPS 주소를 설정합니다. 예를 들어 운영 호스트가 `office.example.com`이면 주소는 `https://office.example.com/api/auth/github/callback`입니다.
+- `config/repos.yaml`에 오피스에서 사용할 `project_id`, 리뷰할 저장소의 `repo_id`, 해당 GitHub App의 `installation_id`를 입력합니다. GitHub App 개인 키는 `secrets/github-app.pem`에 저장하고 `chmod 600 secrets/github-app.pem`을 적용합니다.
+
+### 작업 실행 설정
+
+LLM API 키는 첫 로그인 후 관리자 화면에서 등록할 수 있습니다. 파일로 미리 준비하려면 [`secrets/providers.env.example`](../secrets/providers.env.example)을 참고해 `secrets/providers.env`를 만들고 `chmod 600 secrets/providers.env`을 적용합니다. 역할별 모델 설정이 없으면 기본 공급자는 NVIDIA입니다.
+
+역할·스케줄러·공급자 설정을 파일에서 관리하려면 `config/`의 예제 파일을 참고합니다. `config/agents.yaml`에서 역할 ID를 바꾼 경우, 해당 워커의 `command_worker --role` 인수도 같은 값으로 맞춥니다.
+
+## Cloudflare Tunnel과 Access 연결
+
+오피스와 같은 Docker 호스트에서 `cloudflared`를 실행합니다. 연결할 Tunnel이 없다면 먼저 Cloudflare에서 Tunnel을 생성하고 커넥터를 실행합니다. 같은 호스트에서 사용 중인 커넥터가 있으면 해당 커넥터에 오피스 경로를 추가할 수 있습니다. [Cloudflare Tunnel 시작 가이드](https://developers.cloudflare.com/tunnel/get-started/)
+
+오피스 Compose의 외부 네트워크 이름은 `cloudflare-tunnel-net`입니다. 처음 만드는 경우 `docker network create cloudflare-tunnel-net`을 실행합니다. 기존 외부 네트워크를 사용하려면 오피스 Compose의 `networks.tunnel.name`과 커넥터 Compose의 외부 네트워크 `name`을 실제 네트워크 이름에 맞춥니다. [Docker Compose 외부 네트워크 문서](https://docs.docker.com/compose/how-tos/networking/#use-an-existing-external-network)
+
+`cloudflared`를 관리하는 별도 Compose 파일에 아래와 같이 공용 네트워크를 연결합니다. 예시의 `cloudflared`는 커넥터 서비스 이름입니다.
 
 ```yaml
 services:
@@ -43,28 +66,27 @@ networks:
     name: cloudflare-tunnel-net
 ```
 
-공용 Tunnel에 아래 두 호스트를 등록합니다. 오피스 전체에 Cloudflare Access 애플리케이션을 적용하고, 그 호스트의 **Protect with Access**를 켭니다. 외부 브라우저는 Access를 통과한 뒤 GitHub로 로그인합니다. [Cloudflare 원본 설정](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#access-settings)
-
-| 공개 호스트 예시 | Tunnel 원본 URL | 접근 방식 |
-| --- | --- | --- |
-| `office.example.com` | `http://pixel-agent-office-web:8080` | Cloudflare Access와 관리자 GitHub 로그인 |
-| `webhook.example.com` | `http://pixel-agent-office-web:8081` | GitHub 요청 서명 |
-
-웹훅 호스트는 `POST /api/webhooks/github`만 전달합니다. GitHub App에 `https://webhook.example.com/api/webhooks/github`를 등록하고 양쪽에 같은 `GITHUB_WEBHOOK_SECRET`을 설정합니다.
+1. Cloudflare Access에 운영 호스트 전체를 보호하는 애플리케이션을 추가하고, 관리자의 접근을 허용합니다.
+2. Tunnel에 운영 호스트를 등록하고 원본을 `http://pixel-agent-office-web:8080`으로 지정합니다. 해당 라우트에서 **Protect with Access**를 켭니다. [Cloudflare Access 설정](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#access-settings)
 
 ## 빌드와 기동
 
 ```bash
 docker compose config --quiet
 docker compose build
-docker compose up -d
+docker compose up -d web
 docker compose ps -a
 docker compose exec -T web wget -qO- http://127.0.0.1:8080/api/health
 ```
 
-`migrate`는 성공하면 `Exited (0)`으로 표시됩니다. API 상태 확인 결과는 `{"status":"ok"}`입니다. PR 리뷰와 역할별 명령은 각 워커가 가져가고, 예약 리서치는 `researcher-worker`가 등록하고 실행합니다.
+`migrate`는 성공하면 `Exited (0)`으로 표시되고, API 상태 확인 결과는 `{"status":"ok"}`입니다. 운영 호스트에 접속해 Cloudflare Access 인증과 GitHub 로그인을 차례로 확인합니다.
 
-관리자 화면에서 키를 처음 등록하려면 `docker compose up -d web`으로 웹과 API를 먼저 시작합니다. 운영 도메인에서 키와 역할별 모델을 저장하고 `docker compose up -d`로 워커를 시작합니다.
+관리자 화면에서 사용할 공급자의 키와 역할별 모델을 저장한 뒤, 아래 명령으로 워커를 시작합니다. 연결한 저장소에서 수동 PR 리뷰를 한 건 요청해 대기 작업이 실행되고 결과가 표시되는지 확인합니다.
+
+```bash
+docker compose up -d
+docker compose ps -a
+```
 
 ## 업데이트와 데이터 유지
 
@@ -76,3 +98,9 @@ docker compose ps -a
 ```
 
 SQLite와 작업 기록은 `data/`, 역할·저장소·공급자 설정은 `config/`, API 키는 `secrets/providers.env`에 저장됩니다. API와 워커가 새 컨테이너로 교체돼도 호스트의 같은 디렉터리를 사용합니다. API가 키 파일을 교체하면 워커는 새 요청에서 최신 키를 읽습니다. GitHub 로그인 세션은 API 메모리에 보관하므로 API 재시작 후에는 GitHub에 다시 로그인합니다.
+
+## 첫 릴리스 이후 · GitHub 웹훅 연결
+
+자동 PR 리뷰를 운영에 연결할 때 공용 Tunnel에 별도 웹훅 호스트(예: `webhook.example.com`)를 등록하고 원본을 `http://pixel-agent-office-web:8081`로 지정합니다. 이 호스트는 `POST /api/webhooks/github`만 전달하며, FastAPI가 GitHub 요청의 서명을 검증합니다.
+
+GitHub App에 `https://webhook.example.com/api/webhooks/github`를 등록하고 PR 이벤트를 구독합니다. 서버 `.env`의 `GITHUB_WEBHOOK_SECRET`과 GitHub의 웹훅 시크릿을 맞추고, 시험 저장소의 `auto_review.enabled`를 켭니다. 테스트 PR 이벤트가 자동 리뷰를 만들고, 재전송해도 작업이 중복으로 생성되지 않는지 확인합니다.
