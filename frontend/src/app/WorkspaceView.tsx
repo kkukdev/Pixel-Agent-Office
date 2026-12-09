@@ -1,12 +1,11 @@
-import type { RefObject } from 'react'
+import { useCallback, useState, type RefObject } from 'react'
 
 import type { DeveloperSeatStatus, OfficeControls } from '../engine/world/createOfficeLayout'
 import { OFFICE_UPPER_CENTER_SEAT_ID, type OfficeSeatOption } from '../engine/world/officeSeat'
 import type { AccountAuthStatus } from '../features/auth/GitHubAccount'
 import { OnboardingCard } from '../features/auth/OnboardingCard'
 import { OfficeCanvas } from '../features/office/OfficeCanvas'
-import { ReviewTargetPicker } from '../features/reviews/ReviewTargetPicker'
-import { TaskCommandForm } from '../features/tasks/TaskCommandForm'
+import { TaskDispatchPanel, type DispatchTab } from '../features/tasks/TaskDispatchPanel'
 import { TaskList } from '../features/tasks/TaskList'
 import { Badge, Button, Panel, type BadgeTone } from '../shared/ui'
 import './WorkspaceView.css'
@@ -73,6 +72,13 @@ export function WorkspaceView({
   taskCommandHeadingRef,
   taskListHeadingRef,
 }: WorkspaceViewProps) {
+  const [dispatchTab, setDispatchTab] = useState<DispatchTab>('command')
+
+  const handleCanvasSeatSelect = useCallback((seatId: string) => {
+    onSeatSelect(seatId)
+    setDispatchTab('command')
+  }, [onSeatSelect])
+
   const developerStatusText = developerStatus !== 'unknown' && developerWorkload
     ? `Developer · 실행 ${developerWorkload.running} · 대기 ${developerWorkload.queued}`
     : 'Developer 상태 미확인'
@@ -127,7 +133,7 @@ export function WorkspaceView({
           }
         >
           <OfficeCanvas
-            onSeatSelect={onSeatSelect}
+            onSeatSelect={handleCanvasSeatSelect}
             onOfficeReady={onOfficeReady}
           />
 
@@ -152,7 +158,10 @@ export function WorkspaceView({
                   className="workspace-mobile-shortcut"
                   variant="primary"
                   size="sm"
-                  onClick={onShowSeatCommand}
+                  onClick={() => {
+                    setDispatchTab('command')
+                    onShowSeatCommand()
+                  }}
                 >
                   {selectedSeat.label}에 작업 지시
                 </Button>
@@ -163,42 +172,17 @@ export function WorkspaceView({
 
         {isConnected ? (
           <div id="task-dashboard" className="workspace-dock">
-            <Panel
-              title="작업 지시"
-              titleId="task-command-title"
-              titleRef={taskCommandHeadingRef}
-              titleTabIndex={-1}
-              actions={
-                <Button
-                  className="workspace-mobile-shortcut"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => taskListHeadingRef.current?.focus()}
-                >
-                  작업 목록
-                </Button>
-              }
-            >
-              <div className="workspace-seat-field">
-                <label htmlFor="office-seat">좌석 선택</label>
-                <select
-                  id="office-seat"
-                  value={selectedSeatId ?? ''}
-                  disabled={seatOptions.length === 0}
-                  onChange={(event) => onSeatSelect(event.target.value || null)}
-                >
-                  <option value="">좌석을 선택해 주세요</option>
-                  {seatOptions.map(({ id, label }) => (
-                    <option key={id} value={id}>{label}</option>
-                  ))}
-                </select>
-              </div>
-              <TaskCommandForm
-                selectedSeat={selectedSeat}
-                onCommandRegistered={onCommandRegistered}
-              />
-              <ReviewTargetPicker onReviewRegistered={onCommandRegistered} />
-            </Panel>
+            <TaskDispatchPanel
+              activeTab={dispatchTab}
+              onTabChange={setDispatchTab}
+              seatOptions={seatOptions}
+              selectedSeatId={selectedSeatId}
+              selectedSeat={selectedSeat}
+              onSeatSelect={onSeatSelect}
+              onTaskRegistered={onCommandRegistered}
+              headingRef={taskCommandHeadingRef}
+              onJumpToTaskList={() => taskListHeadingRef.current?.focus()}
+            />
 
             <Panel
               className="workspace-dock-list"
