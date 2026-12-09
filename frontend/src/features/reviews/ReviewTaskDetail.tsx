@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { statusLabels } from '../tasks/taskStatusLabels'
 import { TaskPlanDetails } from '../tasks/TaskPlanDetails'
+import { TaskResultViewer } from '../tasks/TaskResultViewer'
 import { ReviewChangePanel } from './ReviewChangePanel'
 import type { RequirementChangeRequest } from './ReviewChangePanel'
 import { ReviewPermissionPanel } from './ReviewPermissionPanel'
@@ -325,9 +326,7 @@ export function ReviewTaskDetail({
                         </div>
                     )}
                     {detail.task.result_markdown && (
-                        <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                            {detail.task.result_markdown}
-                        </pre>
+                        <TaskResultViewer markdown={detail.task.result_markdown} />
                     )}
                 </>
             )}
