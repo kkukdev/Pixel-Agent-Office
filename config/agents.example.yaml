@@ -5,16 +5,17 @@
 # office-upper / office-lower: 중앙 업무 공간의 위쪽 / 아래쪽 구역
 # office-upper-top-center: 중앙 위쪽 구역에서 행보다 위에 있는 가운데 단독석
 # project-room: 프로젝트실의 위·아래(top/bottom)와 좌·우(left/right)
+# appearance: 0~11 (char_0.png ~ char_11.png)
 roles:
   - role_id: developer
     label: Developer
     max_parallel_runs: 6
     seats:
-      - { seat_id: office-lower-row-1-left, appearance: 5 }
-      - { seat_id: office-lower-row-1-right, appearance: 0 }
+      - { seat_id: office-lower-row-1-left, appearance: 6 }
+      - { seat_id: office-lower-row-1-right, appearance: 9 }
       - { seat_id: office-lower-row-2-left, appearance: 1 }
-      - { seat_id: office-lower-row-2-right, appearance: 2 }
-      - { seat_id: office-lower-row-3-left, appearance: 3 }
+      - { seat_id: office-lower-row-2-right, appearance: 8 }
+      - { seat_id: office-lower-row-3-left, appearance: 10 }
       - { seat_id: office-lower-row-3-right, appearance: 4 }
   - role_id: pm
     label: PM
@@ -26,22 +27,22 @@ roles:
     max_parallel_runs: 2
     seats:
       - { seat_id: office-upper-row-1-left, appearance: 5 }
-      - { seat_id: office-upper-row-1-right, appearance: 0 }
+      - { seat_id: office-upper-row-1-right, appearance: 7 }
   - role_id: researcher
     label: Researcher
     max_parallel_runs: 2
     seats:
-      - { seat_id: office-upper-row-2-left, appearance: 1 }
+      - { seat_id: office-upper-row-2-left, appearance: 11 }
       - { seat_id: office-upper-row-2-right, appearance: 2 }
   - role_id: qa
     label: QA
     max_parallel_runs: 2
     seats:
-      - { seat_id: project-room-top-left, appearance: 1 }
-      - { seat_id: project-room-bottom-left, appearance: 2 }
+      - { seat_id: project-room-top-left, appearance: 3 }
+      - { seat_id: project-room-bottom-left, appearance: 8 }
   - role_id: editor
     label: Editor
     max_parallel_runs: 2
     seats:
-      - { seat_id: project-room-top-right, appearance: 3 }
-      - { seat_id: project-room-bottom-right, appearance: 4 }
+      - { seat_id: project-room-top-right, appearance: 7 }
+      - { seat_id: project-room-bottom-right, appearance: 11 }

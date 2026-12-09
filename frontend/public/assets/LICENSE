@@ -4,6 +4,10 @@ Project-original assets
 Assets: custom/*.png
 Source: Pixel Agent Office project original 16px pixel art (windows, doorway thresholds, pantry counter, water cooler, desk accessories, status bubbles)
 
+Character palette variants
+Assets: characters/char_6.png .. characters/char_11.png
+Source: Palette-swapped derivatives of MetroCity (CC0 1.0) / Pixel Agents (MIT) character sheets
+
 Pixel Agents
 Assets: furniture/, floors/, walls/, carpets/, characters/char\_\*.png, pets/claudio/, pets/gitcat/
 Source: https://github.com/pixel-agents-hq/pixel-agents

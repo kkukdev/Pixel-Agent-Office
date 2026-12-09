@@ -6,8 +6,10 @@ import { createOfficeDecor } from './createOfficeDecor'
 import { createOfficeCharacter, loadOfficeCharacterSheet } from './createOfficeCharacter'
 
 import {
+  getRoleWorkingActivity,
   OFFICE_CHARACTER_COUNT,
   OFFICE_UPPER_CENTER_SEAT_ID,
+  type OfficeCharacterActivity,
   type OfficeFacing,
   type OfficeSeatAssignments,
   type OfficeSeatOption,
@@ -84,7 +86,16 @@ export async function createOfficeLayout(
     character.sprite.cursor = 'pointer'
     character.sprite.on('pointertap', () => onSeatSelect(seat.id))
 
-    return [seat.id, { seat, character, defaultSheet }]
+    return [
+      seat.id,
+      {
+        seat,
+        character,
+        defaultSheet,
+        activity: 'idle' as OfficeCharacterActivity,
+        phaseOffset: index % 2,
+      },
+    ]
   }))
 
   for (const texture of [
@@ -234,6 +245,60 @@ export async function createOfficeLayout(
   )
 
   const defaultDeveloperSeatId = 'office-lower-row-1-left'
+  let activeDeveloperSeatId: string | undefined = defaultDeveloperSeatId
+  let currentDeveloperStatus: DeveloperSeatStatus = 'unknown'
+  let isDemoMoving = false
+  let activityElapsedMs = 0
+  let lastActivityTick = -1
+
+  const prefersReducedMotion = () =>
+    typeof window !== 'undefined'
+    && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+  function hasActiveSeatedAnimation() {
+    for (const entry of characters.values()) {
+      if (entry.character.sprite.visible && entry.activity !== 'idle') {
+        return true
+      }
+    }
+    return false
+  }
+
+  function syncTickerState() {
+    const needsAnimation = isDemoMoving || (hasActiveSeatedAnimation() && !prefersReducedMotion())
+    if (needsAnimation) {
+      if (!ticker.started) ticker.start()
+    } else if (ticker.started) {
+      ticker.stop()
+    }
+  }
+
+  function applyActivityFrames(tickIndex: number) {
+    for (const [id, entry] of characters) {
+      if (!entry.character.sprite.visible) continue
+      if (isDemoMoving && id === OFFICE_UPPER_CENTER_SEAT_ID) continue
+
+      if (entry.activity === 'idle') {
+        entry.character.setActivity('idle', 0)
+      } else {
+        entry.character.setActivity(entry.activity, tickIndex + entry.phaseOffset)
+      }
+    }
+  }
+
+  const updateSeatedActivities = (frame: Ticker) => {
+    if (!hasActiveSeatedAnimation() || prefersReducedMotion()) return
+
+    activityElapsedMs += frame.deltaMS
+    const tickIndex = Math.floor(activityElapsedMs / 360)
+    if (tickIndex === lastActivityTick) return
+
+    lastActivityTick = tickIndex
+    applyActivityFrames(tickIndex)
+  }
+
+  ticker.add(updateSeatedActivities)
+
   const badge = new Container({ eventMode: 'none' })
   const idleBadgeDot = new Graphics({ eventMode: 'none' })
   const statusBubble = new Sprite(statusRunningTexture)
@@ -242,29 +307,53 @@ export async function createOfficeLayout(
   statusBubble.visible = false
   badge.addChild(idleBadgeDot, statusBubble)
 
+  function syncDeveloperFallbackActivity() {
+    if (!activeDeveloperSeatId) return
+    const entry = characters.get(activeDeveloperSeatId)
+    if (!entry) return
+
+    if (currentDeveloperStatus === 'running') {
+      entry.activity = 'typing'
+    } else if (entry.activity === 'typing' && currentDeveloperStatus !== 'unknown') {
+      entry.activity = 'idle'
+    }
+
+    applyActivityFrames(Math.max(0, lastActivityTick))
+    syncTickerState()
+  }
+
   function setDeveloperStatus(status: DeveloperSeatStatus) {
+    currentDeveloperStatus = status
     idleBadgeDot.clear()
     statusBubble.visible = false
 
-    if (status === 'unknown') return
+    if (status === 'unknown') {
+      syncDeveloperFallbackActivity()
+      return
+    }
 
     if (status === 'running') {
       statusBubble.texture = statusRunningTexture
       statusBubble.visible = true
+      syncDeveloperFallbackActivity()
       return
     }
 
     if (status === 'queued') {
       statusBubble.texture = statusApprovalTexture
       statusBubble.visible = true
+      syncDeveloperFallbackActivity()
       return
     }
 
     idleBadgeDot.rect(4, -7, 8, 7).fill(0x121a22)
     idleBadgeDot.rect(6, -5, 4, 3).fill(0x8fb5d0)
+    syncDeveloperFallbackActivity()
   }
 
   office.once('destroyed', () => {
+    ticker.remove(updateSeatedActivities)
+    if (ticker.started) ticker.stop()
     if (!badge.destroyed) badge.destroy({ children: true })
   })
 
@@ -276,15 +365,23 @@ export async function createOfficeLayout(
     }
 
     const seatOptions: OfficeSeatOption[] = []
-    for (const [id, { seat, character, defaultSheet }] of characters) {
+    for (const [id, entry] of characters) {
+      const { seat, character, defaultSheet } = entry
       const assignment = assignments?.get(id)
       const isOccupied = assignments === null || assignment !== undefined
 
       character.sprite.visible = isOccupied
       character.sprite.eventMode = isOccupied ? 'static' : 'none'
-      if (!isOccupied) continue
+      if (!isOccupied) {
+        entry.activity = 'idle'
+        continue
+      }
 
       character.setSheet(assignment ? characterSheets[assignment.appearance] : defaultSheet)
+      entry.activity = assignment?.isRunning
+        ? getRoleWorkingActivity(assignment.roleId)
+        : 'idle'
+
       const roleLabel = assignment?.roleId === 'pm'
         ? `${assignment.roleLabel} (자동 계획)`
         : assignment?.roleLabel
@@ -293,13 +390,24 @@ export async function createOfficeLayout(
       seatOptions.push({ id, label, roleId: assignment?.roleId ?? null })
     }
 
-    const developerSeatId = assignments === null
+    activeDeveloperSeatId = assignments === null
       ? defaultDeveloperSeatId
       : [...assignments].find(([, assignment]) => assignment.roleId === 'developer')?.[0]
-    const badgeLayer = developerSeatId && characters.get(developerSeatId)?.seat.occupantLayer
+    const badgeLayer = activeDeveloperSeatId && characters.get(activeDeveloperSeatId)?.seat.occupantLayer
 
     if (badgeLayer) badgeLayer.addChild(badge)
     else badge.removeFromParent()
+
+    // 실행 중 임대가 아직 좌석에 잡히기 전에도 Developer 작업 상태를 반영
+    if (activeDeveloperSeatId && currentDeveloperStatus === 'running') {
+      const devEntry = characters.get(activeDeveloperSeatId)
+      if (devEntry && devEntry.activity === 'idle') {
+        devEntry.activity = 'typing'
+      }
+    }
+
+    applyActivityFrames(Math.max(0, lastActivityTick))
+    syncTickerState()
 
     return seatOptions
   }
@@ -308,12 +416,11 @@ export async function createOfficeLayout(
   let playMovementDemo: OfficeControls['playMovementDemo'] = null
 
   if (endSeat) {
-    const { sprite: character, setPose } = endSeat.character
-    const { occupantLayer, facing: seatedFacing } = endSeat.seat
-    let isMoving = false
+    const { sprite: character, setPose, setActivity } = endSeat.character
+    const { occupantLayer } = endSeat.seat
 
     playMovementDemo = () => {
-      if (isMoving || !character.visible) return
+      if (isDemoMoving || !character.visible) return
 
       const returningToSeat = character.parent === movingCharacters
       const seatPosition = movingCharacters.toLocal({ x: 0, y: 0 }, occupantLayer)
@@ -360,7 +467,7 @@ export async function createOfficeLayout(
 
       if (waypoints.length === 0) return
 
-      isMoving = true
+      isDemoMoving = true
 
       if (!returningToSeat) {
         movingCharacters.reparentChild(character)
@@ -391,13 +498,14 @@ export async function createOfficeLayout(
             if (returningToSeat) {
               occupantLayer.addChild(character)
               character.position.set(0, 0)
+              setActivity(endSeat.activity, Math.max(0, lastActivityTick) + endSeat.phaseOffset)
+            } else {
+              setPose(target.facing)
             }
 
-            setPose(returningToSeat ? seatedFacing : target.facing)
             ticker.remove(updateMovement)
-            ticker.stop()
-
-            isMoving = false
+            isDemoMoving = false
+            syncTickerState()
           }
           return
         }
@@ -407,7 +515,7 @@ export async function createOfficeLayout(
       }
 
       ticker.add(updateMovement)
-      ticker.start()
+      syncTickerState()
     }
   }
 
