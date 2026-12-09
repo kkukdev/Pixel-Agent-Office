@@ -1,0 +1,126 @@
+.workspace-view-switch,
+.workspace-mobile-shortcut {
+  display: none;
+}
+
+.workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.workspace-stage-panel .ui-panel-body {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.workspace-stage-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: var(--border-width) solid var(--border-subtle);
+}
+
+.workspace-stage-hint {
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+}
+
+.workspace-stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.workspace-dock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.workspace-seat-field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* Tablet (768px ~ 1023px): Full-width stage above 2-column dock */
+@media (min-width: 48rem) and (max-width: 63.99rem) {
+  .workspace-dock {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .workspace-grid--onboarding {
+    grid-template-columns: minmax(0, 1.35fr) minmax(20rem, 1fr);
+  }
+}
+
+/* Desktop (>= 1024px): Office Main Stage (Left) + Context Side Dock (Right) */
+@media (min-width: 64rem) {
+  .workspace-grid {
+    grid-template-columns: minmax(0, 1.85fr) minmax(22.5rem, 27.5rem);
+  }
+
+  .workspace-grid--onboarding {
+    grid-template-columns: minmax(0, 1.6fr) minmax(21rem, 26rem);
+  }
+
+  .workspace-stage-panel {
+    position: sticky;
+    top: 4.5rem;
+  }
+
+  .workspace-dock-list {
+    max-height: calc(100dvh - 10rem);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .workspace-dock-list > .ui-panel-body {
+    overflow-y: auto;
+    min-height: 0;
+  }
+}
+
+/* Mobile (< 768px): View switcher between Office and Task Dashboard */
+@media (width < 48rem) {
+  .workspace-view-switch {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    padding-block: var(--space-2) var(--space-3);
+    background: var(--bg-canvas);
+  }
+
+  .workspace-grid[data-mobile-view='office'] > .workspace-dock,
+  .workspace-grid[data-mobile-view='dashboard'] > #office-view {
+    display: none;
+  }
+
+  .workspace-mobile-shortcut {
+    display: inline-flex;
+  }
+
+  :is(#task-command-title, #task-list-title) {
+    scroll-margin-block-start: 5rem;
+  }
+
+  :is(.workspace-view-switch, .workspace-grid)
+    :is(button, select, input:not([type='checkbox'], [type='radio'])) {
+    min-block-size: 44px;
+    font-size: 1rem;
+  }
+
+  .workspace-grid textarea {
+    font-size: 1rem;
+  }
+}

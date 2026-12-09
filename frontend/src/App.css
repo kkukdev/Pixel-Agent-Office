@@ -1,6 +1,5 @@
 /* ==========================================================================
- * Pixel Agent Office — Application Layout & Feature Styles
- * Uses semantic design tokens defined in ./styles/tokens.css
+ * Pixel Agent Office — Application Shell & Shared Feature Layout Styles
  * ========================================================================== */
 
 .app-shell {
@@ -15,34 +14,6 @@
   margin-inline: auto;
   padding: var(--space-4);
   flex: 1;
-}
-
-.office-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-}
-
-.office-dashboard {
-  display: contents;
-}
-
-.office-view-switch,
-.mobile-dashboard-shortcut {
-  display: none;
-}
-
-.office-view-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-block-start: var(--space-3);
-}
-
-@media (min-width: 48rem) {
-  .office-layout {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  }
 }
 
 .office-panel {
@@ -109,12 +80,6 @@ label[for='office-seat'],
 
 .task-plan li + li {
   margin-top: var(--space-2);
-}
-
-.office-task-list,
-.research-schedules,
-.model-settings {
-  grid-column: 1 / -1;
 }
 
 /* 작업 목록 */
@@ -305,46 +270,14 @@ body:has(.task-detail-dialog[open]) {
   gap: var(--space-2);
 }
 
-/* 모바일 반응형 */
+/* 모달 모바일 풀스크린 */
 @media (width < 48rem) {
-  .office-view-switch {
-    position: sticky;
-    top: 0;
-    z-index: var(--z-sticky);
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-2);
-    padding-block: var(--space-3);
-    background: var(--bg-canvas);
+  .pixel-agent-office {
+    padding: var(--space-3);
   }
 
-  .office-dashboard {
-    display: grid;
-    min-inline-size: 0;
-    gap: var(--space-4);
-  }
-
-  .office-layout[data-mobile-view='office'] > .office-dashboard,
-  .office-layout[data-mobile-view='dashboard'] > #office-view {
-    display: none;
-  }
-
-  .mobile-dashboard-shortcut {
-    display: inline-flex;
-    margin-block-end: var(--space-2);
-  }
-
-  :is(#task-command-title, #task-list-title) {
-    scroll-margin-block-start: 5rem;
-  }
-
-  :is(.office-view-switch, .office-layout, .task-detail-dialog)
-    :is(button, select, input:not([type='checkbox'], [type='radio'])) {
+  .task-detail-dialog :is(button, select, input:not([type='checkbox'], [type='radio'])) {
     min-block-size: 44px;
-    font-size: 1rem;
-  }
-
-  .office-layout textarea {
     font-size: 1rem;
   }
 

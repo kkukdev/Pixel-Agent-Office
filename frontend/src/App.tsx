@@ -3,31 +3,22 @@ import './App.css'
 import { useState, useEffect, useCallback, useRef } from 'react'
 
 import { AppHeader, type AppSection } from './app/AppHeader'
+import { SectionView } from './app/SectionView'
 import { SystemStatusBanners } from './app/SystemStatusBanners'
+import { WorkspaceView, type DeveloperWorkload, type MobileView } from './app/WorkspaceView'
 import type { AccountAuthStatus } from './features/auth/GitHubAccount'
-import { OnboardingCard } from './features/auth/OnboardingCard'
 import { loadOfficeSeatAssignments } from './features/office/loadOfficeSeatAssignments'
-import { OfficeCanvas } from './features/office/OfficeCanvas'
 import { ResearchSchedules } from './features/research/ResearchSchedules'
-import { ReviewTargetPicker } from './features/reviews/ReviewTargetPicker'
 import { ModelSettings } from './features/settings/ModelSettings'
-import { TaskCommandForm } from './features/tasks/TaskCommandForm'
 import { TaskDetailDialog } from './features/tasks/TaskDetailDialog'
-import { TaskList } from './features/tasks/TaskList'
 import { useTaskSummaryCounts } from './features/tasks/useTaskSummaryCounts'
 
 import type { OfficeControls, DeveloperSeatStatus } from './engine/world/createOfficeLayout'
-import { OFFICE_UPPER_CENTER_SEAT_ID, type OfficeSeatOption } from './engine/world/officeSeat'
+import type { OfficeSeatOption } from './engine/world/officeSeat'
 import { useTaskEvents } from './shared/api/useTaskEvents'
 
 
-type DeveloperWorkload = {
-  queued: number
-  running: number
-}
-
 type OpenTask = { taskId: string; trigger: HTMLElement | null }
-type MobileView = 'office' | 'dashboard'
 
 
 function App() {
@@ -211,114 +202,49 @@ function App() {
           onReloadPage={() => window.location.reload()}
         />
 
-        <div hidden={activeSection !== 'workspace'}>
-          {isGitHubConnected && (
-            <div className="office-view-switch" role="group" aria-label="모바일 화면">
-              <button
-                type="button"
-                aria-controls="office-view"
-                aria-pressed={mobileView === 'office'}
-                onClick={() => selectMobileView('office')}
-              >
-                오피스
-              </button>
-              <button
-                type="button"
-                aria-controls="task-dashboard"
-                aria-pressed={mobileView === 'dashboard'}
-                onClick={() => selectMobileView('dashboard')}
-              >
-                작업 대시보드
-              </button>
-            </div>
-          )}
-
-          <div
-            className="office-layout"
-            data-mobile-view={isGitHubConnected ? mobileView : 'all'}
-          >
-            <section id="office-view" className="office-panel" aria-labelledby="office-title">
-              <h2 id="office-title">
-                {isGitHubConnected ? '오피스' : '오피스 미리보기'}
-              </h2>
-
-              {isGitHubConnected && (
-                <p role="status">
-                  {developerStatus !== 'unknown' && liveDeveloperWorkload
-                    ? `Developer · 대기 ${liveDeveloperWorkload.queued}건 · 실행 ${liveDeveloperWorkload.running}건`
-                    : 'Developer 상태 미확인'}
-                </p>
-              )}
-
-              <OfficeCanvas onSeatSelect={setSelectedSeatId} onOfficeReady={setOfficeControls} />
-              <div className="office-view-actions">
-                <button
-                  type="button"
-                  disabled={
-                    !officeControls?.playMovementDemo
-                    || !seatOptions.some(({ id }) => id === OFFICE_UPPER_CENTER_SEAT_ID)
-                  }
-                  onClick={() => officeControls?.playMovementDemo?.()}
-                >
-                  끝자리 이동 시연
-                </button>
-                {isGitHubConnected && selectedSeat?.roleId && (
-                  <button className="mobile-dashboard-shortcut" type="button" onClick={showSeatCommand}>
-                    {selectedSeat.label}에 작업 지시
-                  </button>
-                )}
-              </div>
-            </section>
-
-            {isGitHubConnected ? (
-              <div id="task-dashboard" className="office-dashboard">
-                <section className="office-panel" aria-labelledby="task-command-title">
-                  <h2 id="task-command-title" tabIndex={-1} ref={taskCommandHeadingRef}>작업 지시</h2>
-                  <button
-                    className="mobile-dashboard-shortcut"
-                    type="button"
-                    onClick={() => taskListHeadingRef.current?.focus()}
-                  >
-                    작업 목록 바로가기
-                  </button>
-                  <label htmlFor="office-seat">좌석 선택</label>
-                  <select
-                    id="office-seat"
-                    value={selectedSeatId ?? ''}
-                    disabled={seatOptions.length === 0}
-                    onChange={(event) => setSelectedSeatId(event.target.value || null)}
-                  >
-                    <option value="">좌석을 선택해 주세요</option>
-                    {seatOptions.map(({ id, label }) => (
-                      <option key={id} value={id}>{label}</option>
-                    ))}
-                  </select>
-                  <TaskCommandForm selectedSeat={selectedSeat} onCommandRegistered={showRegisteredTask} />
-                  <ReviewTargetPicker onReviewRegistered={showRegisteredTask} />
-                </section>
-
-                <section className="office-panel office-task-list" aria-labelledby="task-list-title">
-                  <h2 id="task-list-title" tabIndex={-1} ref={taskListHeadingRef}>작업 목록</h2>
-                  <TaskList
-                    eventRevision={eventRevision + taskListRevision}
-                    onOpenTask={showTask}
-                  />
-                </section>
-              </div>
-            ) : (
-              <OnboardingCard authStatus={authStatus} onRetryCheck={handleAuthRetry} />
-            )}
-          </div>
-        </div>
+        <WorkspaceView
+          hidden={activeSection !== 'workspace'}
+          isConnected={isGitHubConnected}
+          authStatus={authStatus}
+          onAuthRetry={handleAuthRetry}
+          mobileView={mobileView}
+          onSelectMobileView={selectMobileView}
+          seatOptions={seatOptions}
+          selectedSeatId={selectedSeatId}
+          selectedSeat={selectedSeat}
+          onSeatSelect={setSelectedSeatId}
+          officeControls={officeControls}
+          onOfficeReady={setOfficeControls}
+          developerStatus={developerStatus}
+          developerWorkload={liveDeveloperWorkload}
+          taskListRevision={eventRevision + taskListRevision}
+          onShowTask={showTask}
+          onCommandRegistered={showRegisteredTask}
+          onShowSeatCommand={showSeatCommand}
+          taskCommandHeadingRef={taskCommandHeadingRef}
+          taskListHeadingRef={taskListHeadingRef}
+        />
 
         {isGitHubConnected && activeSection === 'schedules' && (
-          <ResearchSchedules
-            eventRevision={eventRevision}
-            onOpenTask={showTask}
-          />
+          <SectionView
+            title="정기 리서치"
+            description="매일 반복되는 기술·보안 조사를 예약하고, 전달 목표 대비 실행 회차와 재시도 이력을 추적합니다."
+          >
+            <ResearchSchedules
+              eventRevision={eventRevision}
+              onOpenTask={showTask}
+            />
+          </SectionView>
         )}
 
-        {isGitHubConnected && activeSection === 'models' && <ModelSettings />}
+        {isGitHubConnected && activeSection === 'models' && (
+          <SectionView
+            title="공급자 및 모델 설정"
+            description="LLM 공급자 API 키를 안전하게 등록·검증하고 역할별 주/예비 모델과 동시 실행 한도를 관리합니다."
+          >
+            <ModelSettings />
+          </SectionView>
+        )}
       </main>
 
       {isGitHubConnected && openTask && (
