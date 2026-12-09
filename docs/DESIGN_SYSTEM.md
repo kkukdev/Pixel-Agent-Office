@@ -8,54 +8,75 @@ Pixel Agent Office의 웹 UI 시각 언어(`Cozy 16-bit Dark Studio`)와 15석 �
 - **절제된 픽셀 디테일**: 로고 타이틀, 상태 배지, 모서리 베벨·하드 그림자, 선택 프레임, 캔버스 HUD에만 16비트 픽셀 스타일을 적용합니다. 명령 입력·작업 목록·승인 사유·마크다운 보고서 본문은 가독성 높은 산세리프·모노스페이스를 사용합니다.
 - **높은 상태 판별력**: 실행 중(에메랄드), 승인·결정 대기(앰버), 선택·활성(스카이 시안), 실패·거절(코랄 레드), 대기·비활성(슬레이트)을 UI와 오피스 캔버스 양쪽에서 동일한 색상 의미로 통일합니다.
 
-## 2. 컬러 시스템 (CSS Custom Properties 기준)
+## 2. 컬러 시스템 (브랜드 팔레트 & CSS Custom Properties 기준)
 
-### 2.1. 표면(Surface)과 경계선
+**Deep Slate Blue(`#345B78`)**를 변경하지 않는 브랜드 기준값(Signature)으로 삼고, 브랜드 스케일(`--brand-50` ~ `--brand-950`)과 `Midnight Slate(#1C2C3A)`, `Muted Teal(#6C9FA5)`, `Soft Slate Blue(#8FB5D0)`, `Deep Night(#121A22)`를 전역 스타일 토큰(`frontend/src/styles/tokens.css`)에 매핑합니다.
+
+### 2.1. 브랜드 기준 컬러 및 스케일
+
+| 이름 / 스케일 | 토큰 | 값 | 역할 |
+| --- | --- | --- | --- |
+| **Deep Slate Blue** | `--brand-700` / `--accent-signature` | `#345B78` | Signature · 브랜드 대표 색상 (불변 기준) |
+| **Midnight Slate** | `--color-midnight-slate` / `--bg-surface` | `#1C2C3A` | Secondary · 기본 패널 표면 |
+| **Muted Teal** | `--color-muted-teal` / `--accent-creative` | `#6C9FA5` | Accent · 창의성 보조 강조 |
+| **Soft Slate Blue** | `--brand-400` / `--accent-primary` | `#8FB5D0` | Adaptive · 다크 테마 주요 강조·선택·포커스 |
+| **Deep Night** | `--color-deep-night` / `--bg-canvas` | `#121A22` | Dark Base · 최하단 캔버스 배경 |
+| **Brand 50 ~ 300** | `--brand-50` ~ `--brand-300` | `#F3F7FA`, `#EAF1F5`, `#D1E1EB`, `#B4CCDD` | 본문·보조 텍스트, 밝은 틴트 |
+| **Brand 500 ~ 600** | `--brand-500`, `--brand-600` | `#648DAA`, `#497491` | 강한 테두리, 호버 강조 |
+| **Brand 800 ~ 950** | `--brand-800`, `--brand-900`, `--brand-950` | `#26465F`, `#20374A`, `#142430` | 활성·호버·오목한 배경 깊이 단계 |
+
+### 2.2. 표면(Surface)과 경계선
 
 | 토큰 | 값 | 용도 |
 | --- | --- | --- |
-| `--bg-canvas` | `#0b1120` | 최하단 페이지 배경 및 캔버스 외부 여백 |
-| `--bg-surface` | `#131c2e` | 기본 패널·사이드 도크·상단 HUD 배경 |
-| `--bg-elevated` | `#1a263d` | 카드, 활성 탭, 모달 본체, 호버 배경 |
-| `--bg-input` | `#0d1526` | 입력창, 셀렉트, 코드 블록 내부 배경 |
-| `--bg-overlay` | `rgb(2 6 23 / 78%)` | 모달 백드롭 및 캔버스 플로팅 HUD 반투명 배경 |
-| `--border-subtle` | `#24324a` | 패널 내부 구분선, 카드 기본 테두리 |
-| `--border-default` | `#334766` | 패널 외곽선, 입력 필드 기본 테두리 |
-| `--border-strong` | `#4f6b94` | 픽셀 베벨 상단 하이라이트, 호버 테두리 |
+| `--bg-canvas` | `#121A22` | 최하단 페이지 배경 및 캔버스 외부 여백 (`Deep Night`) |
+| `--bg-surface` | `#1C2C3A` | 기본 패널·사이드 도크·상단 HUD 배경 (`Midnight Slate`) |
+| `--bg-surface-recessed` | `#142430` | 헤더 바, 필드셋, 오목한 서브 카드 배경 (`Brand 950`) |
+| `--bg-elevated` | `#20374A` | 버튼, 활성 탭, 카드 기본 표면 (`Brand 900`) |
+| `--bg-elevated-hover` | `#26465F` | 버튼·카드 호버 배경 (`Brand 800`) |
+| `--bg-input` | `#0E161E` | 입력창, 셀렉트, 코드 블록 내부 배경 |
+| `--bg-overlay` | `rgb(18 26 34 / 82%)` | 모달 백드롭 및 캔버스 플로팅 HUD 반투명 배경 |
+| `--border-subtle` | `#263A4D` | 패널 내부 구분선, 서브 카드 기본 테두리 |
+| `--border-default` | `#345B78` | 패널 외곽선, 입력 필드·버튼 기본 테두리 (`Deep Slate Blue`) |
+| `--border-strong` | `#648DAA` | 호버 테두리, 베벨 강조 (`Brand 500`) |
+| `--border-highlight` | `#8FB5D0` | 활성 탭, 좌석 선택 링, 포커스 링 (`Soft Slate Blue`) |
 
-### 2.2. 텍스트와 명도 대비
+### 2.3. 텍스트와 명도 대비
 
-다크 표면(`#131c2e`, `#1a263d`)에서 WCAG AA(본문 4.5:1 이상, 큰 텍스트/UI 요소 3:1 이상)를 충족하도록 제한합니다.
+다크 표면(`#121A22`, `#1C2C3A`)에서 WCAG AA(본문 4.5:1 이상, 큰 텍스트/UI 요소 3:1 이상)를 충족하도록 제한합니다.
 
 | 토큰 | 값 | 용도 |
 | --- | --- | --- |
-| `--text-primary` | `#edf2fa` | 제목, 본문, 주요 버튼 텍스트 |
-| `--text-secondary` | `#b8c7de` | 라벨, 메타 설명, 보조 안내 문구 |
-| `--text-muted` | `#8496b2` | 보조 시각, 플레이스홀더, 비활성 라벨 |
-| `--text-inverse` | `#09111f` | 밝은 강조 버튼(승인·주요 액션) 내부 텍스트 |
+| `--text-primary` | `#F3F7FA` | 제목, 본문, 주요 버튼 텍스트 (`Brand 50`) |
+| `--text-secondary` | `#D1E1EB` | 라벨, 메타 설명, 보조 안내 문구 (`Brand 200`) |
+| `--text-muted` | `#8FB5D0` | 보조 시각, 메타 키, 강조 보조 텍스트 (`Soft Slate Blue`) |
+| `--text-subtle` | `#648DAA` | 플레이스홀더, 비활성 보조 텍스트 (`Brand 500`) |
+| `--text-inverse` | `#121A22` | 밝은 강조 배지·버튼 내부 텍스트 (`Deep Night`) |
 
-### 2.3. 시맨틱·상태 컬러 (UI 및 캔버스 공용)
+### 2.4. 시맨틱·상태 컬러 (UI 및 캔버스 공용)
 
 | 의미 | CSS 토큰 | 기본 Hex | Pixi Hex | 배경 틴트 토큰 | 적용 상태 |
 | --- | --- | --- | --- | --- | --- |
-| **선택 / 주요 액션** | `--accent-primary` | `#38bdf8` | `0x38bdf8` | `rgb(56 189 248 / 16%)` | 활성 탭, 좌석 선택 링, 포커스 링, 주요 액션 |
-| **실행 / 성공 / 라이브** | `--status-success` | `#4ade80` | `0x4ade80` | `rgb(74 222 128 / 16%)` | `running`, `completed`, `on_time`, SSE `connected`, 승인 버튼 |
-| **승인 대기 / 주의** | `--status-warning` | `#f59e0b` | `0xf59e0b` | `rgb(245 158 11 / 16%)` | `waiting_approval`, `waiting_change_*`, `queued`, `late`, 권한 모드 `C` |
-| **실패 / 오류 / 위험** | `--status-danger` | `#f87171` | `0xf87171` | `rgb(248 113 113 / 16%)` | `failed`, `blocked`, `overdue`, `undelivered`, SSE `disconnected`, 삭제·거절 |
-| **중립 / 대기** | `--status-neutral` | `#94a3b8` | `0x94a3b8` | `rgb(148 163 184 / 16%)` | `idle`, `cancelled`, `planning`, `waiting_children`, `waiting_dependencies` |
+| **브랜드 시그니처** | `--accent-signature` | `#345B78` | `0x345b78` | `rgb(52 91 120 / 34%)` | 주요 제출 버튼, 활성 필터·탭, 대표 프레임 |
+| **선택 / 다크 강조** | `--accent-primary` | `#8FB5D0` | `0x8fb5d0` | `rgb(143 181 208 / 18%)` | 좌석 선택 링, 포커스 링, 링크, 활성 테두리 |
+| **창의성 보조 강조** | `--accent-creative` | `#6C9FA5` | `0x6c9fa5` | `rgb(108 159 165 / 20%)` | 보조 포인트, 체크박스, 리서치·보조 하이라이트 |
+| **실행 / 성공 / 라이브** | `--status-success` | `#4ADE80` | `0x4ade80` | `rgb(74 222 128 / 14%)` | `running`, `completed`, `on_time`, SSE `connected`, 승인 버튼 |
+| **승인 대기 / 주의** | `--status-warning` | `#F59E0B` | `0xf59e0b` | `rgb(245 158 11 / 15%)` | `waiting_approval`, `waiting_change_*`, `queued`, `late`, 권한 모드 `C` |
+| **실패 / 오류 / 위험** | `--status-danger` | `#F87171` | `0xf87171` | `rgb(248 113 113 / 15%)` | `failed`, `blocked`, `overdue`, `undelivered`, SSE `disconnected`, 삭제·거절 |
+| **중립 / 대기** | `--status-neutral` | `#8FB5D0` | `0x8fb5d0` | `rgb(143 181 208 / 14%)` | `idle`, `cancelled`, `planning`, `waiting_children`, `waiting_dependencies` |
 
-### 2.4. 역할(Role) 식별 태그 팔레트
+### 2.5. 역할(Role) 식별 태그 팔레트
 
 작업 목록 카드, 선택 에이전트 카드, 오피스 툴팁에서 역할을 빠르게 구분하기 위한 보조 색상입니다.
 
 | 역할 (`role_id`) | 강조색 | 용도 |
 | --- | --- | --- |
-| `pm` | `#c084fc` (퍼플) | PM 자동 계획 및 오케스트레이션 |
-| `developer` | `#38bdf8` (스카이) | 코드 분석·PR 리뷰·구현 |
-| `researcher` | `#2dd4bf` (틸) | 기술·보안 리서치 및 정기 조사 |
-| `planner` | `#818cf8` (인디고) | 요구사항 명세 및 설계 |
-| `qa` | `#fb923c` (오렌지) | 검증 및 회귀 확인 |
-| `editor` | `#f472b6` (로즈) | 보고서·알림 정리 |
+| `pm` | `#C084FC` (퍼플) | PM 자동 계획 및 오케스트레이션 |
+| `developer` | `#8FB5D0` (`Soft Slate Blue`) | 코드 분석·PR 리뷰·구현 |
+| `researcher` | `#6C9FA5` (`Muted Teal`) | 기술·보안 리서치 및 정기 조사 |
+| `planner` | `#93A8E8` (소프트 인디고) | 요구사항 명세 및 설계 |
+| `qa` | `#F2A65A` (웜 앰버) | 검증 및 회귀 확인 |
+| `editor` | `#E68AB8` (소프트 로즈) | 보고서·알림 정리 |
 
 ## 3. 타이포그래피와 픽셀 프레임 규칙
 

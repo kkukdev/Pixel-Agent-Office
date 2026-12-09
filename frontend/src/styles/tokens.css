@@ -1,0 +1,154 @@
+/* ==========================================================================
+ * Pixel Agent Office — Design Tokens
+ * Brand Identity: Deep Slate Blue (#345B78) Signature Palette
+ * ========================================================================== */
+
+:root {
+  /* ------------------------------------------------------------------------
+   * 1. Brand Primitive Tokens
+   *    Deep Slate Blue (#345B78) is the immutable brand anchor.
+   * ------------------------------------------------------------------------ */
+  --brand-50: #f3f7fa;
+  --brand-100: #eaf1f5;
+  --brand-200: #d1e1eb;
+  --brand-300: #b4ccdd;
+  --brand-400: #8fb5d0;
+  --brand-500: #648daa;
+  --brand-600: #497491;
+  --brand-700: #345b78;
+  --brand-800: #26465f;
+  --brand-900: #20374a;
+  --brand-950: #142430;
+
+  /* Named Core Brand Colors */
+  --color-deep-slate-blue: var(--brand-700); /* #345B78 · Signature */
+  --color-midnight-slate: #1c2c3a;           /* Secondary · Surface / Text */
+  --color-muted-teal: #6c9fa5;               /* Accent · Creativity */
+  --color-soft-slate-blue: var(--brand-400); /* #8FB5D0 · Adaptive Dark Accent */
+  --color-slate-mist: var(--brand-100);      /* #EAF1F5 · Subtle */
+  --color-cloud-white: #f8fafc;              /* Light Base */
+  --color-deep-night: #121a22;               /* Dark Base */
+  --color-pure-white: #ffffff;               /* Pure White */
+
+  /* ------------------------------------------------------------------------
+   * 2. Semantic Surface & Border Tokens (Dark Studio Theme)
+   * ------------------------------------------------------------------------ */
+  --bg-canvas: var(--color-deep-night);      /* #121A22 */
+  --bg-surface: var(--color-midnight-slate); /* #1C2C3A */
+  --bg-surface-recessed: var(--brand-950);   /* #142430 */
+  --bg-elevated: var(--brand-900);           /* #20374A */
+  --bg-elevated-hover: var(--brand-800);     /* #26465F */
+  --bg-input: #0e161e;
+  --bg-overlay: rgb(18 26 34 / 82%);
+
+  --border-subtle: #263a4d;
+  --border-default: var(--brand-700);        /* #345B78 */
+  --border-strong: var(--brand-500);         /* #648DAA */
+  --border-highlight: var(--brand-400);      /* #8FB5D0 */
+
+  /* ------------------------------------------------------------------------
+   * 3. Semantic Text Tokens (WCAG AA+ on Deep Night & Midnight Slate)
+   * ------------------------------------------------------------------------ */
+  --text-primary: var(--brand-50);           /* #F3F7FA */
+  --text-secondary: var(--brand-200);        /* #D1E1EB */
+  --text-muted: var(--brand-400);            /* #8FB5D0 */
+  --text-subtle: var(--brand-500);           /* #648DAA */
+  --text-inverse: var(--color-deep-night);   /* #121A22 */
+
+  /* ------------------------------------------------------------------------
+   * 4. Brand Accent & Interactive Tokens
+   * ------------------------------------------------------------------------ */
+  --accent-signature: var(--brand-700);          /* #345B78 */
+  --accent-signature-hover: var(--brand-600);    /* #497491 */
+  --accent-signature-active: var(--brand-800);   /* #26465F */
+  --accent-primary: var(--color-soft-slate-blue);/* #8FB5D0 */
+  --accent-creative: var(--color-muted-teal);    /* #6C9FA5 */
+
+  --accent-signature-soft: rgb(52 91 120 / 34%);
+  --accent-primary-soft: rgb(143 181 208 / 18%);
+  --accent-creative-soft: rgb(108 159 165 / 20%);
+
+  /* ------------------------------------------------------------------------
+   * 5. Semantic Status Colors (Harmonized with Slate & Teal Studio)
+   * ------------------------------------------------------------------------ */
+  --status-success: #4ade80;
+  --status-success-bg: rgb(74 222 128 / 14%);
+  --status-success-border: rgb(74 222 128 / 45%);
+
+  --status-warning: #f59e0b;
+  --status-warning-bg: rgb(245 158 11 / 15%);
+  --status-warning-border: rgb(245 158 11 / 48%);
+
+  --status-danger: #f87171;
+  --status-danger-bg: rgb(248 113 113 / 15%);
+  --status-danger-border: rgb(248 113 113 / 48%);
+
+  --status-neutral: var(--brand-400);
+  --status-neutral-bg: rgb(143 181 208 / 14%);
+  --status-neutral-border: rgb(100 141 170 / 45%);
+
+  /* ------------------------------------------------------------------------
+   * 6. Agent Role Identity Colors
+   * ------------------------------------------------------------------------ */
+  --role-pm: #c084fc;
+  --role-developer: var(--color-soft-slate-blue); /* #8FB5D0 */
+  --role-researcher: var(--color-muted-teal);     /* #6C9FA5 */
+  --role-planner: #93a8e8;
+  --role-qa: #f2a65a;
+  --role-editor: #e68ab8;
+
+  /* ------------------------------------------------------------------------
+   * 7. Typography
+   * ------------------------------------------------------------------------ */
+  --font-sans:
+    'Pretendard Variable', 'Pretendard', system-ui, -apple-system, 'Segoe UI',
+    Roboto, 'Noto Sans KR', sans-serif;
+  --font-mono:
+    'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --font-pixel: 'Silkscreen', 'DungGeunMo', var(--font-mono);
+
+  --text-xs: 0.75rem;      /* 12px */
+  --text-sm: 0.8125rem;    /* 13px */
+  --text-base: 0.875rem;   /* 14px */
+  --text-md: 1rem;         /* 16px */
+  --text-lg: 1.125rem;     /* 18px */
+  --text-xl: 1.375rem;     /* 22px */
+
+  --leading-tight: 1.25;
+  --leading-base: 1.55;
+  --leading-relaxed: 1.65;
+
+  /* ------------------------------------------------------------------------
+   * 8. Spacing, Radius, Pixel Depth & Z-Index
+   * ------------------------------------------------------------------------ */
+  --space-1: 0.25rem;  /* 4px */
+  --space-2: 0.5rem;   /* 8px */
+  --space-3: 0.75rem;  /* 12px */
+  --space-4: 1rem;     /* 16px */
+  --space-5: 1.25rem;  /* 20px */
+  --space-6: 1.5rem;   /* 24px */
+  --space-8: 2rem;     /* 32px */
+
+  --radius-pixel: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+
+  --border-width: 1px;
+  --border-width-pixel: 2px;
+
+  --shadow-pixel-sm: 0 2px 0 0 #090e14;
+  --shadow-pixel-md: 0 4px 0 0 #090e14;
+  --shadow-dialog: 0 18px 42px rgb(6 10 15 / 68%), 0 4px 0 0 #090e14;
+  --bevel-inset: inset 0 1px 0 0 rgb(234 241 245 / 12%);
+
+  --focus-outline: 2px solid var(--accent-primary);
+  --focus-offset: 2px;
+
+  --transition-fast: 120ms ease;
+
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-hud: 30;
+  --z-sheet: 40;
+  --z-modal: 60;
+}

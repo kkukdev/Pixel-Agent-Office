@@ -1,0 +1,131 @@
+/* ==========================================================================
+ * Pixel Agent Office — Native Interactive Control Defaults
+ * Provides pixel-beveled dark studio styling across buttons, inputs, dialogs.
+ * ========================================================================== */
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  padding: 0.4375rem 0.875rem;
+  border: var(--border-width-pixel) solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  box-shadow: var(--bevel-inset), var(--shadow-pixel-sm);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    transform var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated-hover);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: var(--bevel-inset);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+button[type='submit']:not(:disabled) {
+  border-color: var(--accent-primary);
+  background: var(--accent-signature);
+  color: var(--color-pure-white);
+}
+
+button[type='submit']:hover:not(:disabled) {
+  border-color: var(--brand-300);
+  background: var(--accent-signature-hover);
+}
+
+button[aria-pressed='true'] {
+  border-color: var(--accent-primary);
+  background: var(--accent-signature);
+  color: var(--color-pure-white);
+}
+
+input:not([type='checkbox'], [type='radio']),
+select,
+textarea {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  color-scheme: dark;
+  font: inherit;
+  transition:
+    border-color var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+input:not([type='checkbox'], [type='radio']):hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+input:not([type='checkbox'], [type='radio']):disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-subtle);
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent-creative);
+  cursor: pointer;
+}
+
+label {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-recessed);
+}
+
+legend {
+  padding: 0 var(--space-2);
+  color: var(--accent-primary);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+dialog {
+  color: var(--text-primary);
+  color-scheme: dark;
+}
