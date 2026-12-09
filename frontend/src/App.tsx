@@ -3,6 +3,9 @@ import './App.css'
 import { useState, useEffect, useCallback, useRef } from 'react'
 
 import { AppHeader, type AppSection } from './app/AppHeader'
+import { SystemStatusBanners } from './app/SystemStatusBanners'
+import type { AccountAuthStatus } from './features/auth/GitHubAccount'
+import { OnboardingCard } from './features/auth/OnboardingCard'
 import { loadOfficeSeatAssignments } from './features/office/loadOfficeSeatAssignments'
 import { OfficeCanvas } from './features/office/OfficeCanvas'
 import { ResearchSchedules } from './features/research/ResearchSchedules'
@@ -35,6 +38,8 @@ function App() {
   const [seatSettingsError, setSeatSettingsError] = useState('')
   const [seatSettingsRetry, setSeatSettingsRetry] = useState(0)
   const [isGitHubConnected, setIsGitHubConnected] = useState(false)
+  const [authStatus, setAuthStatus] = useState<AccountAuthStatus>('loading')
+  const [authRetryToken, setAuthRetryToken] = useState(0)
   const [openTask, setOpenTask] = useState<OpenTask | null>(null)
   const [taskListRevision, setTaskListRevision] = useState(0)
   const [developerWorkload, setDeveloperWorkload] = useState<DeveloperWorkload | null>(null)
@@ -56,6 +61,11 @@ function App() {
       setSeatSettingsError('')
       setDeveloperWorkload(null)
     }
+  }, [])
+
+  const handleAuthRetry = useCallback(() => {
+    setAuthStatus('loading')
+    setAuthRetryToken((token) => token + 1)
   }, [])
 
   function showTask(taskId: string, trigger: HTMLElement) {
@@ -181,36 +191,56 @@ function App() {
         activeSection={activeSection}
         onSelectSection={setActiveSection}
         isConnected={isGitHubConnected}
+        authRetryToken={authRetryToken}
         onConnectionChange={handleGitHubConnectionChange}
+        onAuthStatusChange={setAuthStatus}
         connectionStatus={connectionStatus}
         taskSummary={taskSummary}
         onJumpToApprovals={jumpToApprovals}
       />
 
       <main className="pixel-agent-office">
-        <div hidden={activeSection !== 'workspace'}>
-          <div className="office-view-switch" role="group" aria-label="모바일 화면">
-            <button
-              type="button"
-              aria-controls="office-view"
-              aria-pressed={mobileView === 'office'}
-              onClick={() => selectMobileView('office')}
-            >
-              오피스
-            </button>
-            <button
-              type="button"
-              aria-controls="task-dashboard"
-              aria-pressed={mobileView === 'dashboard'}
-              onClick={() => selectMobileView('dashboard')}
-            >
-              작업 대시보드
-            </button>
-          </div>
+        <SystemStatusBanners
+          isConnected={isGitHubConnected}
+          connectionStatus={connectionStatus}
+          seatSettingsError={seatSettingsError}
+          onRetrySeatSettings={() => {
+            setSeatSettingsError('')
+            setSeatSettingsRetry((retry) => retry + 1)
+          }}
+          onReloadPage={() => window.location.reload()}
+        />
 
-          <div className="office-layout" data-mobile-view={mobileView}>
+        <div hidden={activeSection !== 'workspace'}>
+          {isGitHubConnected && (
+            <div className="office-view-switch" role="group" aria-label="모바일 화면">
+              <button
+                type="button"
+                aria-controls="office-view"
+                aria-pressed={mobileView === 'office'}
+                onClick={() => selectMobileView('office')}
+              >
+                오피스
+              </button>
+              <button
+                type="button"
+                aria-controls="task-dashboard"
+                aria-pressed={mobileView === 'dashboard'}
+                onClick={() => selectMobileView('dashboard')}
+              >
+                작업 대시보드
+              </button>
+            </div>
+          )}
+
+          <div
+            className="office-layout"
+            data-mobile-view={isGitHubConnected ? mobileView : 'all'}
+          >
             <section id="office-view" className="office-panel" aria-labelledby="office-title">
-              <h2 id="office-title">오피스</h2>
+              <h2 id="office-title">
+                {isGitHubConnected ? '오피스' : '오피스 미리보기'}
+              </h2>
 
               {isGitHubConnected && (
                 <p role="status">
@@ -218,21 +248,6 @@ function App() {
                     ? `Developer · 대기 ${liveDeveloperWorkload.queued}건 · 실행 ${liveDeveloperWorkload.running}건`
                     : 'Developer 상태 미확인'}
                 </p>
-              )}
-
-              {isGitHubConnected && seatSettingsError && (
-                <>
-                  <p role="alert">{seatSettingsError} 현재 배치를 유지합니다.</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSeatSettingsError('')
-                      setSeatSettingsRetry((retry) => retry + 1)
-                    }}
-                  >
-                    좌석 설정 다시 불러오기
-                  </button>
-                </>
               )}
 
               <OfficeCanvas onSeatSelect={setSelectedSeatId} onOfficeReady={setOfficeControls} />
@@ -255,56 +270,44 @@ function App() {
               </div>
             </section>
 
-            <div id="task-dashboard" className="office-dashboard">
-              <section className="office-panel" aria-labelledby="task-command-title">
-                <h2 id="task-command-title" tabIndex={-1} ref={taskCommandHeadingRef}>작업 지시</h2>
-                <button
-                  className="mobile-dashboard-shortcut"
-                  type="button"
-                  onClick={() => taskListHeadingRef.current?.focus()}
-                >
-                  작업 목록 바로가기
-                </button>
-                <label htmlFor="office-seat">좌석 선택</label>
-                <select
-                  id="office-seat"
-                  value={selectedSeatId ?? ''}
-                  disabled={seatOptions.length === 0}
-                  onChange={(event) => setSelectedSeatId(event.target.value || null)}
-                >
-                  <option value="">좌석을 선택해 주세요</option>
-                  {seatOptions.map(({ id, label }) => (
-                    <option key={id} value={id}>{label}</option>
-                  ))}
-                </select>
-                {isGitHubConnected && (
-                  <>
-                    <TaskCommandForm selectedSeat={selectedSeat} onCommandRegistered={showRegisteredTask} />
-                    <ReviewTargetPicker onReviewRegistered={showRegisteredTask} />
-                  </>
-                )}
-              </section>
+            {isGitHubConnected ? (
+              <div id="task-dashboard" className="office-dashboard">
+                <section className="office-panel" aria-labelledby="task-command-title">
+                  <h2 id="task-command-title" tabIndex={-1} ref={taskCommandHeadingRef}>작업 지시</h2>
+                  <button
+                    className="mobile-dashboard-shortcut"
+                    type="button"
+                    onClick={() => taskListHeadingRef.current?.focus()}
+                  >
+                    작업 목록 바로가기
+                  </button>
+                  <label htmlFor="office-seat">좌석 선택</label>
+                  <select
+                    id="office-seat"
+                    value={selectedSeatId ?? ''}
+                    disabled={seatOptions.length === 0}
+                    onChange={(event) => setSelectedSeatId(event.target.value || null)}
+                  >
+                    <option value="">좌석을 선택해 주세요</option>
+                    {seatOptions.map(({ id, label }) => (
+                      <option key={id} value={id}>{label}</option>
+                    ))}
+                  </select>
+                  <TaskCommandForm selectedSeat={selectedSeat} onCommandRegistered={showRegisteredTask} />
+                  <ReviewTargetPicker onReviewRegistered={showRegisteredTask} />
+                </section>
 
-              <section className="office-panel office-task-list" aria-labelledby="task-list-title">
-                <h2 id="task-list-title" tabIndex={-1} ref={taskListHeadingRef}>작업 목록</h2>
-
-                {isGitHubConnected && connectionStatus === 'reconnecting' && (
-                  <p role="status">실시간 연결을 다시 시도하는 중입니다.</p>
-                )}
-                {isGitHubConnected && connectionStatus === 'disconnected' && (
-                  <p role="status">실시간 연결이 끊겼습니다. 로그인 상태를 확인해 주세요.</p>
-                )}
-
-                {isGitHubConnected ? (
+                <section className="office-panel office-task-list" aria-labelledby="task-list-title">
+                  <h2 id="task-list-title" tabIndex={-1} ref={taskListHeadingRef}>작업 목록</h2>
                   <TaskList
                     eventRevision={eventRevision + taskListRevision}
                     onOpenTask={showTask}
                   />
-                ) : (
-                  <p>작업 목록을 보려면 GitHub 계정을 연결해 주세요.</p>
-                )}
-              </section>
-            </div>
+                </section>
+              </div>
+            ) : (
+              <OnboardingCard authStatus={authStatus} onRetryCheck={handleAuthRetry} />
+            )}
           </div>
         </div>
 

@@ -1,4 +1,4 @@
-import { GitHubAccount } from '../features/auth/GitHubAccount'
+import { GitHubAccount, type AccountAuthStatus } from '../features/auth/GitHubAccount'
 import type { TaskSummaryCounts } from '../features/tasks/useTaskSummaryCounts'
 import type { ConnectionStatus } from '../shared/api/useTaskEvents'
 import { Badge, Tabs, type BadgeTone, type TabOption } from '../shared/ui'
@@ -11,7 +11,9 @@ interface AppHeaderProps {
   activeSection: AppSection
   onSelectSection: (section: AppSection) => void
   isConnected: boolean
+  authRetryToken: number
   onConnectionChange: (connected: boolean) => void
+  onAuthStatusChange: (status: AccountAuthStatus) => void
   connectionStatus: ConnectionStatus
   taskSummary: TaskSummaryCounts | null
   onJumpToApprovals: () => void
@@ -58,7 +60,9 @@ export function AppHeader({
   activeSection,
   onSelectSection,
   isConnected,
+  authRetryToken,
   onConnectionChange,
+  onAuthStatusChange,
   connectionStatus,
   taskSummary,
   onJumpToApprovals,
@@ -141,7 +145,11 @@ export function AppHeader({
             </>
           )}
 
-          <GitHubAccount onConnectionChange={onConnectionChange} />
+          <GitHubAccount
+            key={authRetryToken}
+            onConnectionChange={onConnectionChange}
+            onAuthStatusChange={onAuthStatusChange}
+          />
         </div>
       </div>
     </header>

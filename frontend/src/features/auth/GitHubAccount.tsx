@@ -4,6 +4,8 @@ import { Badge, Button } from '../../shared/ui'
 import './GitHubAccount.css'
 
 
+export type AccountAuthStatus = 'loading' | 'signed-out' | 'signed-in' | 'error'
+
 type AccountState =
   | { status: 'loading' }
   | { status: 'signed-out' }
@@ -29,8 +31,10 @@ function GitHubGlyph() {
 
 export function GitHubAccount({
   onConnectionChange,
+  onAuthStatusChange,
 }: {
   onConnectionChange: (connected: boolean) => void
+  onAuthStatusChange?: (status: AccountAuthStatus) => void
 }) {
   const [account, setAccount] = useState<AccountState>({ status: 'loading' })
   const [isSigningOut, setIsSigningOut] = useState(false)
@@ -43,10 +47,14 @@ export function GitHubAccount({
       try {
         const response = await fetch(`${authPath}/session`, {
           signal: controller.signal,
+          cache: 'no-store',
         })
 
         if (response.status === 401) {
-          setAccount({ status: 'signed-out' })
+          if (!controller.signal.aborted) {
+            setAccount({ status: 'signed-out' })
+            onAuthStatusChange?.('signed-out')
+          }
           return
         }
         if (!response.ok) {
@@ -59,18 +67,20 @@ export function GitHubAccount({
         }
         if (!controller.signal.aborted) {
           setAccount({ status: 'signed-in', login: data.login })
+          onAuthStatusChange?.('signed-in')
           onConnectionChange(true)
         }
       } catch {
         if (!controller.signal.aborted) {
           setAccount({ status: 'error' })
+          onAuthStatusChange?.('error')
         }
       }
     }
 
     void loadAccount()
     return () => controller.abort()
-  }, [onConnectionChange])
+  }, [onConnectionChange, onAuthStatusChange])
 
   async function signOut() {
     setIsSigningOut(true)
@@ -87,6 +97,7 @@ export function GitHubAccount({
       }
 
       setAccount({ status: 'signed-out' })
+      onAuthStatusChange?.('signed-out')
       onConnectionChange(false)
     } catch {
       setLogoutError(true)
