@@ -179,10 +179,12 @@ function App() {
     if (isGitHubConnected && connectionStatus === 'connected') {
       if (developerStatus === 'running') {
         statuses.set('developer', 'running')
-      } else if ((taskSummary?.awaitingDecision ?? 0) > 0) {
-        statuses.set('developer', 'waiting_approval')
       } else if (developerStatus === 'queued') {
         statuses.set('developer', 'queued')
+      }
+
+      for (const roleId of taskSummary?.awaitingRoles ?? []) {
+        statuses.set(roleId, 'waiting_approval')
       }
     }
 

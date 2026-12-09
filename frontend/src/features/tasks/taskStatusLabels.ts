@@ -1,15 +1,55 @@
+import type { TaskKind } from './taskSummary'
+
+
 export const statusLabels: Record<string, string> = {
-    queued: '대기 중',
-    running: '실행 중',
-    waiting_approval: '승인 대기',
-    waiting_change_approval: '변경안 승인 대기',
-    waiting_change_decision: '후속 선택 대기',
-    planning: '계획 대기',
-    waiting_children: '하위 작업 대기',
-    waiting_dependencies: '선행 작업 대기',
-    waiting_retry: '재시도 대기',
-    blocked: '차단됨',
-    cancelled: '취소됨',
-    completed: '완료',
-    failed: '실패',
+  queued: '대기 중',
+  running: '실행 중',
+  waiting_approval: '승인 대기',
+  waiting_change_approval: '변경안 승인 대기',
+  waiting_change_decision: '후속 선택 대기',
+  planning: '계획 대기',
+  waiting_children: '하위 작업 대기',
+  waiting_dependencies: '선행 작업 대기',
+  waiting_retry: '재시도 대기',
+  blocked: '차단됨',
+  cancelled: '취소됨',
+  completed: '완료',
+  failed: '실패',
+}
+
+export const roleLabels: Record<string, string> = {
+  pm: 'PM',
+  planner: 'Planner',
+  researcher: 'Researcher',
+  developer: 'Developer',
+  qa: 'QA',
+  editor: 'Editor',
+}
+
+export const taskKindLabels: Record<TaskKind, string> = {
+  review: 'PR 리뷰',
+  command: '명령',
+  research: '정기 리서치',
+  task: '작업',
+}
+
+const dateTimeFormatter = new Intl.DateTimeFormat('ko-KR', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
+
+export function formatTaskTimestamp(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  const parsed = Date.parse(iso)
+  if (Number.isNaN(parsed)) return null
+
+  const diffSeconds = Math.floor((Date.now() - parsed) / 1000)
+  if (diffSeconds >= 0 && diffSeconds < 60) return '방금 전'
+  if (diffSeconds >= 60 && diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)}분 전`
+  if (diffSeconds >= 3600 && diffSeconds < 86400) return `${Math.floor(diffSeconds / 3600)}시간 전`
+  return dateTimeFormatter.format(new Date(parsed))
 }

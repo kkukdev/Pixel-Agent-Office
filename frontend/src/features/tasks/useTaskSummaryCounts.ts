@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
 
+import type { TaskSummary } from './taskSummary'
+
 
 export interface TaskSummaryCounts {
   running: number
   queued: number
   awaitingDecision: number
+  awaitingRoles: readonly string[]
 }
 
 const RUNNING_STATUSES = new Set(['running', 'planning'])
@@ -43,16 +46,29 @@ export function useTaskSummaryCounts(enabled: boolean, revision: number): TaskSu
         let running = 0
         let queued = 0
         let awaitingDecision = 0
+        const awaitingRoleSet = new Set<string>()
 
-        for (const item of payload) {
+        for (const item of payload as TaskSummary[]) {
           const status = typeof item?.status === 'string' ? item.status : ''
-          if (RUNNING_STATUSES.has(status)) running++
-          else if (APPROVAL_STATUSES.has(status)) awaitingDecision++
-          else if (QUEUED_STATUSES.has(status)) queued++
+          if (RUNNING_STATUSES.has(status)) {
+            running++
+          } else if (APPROVAL_STATUSES.has(status)) {
+            awaitingDecision++
+            if (typeof item?.role_id === 'string' && item.role_id) {
+              awaitingRoleSet.add(item.role_id)
+            }
+          } else if (QUEUED_STATUSES.has(status)) {
+            queued++
+          }
         }
 
         if (!controller.signal.aborted) {
-          setCounts({ running, queued, awaitingDecision })
+          setCounts({
+            running,
+            queued,
+            awaitingDecision,
+            awaitingRoles: [...awaitingRoleSet],
+          })
         }
       } catch {
         if (!controller.signal.aborted) {
