@@ -16,7 +16,14 @@ export function OfficeCanvas({
 }) {
     const hostRef = useRef<HTMLDivElement>(null)
     const resetViewRef = useRef<(() => void) | null>(null)
+    const onSeatSelectRef = useRef(onSeatSelect)
+    const onOfficeReadyRef = useRef(onOfficeReady)
     const [loadFailed, setLoadFailed] = useState(false)
+
+    useEffect(() => {
+        onSeatSelectRef.current = onSeatSelect
+        onOfficeReadyRef.current = onOfficeReady
+    }, [onSeatSelect, onOfficeReady])
 
     useEffect(() => {
         const host = hostRef.current
@@ -55,7 +62,7 @@ export function OfficeCanvas({
 
                 const { office, seatOptions, applySeatAssignments, playMovementDemo, setDeveloperStatus } =
                     await createOfficeLayout(app.ticker, (seatId) => {
-                        if (!viewport?.didDrag()) onSeatSelect(seatId)
+                        if (!viewport?.didDrag()) onSeatSelectRef.current(seatId)
                     })
                 if (disposed) {
                     office.destroy({ children: true })
@@ -69,7 +76,7 @@ export function OfficeCanvas({
                 resetViewRef.current = viewport.reset
 
                 app.render()
-                onOfficeReady({
+                onOfficeReadyRef.current({
                     seatOptions,
                     applySeatAssignments: (assignments) => {
                         if (disposed) return seatOptions
@@ -113,7 +120,7 @@ export function OfficeCanvas({
                 app.destroy({removeView: true}, {children: true})
             }            
         }
-    }, [onSeatSelect, onOfficeReady])
+    }, [])
 
     return (
         <>

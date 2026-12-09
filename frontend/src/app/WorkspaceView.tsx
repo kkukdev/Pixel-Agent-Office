@@ -127,7 +127,7 @@ export function WorkspaceView({
           }
         >
           <OfficeCanvas
-            onSeatSelect={(seatId) => onSeatSelect(seatId)}
+            onSeatSelect={onSeatSelect}
             onOfficeReady={onOfficeReady}
           />
 
