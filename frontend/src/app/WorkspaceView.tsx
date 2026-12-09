@@ -133,7 +133,7 @@ export function WorkspaceView({
 
           <div className="workspace-stage-footer">
             <span className="workspace-stage-hint">
-              좌석 클릭으로 담당 에이전트 선택 · 휠/핀치로 확대 및 드래그 이동
+              좌석 클릭으로 담당자 선택 · 휠/핀치 또는 우측 하단 HUD로 확대·이동
             </span>
             <div className="workspace-stage-actions">
               <Button
@@ -145,7 +145,7 @@ export function WorkspaceView({
                 }
                 onClick={() => officeControls?.playMovementDemo?.()}
               >
-                끝자리 이동 시연
+                이동 시연
               </Button>
               {isConnected && selectedSeat?.roleId && (
                 <Button
