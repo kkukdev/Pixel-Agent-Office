@@ -128,6 +128,8 @@ docker compose ps -a
 
 SQLite와 작업 기록은 `data/`, 역할·저장소·공급자 설정은 `config/`, API 키는 `secrets/providers.env`에 저장됩니다. API와 워커가 새 컨테이너로 교체돼도 호스트의 같은 디렉터리를 사용합니다. API가 키 파일을 교체하면 워커는 새 요청에서 최신 키를 읽습니다. GitHub 로그인 세션은 API 메모리에 보관하므로 API 재시작 후에는 GitHub에 다시 로그인합니다.
 
+배포 데이터를 백업하거나 별도 환경에서 복원을 연습할 때는 [수동 백업과 복원 가이드](BACKUP_RESTORE.md)를 따릅니다.
+
 ## 첫 릴리스 이후 · GitHub 웹훅 연결
 
 자동 PR 리뷰를 운영에 연결할 때 공용 Tunnel에 별도 웹훅 호스트(예: `webhook.example.com`)를 등록하고 원본을 `http://pixel-agent-office-web:8081`로 지정합니다. 이 호스트는 `POST /api/webhooks/github`만 전달하며, FastAPI가 GitHub 요청의 서명을 검증합니다.
