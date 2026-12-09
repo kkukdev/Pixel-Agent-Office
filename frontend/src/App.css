@@ -3,18 +3,18 @@
  * Uses semantic design tokens defined in ./styles/tokens.css
  * ========================================================================== */
 
-.pixel-agent-office {
-  max-width: 76rem;
-  margin-inline: auto;
-  padding: var(--space-4);
+.app-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
 }
 
-.pixel-agent-office h1 {
-  margin: 0 0 var(--space-3);
-  font-family: var(--font-pixel);
-  font-size: var(--text-xl);
-  letter-spacing: 0.04em;
-  color: var(--text-primary);
+.pixel-agent-office {
+  width: 100%;
+  max-width: 96rem;
+  margin-inline: auto;
+  padding: var(--space-4);
+  flex: 1;
 }
 
 .office-layout {

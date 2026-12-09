@@ -1,0 +1,59 @@
+.github-account {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.github-account-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem;
+  border: var(--border-width) solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-recessed);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.github-account-icon {
+  width: 0.9375rem;
+  height: 0.9375rem;
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.github-account-login {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2rem;
+  padding: 0.3125rem 0.75rem;
+  border: var(--border-width-pixel) solid var(--accent-primary);
+  border-radius: var(--radius-sm);
+  background: var(--accent-signature);
+  box-shadow: var(--bevel-inset), var(--shadow-pixel-sm);
+  color: var(--color-pure-white);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.github-account-login:hover {
+  border-color: var(--brand-300);
+  background: var(--accent-signature-hover);
+  color: var(--color-pure-white);
+}
+
+.github-account-error {
+  font-size: var(--text-xs);
+  color: var(--status-danger);
+}
