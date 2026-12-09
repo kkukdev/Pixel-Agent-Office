@@ -1,9 +1,12 @@
+from contextlib import nullcontext
+
 from app.integrations.exaone import K_EXAONE_MODEL_ID, ExaoneProvider
 from app.integrations.gemini import GeminiProvider
 from app.integrations.llm import ChatMessage, LLMProvider, LLMProviderError
 from app.integrations.nvidia import NvidiaProvider
 from app.integrations.openai_api import OpenAIProvider
 from app.integrations.provider_secrets import read_provider_key
+from app.operational_log import trace_external_request
 
 
 DEFAULT_PROVIDER_ID = "nvidia"
@@ -58,9 +61,12 @@ def complete_model_text(
     max_tokens: int,
     timeout_seconds: float = 30.0,
     direct: bool = False,
+    task_id: str | None = None,
 ) -> str:
     provider = LLM_PROVIDERS[provider_id]
-    return provider.complete_text(
-        model_id, messages, api_key=require_provider_key(provider_id), max_tokens=max_tokens,
-        timeout_seconds=timeout_seconds, options=provider.completion_options(model_id, direct=direct),
-    )
+    api_key = require_provider_key(provider_id)
+    with trace_external_request(task_id, provider_id, "generate_text") if task_id is not None else nullcontext():
+        return provider.complete_text(
+            model_id, messages, api_key=api_key, max_tokens=max_tokens,
+            timeout_seconds=timeout_seconds, options=provider.completion_options(model_id, direct=direct),
+        )

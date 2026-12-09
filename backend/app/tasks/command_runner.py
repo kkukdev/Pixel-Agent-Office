@@ -1,5 +1,4 @@
 from json import dumps
-from logging import getLogger
 from typing import Literal
 
 from pydantic import ValidationError
@@ -8,6 +7,7 @@ from app.agent_settings import AgentRole, AgentSettingsError, load_agent_setting
 from app.database import engine
 from app.integrations.llm import ChatMessage, LLMProviderError
 from app.integrations.llm_providers import complete_model_text
+from app.operational_log import log_event
 from app.provider_settings import ModelReference, resolve_role_models
 from app.tasks.command_repository import (
     claim_next_command_task,
@@ -22,11 +22,10 @@ from app.tasks.scheduler_settings import load_scheduler_settings
 from app.tasks.task_leases import TaskLeaseLostError, finish_task_lease
 
 
-logger = getLogger(__name__)
 PM_PLAN_TIMEOUT_SECONDS = 60.0
 
 
-def _generate_plan(instruction: str, roles: list[AgentRole], model: ModelReference) -> TaskPlanRequest:
+def _generate_plan(instruction: str, roles: list[AgentRole], model: ModelReference, *, task_id: str) -> TaskPlanRequest:
     """PM의 텍스트 응답을 검증된 하위 작업 계획으로 변환한다."""
     available_roles = {
         role.role_id: role.label
@@ -56,7 +55,7 @@ def _generate_plan(instruction: str, roles: list[AgentRole], model: ModelReferen
                 "content": dumps({"instruction": instruction, "available_roles": available_roles}, ensure_ascii=False),
             },
         ],
-        max_tokens=4096, direct=True, timeout_seconds=PM_PLAN_TIMEOUT_SECONDS,
+        max_tokens=4096, direct=True, timeout_seconds=PM_PLAN_TIMEOUT_SECONDS, task_id=task_id,
     )
     # 코드 블록으로 감싼 JSON도 본문만 꺼내 동일한 계획 검증을 거친다.
     opening, _, contents = response.partition("\n")
@@ -86,12 +85,14 @@ def run_next_command_task(
         raise AgentSettingsError("오피스에 설정된 역할 ID를 지정해 주세요.")
     models = resolve_role_models(role_id, model)
     primary_model = models.primary
+    worker = f"command:{role_id}"
 
     if role_id == "researcher":
         enqueue_due_research_runs()
 
+    recovered_task_ids: list[str] = []
     with engine.begin() as connection:
-        requeue_expired_command_tasks(connection, role_id)
+        requeue_expired_command_tasks(connection, role_id, recovered_task_ids=recovered_task_ids)
         task = claim_next_command_task(
             connection,
             role_id=role_id,
@@ -101,9 +102,15 @@ def run_next_command_task(
             max_model_parallel_runs=scheduler.model_limit(primary_model),
             seat_role=role,
         )
-        if task is None:
-            return None
-        prerequisites = read_prerequisite_results(connection, task.task_id) if task.parent_task_id else []
+        prerequisites = read_prerequisite_results(connection, task.task_id) if task and task.parent_task_id else []
+
+    for task_id in recovered_task_ids:
+        log_event("task_requeued", worker=worker, task_id=task_id, status="queued", error_code="lease_expired")
+
+    if task is None:
+        return None
+
+    log_event("task_claimed", worker=worker, task_id=task.task_id, status="running")
 
     plan = None
     result = None
@@ -112,7 +119,9 @@ def run_next_command_task(
     model_runner = TaskModelRunner(task.task_id, task.lease_token, models, scheduler)
     try:
         if task.routing_mode == "orchestrated":
-            plan = model_runner.run(lambda selected: _generate_plan(task.instruction, agents.roles, selected))
+            plan = model_runner.run(lambda selected: _generate_plan(
+                task.instruction, agents.roles, selected, task_id=task.task_id,
+            ))
         else:
             content = task.instruction
             if prerequisites:
@@ -133,39 +142,38 @@ def run_next_command_task(
                 {"role": "user", "content": content},
             ]
             result = model_runner.run(lambda selected: complete_model_text(
-                selected.provider, selected.model_id, messages, max_tokens=2048,
+                selected.provider, selected.model_id, messages, max_tokens=2048, task_id=task.task_id,
             ))
     except LLMProviderError as error:
         error_code = error.code
         retryable = error.retryable
     except Exception as error:
-        logger.error("명령 실행 실패 task_id=%s error=%s", task.task_id, type(error).__name__)
         error_code = "command_execution_failed"
+        log_event("task_error", worker=worker, task_id=task.task_id, error_code=error_code, error_type=type(error).__name__)
 
+    status: Literal["completed", "failed", "waiting_children", "waiting_retry"] = (
+        "completed" if error_code is None else "failed"
+    )
     with engine.begin() as connection:
         if plan is not None:
             if not attach_task_plan(connection, task.task_id, plan, lease_token=task.lease_token):
                 raise TaskLeaseLostError("PM 작업의 실행 임대를 잃어 계획을 저장하지 못했습니다.")
-            return task.task_id, "waiting_children"
-
-        if role_id == "researcher":
+            status = "waiting_children"
+        else:
             outcome = finish_research_attempt(
                 connection, task.task_id, lease_token=task.lease_token,
                 result_markdown=result, error_code=error_code, retryable=retryable,
-            )
+            ) if role_id == "researcher" else None
             if outcome is not None:
-                return task.task_id, outcome
+                status = outcome
+            else:
+                if not finish_task_lease(
+                    connection, task.task_id, lease_token=task.lease_token, task_kind=task.routing_mode,
+                    result_markdown=result, error_code=error_code,
+                ):
+                    raise TaskLeaseLostError("명령의 실행 임대를 잃어 결과를 저장하지 못했습니다.")
+                if task.parent_task_id is not None:
+                    advance_task_plan(connection, task.parent_task_id)
 
-        if not finish_task_lease(
-            connection,
-            task.task_id,
-            lease_token=task.lease_token,
-            task_kind=task.routing_mode,
-            result_markdown=result,
-            error_code=error_code,
-        ):
-            raise TaskLeaseLostError("명령의 실행 임대를 잃어 결과를 저장하지 못했습니다.")
-        if task.parent_task_id is not None:
-            advance_task_plan(connection, task.parent_task_id)
-
-    return task.task_id, "completed" if error_code is None else "failed"
+    log_event("task_outcome", worker=worker, task_id=task.task_id, status=status, error_code=error_code)
+    return task.task_id, status

@@ -392,6 +392,8 @@ def finish_review_task(
 def requeue_expired_review_tasks(
     connection: Connection,
     allowed_repo_ids: Sequence[int],
+    *,
+    recovered_task_ids: list[str] | None = None,
 ) -> int:
     """
     임대가 만료된 PR 리뷰를 대기열로 돌리고 복구한 건수를 반환
@@ -429,6 +431,8 @@ def requeue_expired_review_tasks(
             """),
             [{"task_id": task_id} for task_id in task_ids],
         )
+    if recovered_task_ids is not None:
+        recovered_task_ids.extend(task_ids)
 
     return len(task_ids)
 

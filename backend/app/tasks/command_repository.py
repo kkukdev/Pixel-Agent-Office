@@ -101,7 +101,12 @@ def claim_next_command_task(
     )
 
 
-def requeue_expired_command_tasks(connection: Connection, role_id: str) -> None:
+def requeue_expired_command_tasks(
+    connection: Connection,
+    role_id: str,
+    *,
+    recovered_task_ids: list[str] | None = None,
+) -> None:
     """지정한 역할의 만료된 명령을 대기열로 되돌린다."""
     task_ids = connection.execute(
         text("""
@@ -123,6 +128,8 @@ def requeue_expired_command_tasks(connection: Connection, role_id: str) -> None:
     ).scalars().all()
     for task_id in task_ids:
         record_task_status_change(connection, task_id, "running", "queued")
+    if recovered_task_ids is not None:
+        recovered_task_ids.extend(task_ids)
 
 
 def read_prerequisite_results(connection: Connection, task_id: str) -> list[str]:

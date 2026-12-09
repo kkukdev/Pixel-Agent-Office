@@ -17,6 +17,7 @@ from app.integrations.github_app import (
 )
 from app.integrations.llm import ChatMessage, LLMProviderError
 from app.integrations.llm_providers import LLM_PROVIDERS, complete_model_text
+from app.operational_log import log_event, trace_external_request
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.provider_settings import ModelReference, resolve_role_models
 from app.tasks.external_execution_repository import confirm_external_execution, reserve_external_execution
@@ -117,7 +118,7 @@ def _review_text(
 
     result = complete_model_text(
         model.provider, model.model_id, messages, max_tokens=max_tokens, direct=True,
-        timeout_seconds=timeout_seconds,
+        timeout_seconds=timeout_seconds, task_id=task.task_id,
     )
 
     with engine.begin() as connection:
@@ -175,6 +176,7 @@ def _run_claimed_review_task(
     error_code = None
     github_url = None
     publication_error = None
+    log_event("task_claimed", worker="review", task_id=task.task_id, status="running")
 
     # GitHub와 NVIDIA를 호출하는 동안에는 DB 쓰기 트랜잭션을 닫음
     try:
@@ -221,8 +223,9 @@ def _run_claimed_review_task(
         error_code = error.code
     except httpx2.HTTPError:
         error_code = "github_request_failed"
-    except Exception:
+    except Exception as error:
         error_code = "review_execution_failed"
+        log_event("task_error", worker="review", task_id=task.task_id, error_code=error_code, error_type=type(error).__name__)
 
     with engine.begin() as connection:
         saved = finish_review_task(
@@ -238,7 +241,12 @@ def _run_claimed_review_task(
     if not saved:
         raise ReviewLeaseLostError("리뷰 작업의 실행 임대를 잃어 최종 상태를 저장하지 못했습니다.")
 
-    return "completed" if error_code is None else "failed"
+    status: Literal["completed", "failed"] = "completed" if error_code is None else "failed"
+    log_event(
+        "task_outcome", worker="review", task_id=task.task_id, status=status,
+        error_code=error_code, publication_error=publication_error,
+    )
+    return status
 
 
 @dataclass(frozen=True)
@@ -256,13 +264,14 @@ def _generate_review_report(task: ClaimedReviewTask, repository: AllowedReposito
         requested_repo_id=repository.repo_id,
     )
     try:
-        pull_request = read_pull_request_diff(
-            repository.project_id,
-            task.pull_number,
-            expected_repo_id=task.target_repo_id,
-            expected_installation_id=repository.installation_id,
-            expected_head_sha=task.expected_head_sha,
-        )
+        with trace_external_request(task.task_id, "github", "read_pull_request_diff"):
+            pull_request = read_pull_request_diff(
+                repository.project_id,
+                task.pull_number,
+                expected_repo_id=task.target_repo_id,
+                expected_installation_id=repository.installation_id,
+                expected_head_sha=task.expected_head_sha,
+            )
     except httpx2.HTTPStatusError as error:
         if error.response.status_code != 406 or error.request.headers.get("accept") != "application/vnd.github.diff":
             raise
@@ -272,13 +281,14 @@ def _generate_review_report(task: ClaimedReviewTask, repository: AllowedReposito
             target_repo_id=task.target_repo_id,
             requested_repo_id=repository.repo_id,
         )
-        files = read_pull_request_files(
-            repository.project_id,
-            task.pull_number,
-            expected_repo_id=task.target_repo_id,
-            expected_installation_id=repository.installation_id,
-            expected_head_sha=task.expected_head_sha,
-        )
+        with trace_external_request(task.task_id, "github", "read_pull_request_files"):
+            files = read_pull_request_files(
+                repository.project_id,
+                task.pull_number,
+                expected_repo_id=task.target_repo_id,
+                expected_installation_id=repository.installation_id,
+                expected_head_sha=task.expected_head_sha,
+            )
         batches = build_review_batches(files)
         if not batches:
             raise ReviewBatchError("empty_diff", "리뷰할 변경 내용이 없습니다.")
@@ -328,11 +338,13 @@ def _publish_review(task: ClaimedReviewTask, repository: AllowedRepository, repo
     )
 
     def sync(*, body: str | None = None) -> tuple[str, str]:
-        return sync_pull_request_review(
-            repository.project_id, task.pull_number, repo_id=task.target_repo_id,
-            installation_id=repository.installation_id, base_sha=report.base_sha, head_sha=report.head_sha,
-            execution_id=execution.execution_id, report=body, confirmed_id=execution.external_id,
-        )
+        operation = "publish_pull_request_review" if body is not None else "lookup_published_review"
+        with trace_external_request(task.task_id, "github", operation):
+            return sync_pull_request_review(
+                repository.project_id, task.pull_number, repo_id=task.target_repo_id,
+                installation_id=repository.installation_id, base_sha=report.base_sha, head_sha=report.head_sha,
+                execution_id=execution.execution_id, report=body, confirmed_id=execution.external_id,
+            )
 
     def reconcile() -> tuple[str, str]:
         try:
@@ -385,8 +397,9 @@ def run_next_review_task(
     }
 
     allowed_repo_ids = tuple(project_ids_by_repo)
+    recovered_task_ids: list[str] = []
     with engine.begin() as connection:
-        requeue_expired_review_tasks(connection, allowed_repo_ids)
+        requeue_expired_review_tasks(connection, allowed_repo_ids, recovered_task_ids=recovered_task_ids)
         task = claim_next_review_task(
             connection,
             allowed_repo_ids,
@@ -396,6 +409,9 @@ def run_next_review_task(
             max_model_parallel_runs=scheduler.model_limit(primary_model),
             seat_role=developer,
         )
+
+    for task_id in recovered_task_ids:
+        log_event("task_requeued", worker="review", task_id=task_id, status="queued", error_code="lease_expired")
 
     if task is None:
         return None
