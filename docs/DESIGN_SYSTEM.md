@@ -118,15 +118,15 @@ Pixel Agent Office의 웹 UI 시각 언어(`Cozy 16-bit Dark Studio`)와 15석 �
 
 ### 5.1. 맵·그리드·레이어 기준
 
-- **캔버스 크기**: `720 × 640` px (`45 × 40` 타일, 기본 타일 단위 `16 × 16` px). 모든 텍스처에 `scaleMode = 'nearest'`와 CSS `image-rendering: pixelated`를 적용합니다.
+- **캔버스 크기**: `576 × 448` px (`36 × 28` 타일, 기본 타일 단위 `16 × 16` px). 기존 `720 × 640` 대비 공백을 줄이고 캐릭터·가구의 화면 시인성을 높인 컴팩트 와이드스크린 비율입니다. 모든 텍스처에 `scaleMode = 'nearest'`와 CSS `image-rendering: pixelated`를 적용합니다.
 - **15석 고정 맵 유지**: 중앙 아래 6석(`office-lower-row-1~3-left/right`), 중앙 위 5석(`office-upper-row-1~2-left/right`, `office-upper-top-center`), 프로젝트실 4석(`project-room-top/bottom-left/right`).
-- **공간 구획 및 기존 바닥 틴트**:
-  - 공용 중앙 사무실 (`floor_6.png`, `0xbc956f`)
-  - 대표실 (`16..228, 20..381`, `floor_6.png`, `0xb68564`)
-  - 프로젝트실 (`16..228, 381..628`, `floor_3.png`, `0x8caba8`)
-  - 회의실 (`479..704, 20..344`, `floor_0.png`, `0x6f97ad`)
-  - 탕비실 (`479..704, 344..628`, `floor_3.png`, `0xb6ac89`)
-  - 쇼룸 (`228..479, 475..628`, `floor_7.png`, `0x82949d`)
+- **공간 구획 및 바닥 틴트**:
+  - 공용 중앙 사무실 (`160..416, 28..362`, `floor_6.png`, `0xbc956f`)
+  - 대표실 (`16..160, 28..208`, `floor_6.png`, `0xb68564`)
+  - 프로젝트실 (`16..160, 208..436`, `floor_3.png`, `0x8caba8`)
+  - 회의실 (`416..560, 28..232`, `floor_0.png`, `0x6f97ad`)
+  - 탕비실 (`416..560, 232..436`, `floor_3.png`, `0xc2b692`)
+  - 쇼룸 / 라운지 (`160..416, 362..436`, `floor_7.png`, `0x82949d`)
 - **렌더링 레이어 순서(아래 → 위)**:
   1. 공용 바닥(`floor`) 및 방별 바닥(`roomFloors`)
   2. 카펫(`carpets`) 및 바닥 구역 표식
