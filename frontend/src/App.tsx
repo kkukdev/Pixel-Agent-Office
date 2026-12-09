@@ -176,6 +176,10 @@ function App() {
     officeControls?.setDeveloperStatus(developerStatus)
   }, [officeControls, developerStatus])
 
+  useEffect(() => {
+    officeControls?.setSelectedSeat(selectedSeatId)
+  }, [officeControls, selectedSeatId])
+
   return (
     <div className="app-shell">
       <AppHeader

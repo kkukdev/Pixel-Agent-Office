@@ -8,7 +8,25 @@ export const OFFICE_CHARACTER_COUNT = 12
 export type OfficeFacing = 'up' | 'down' | 'left' | 'right'
 export type OfficeCharacterActivity = 'idle' | 'typing' | 'reading'
 
-export type OfficeSeatOption = Pick<OfficeSeat, 'id' | 'label'> & { roleId: string | null }
+export interface OfficeSeatOption {
+  id: string
+  label: string
+  seatLabel: string
+  roleId: string | null
+  roleLabel: string | null
+  appearance: number
+  isRunning: boolean
+}
+
+export interface OfficeSeatHover {
+  seatId: string
+  seatLabel: string
+  roleId: string | null
+  roleLabel: string | null
+  isRunning: boolean
+  xRatio: number
+  yRatio: number
+}
 
 export interface OfficeSeatAssignment {
   roleId: string
