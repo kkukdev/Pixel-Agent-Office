@@ -1,5 +1,9 @@
 Third-party asset licenses
 
+Project-original assets
+Assets: custom/*.png
+Source: Pixel Agent Office project original 16px pixel art (windows, doorway thresholds, pantry counter, water cooler, desk accessories, status bubbles)
+
 Pixel Agents
 Assets: furniture/, floors/, walls/, carpets/, characters/char\_\*.png, pets/claudio/, pets/gitcat/
 Source: https://github.com/pixel-agents-hq/pixel-agents

@@ -59,7 +59,6 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
     sofaFront,
     sofaSide,
     coffeeTable,
-    smallTableFront,
     smallTableSide,
     whiteboard,
     clock,
@@ -78,6 +77,13 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
     bin,
     gitcatSheet,
     claudioSheet,
+    windowWide,
+    doorThresholdV,
+    doorThresholdH,
+    pantryCounter,
+    waterCooler,
+    deskPapers,
+    deskMug,
   ] = await Promise.all([
     Assets.load<Texture>(`${base}floors/floor_0.png`),
     Assets.load<Texture>(`${base}furniture/DESK/DESK_FRONT.png`),
@@ -88,7 +94,6 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
     Assets.load<Texture>(`${base}furniture/SOFA/SOFA_FRONT.png`),
     Assets.load<Texture>(`${base}furniture/SOFA/SOFA_SIDE.png`),
     Assets.load<Texture>(`${base}furniture/COFFEE_TABLE/COFFEE_TABLE.png`),
-    Assets.load<Texture>(`${base}furniture/SMALL_TABLE/SMALL_TABLE_FRONT.png`),
     Assets.load<Texture>(`${base}furniture/SMALL_TABLE/SMALL_TABLE_SIDE.png`),
     Assets.load<Texture>(`${base}furniture/WHITEBOARD/WHITEBOARD.png`),
     Assets.load<Texture>(`${base}furniture/CLOCK/CLOCK.png`),
@@ -107,6 +112,13 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
     Assets.load<Texture>(`${base}furniture/BIN/BIN.png`),
     Assets.load<Texture>(`${base}pets/gitcat/pet.png`),
     Assets.load<Texture>(`${base}pets/claudio/pet.png`),
+    Assets.load<Texture>(`${base}custom/window_wide.png`),
+    Assets.load<Texture>(`${base}custom/door_threshold_v.png`),
+    Assets.load<Texture>(`${base}custom/door_threshold_h.png`),
+    Assets.load<Texture>(`${base}custom/pantry_counter.png`),
+    Assets.load<Texture>(`${base}custom/water_cooler.png`),
+    Assets.load<Texture>(`${base}custom/desk_papers.png`),
+    Assets.load<Texture>(`${base}custom/desk_mug.png`),
   ])
 
   for (const texture of [
@@ -119,7 +131,6 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
     sofaFront,
     sofaSide,
     coffeeTable,
-    smallTableFront,
     smallTableSide,
     whiteboard,
     clock,
@@ -138,6 +149,13 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
     bin,
     gitcatSheet,
     claudioSheet,
+    windowWide,
+    doorThresholdV,
+    doorThresholdH,
+    pantryCounter,
+    waterCooler,
+    deskPapers,
+    deskMug,
   ]) {
     texture.source.scaleMode = 'nearest'
   }
@@ -184,34 +202,37 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
   }
 
   // --------------------------------------------------------------------------
-  // 1. 공간별 카펫 (브랜드 팔레트 톤)
+  // 1. 공간별 카펫 및 출입구 문틀 (바닥 레이어, 이동 충돌 없음)
   // --------------------------------------------------------------------------
-  // 대표실 러그
   carpets.addChild(
     createPixelRug(rugPattern, 26, 76, 86, 62, 0x345b78, 0x1c2c3a, 0x8fb5d0, 0xd1e1eb),
   )
-  // 프로젝트실 업무 러그 (Muted Teal)
   carpets.addChild(
     createPixelRug(rugPattern, 24, 274, 126, 98, 0x5c8b91, 0x26465f, 0x9ec5c9, 0xd1e1eb),
   )
-  // 중앙 업무 공간 PM 앞 포인트 러그
   carpets.addChild(
     createPixelRug(rugPattern, 250, 34, 76, 50, 0x345b78, 0x20374a, 0x8fb5d0, 0xd1e1eb),
   )
-  // 회의실 테이블 하단 러그
   carpets.addChild(
     createPixelRug(rugPattern, 442, 62, 92, 122, 0x26465f, 0x1c2c3a, 0x648daa, 0xb4ccdd),
   )
-  // 쇼룸 라운지 러그
   carpets.addChild(
     createPixelRug(rugPattern, 174, 368, 122, 60, 0x6b4d46, 0x2a2024, 0xb88f76, 0xeaf1f5),
   )
 
+  // 각 공간 출입구 문틀/문지방 장식 (A* 통로 비차단)
+  placeSprite(carpets, doorThresholdV, 154, 154, { width: 12, height: 40 }) // 대표실
+  placeSprite(carpets, doorThresholdV, 154, 222, { width: 12, height: 36 }) // 프로젝트실
+  placeSprite(carpets, doorThresholdV, 410, 182, { width: 12, height: 36 }) // 회의실
+  placeSprite(carpets, doorThresholdV, 410, 244, { width: 12, height: 36 }) // 탕비실
+  placeSprite(carpets, doorThresholdH, 266, 353, { width: 76, height: 12 }) // 쇼룸 입구
+  placeSprite(carpets, doorThresholdH, 266, 428, { width: 56, height: 10 }) // 하단 외벽 출구
+
   // --------------------------------------------------------------------------
   // 2. 대표실 (x: 16..160, y: 28..208 / 우측 통로 x: 112..154 확보)
   // --------------------------------------------------------------------------
-  placeSprite(wallDecor, largePainting, 64, -3)
-  placeSprite(wallDecor, smallPainting, 28, -3)
+  placeSprite(wallDecor, windowWide, 24, 8)
+  placeSprite(wallDecor, largePainting, 86, -3)
   placeSprite(wallDecor, hangingPlant, 134, 4)
 
   placeSprite(floorProps, doubleBookshelf, 22, 26, {
@@ -229,6 +250,7 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
     collision: new Rectangle(40, 92, 52, 28),
   })
   placeSprite(floorProps, pcFrontOn, 58, 78)
+  placeSprite(floorProps, deskPapers, 42, 95)
   placeSprite(floorProps, coffee, 76, 94)
   placeSprite(floorProps, bin, 94, 102)
 
@@ -269,16 +291,20 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
   })
   placeSprite(floorProps, bin, 118, 414)
 
+  // 프로젝트실 책상 위 소품 (좌/우 빈 코너)
+  placeSprite(floorProps, deskPapers, 36, 298)
+  placeSprite(floorProps, deskMug, 124, 316)
+
   // --------------------------------------------------------------------------
-  // 4. 중앙 업무 공간 벽면·주변 소품 (x: 160..416, y: 28..356)
+  // 4. 중앙 업무 공간 벽면·창문·책상 소품 (x: 160..416, y: 28..356)
   // --------------------------------------------------------------------------
+  placeSprite(wallDecor, windowWide, 204, 8)
   placeSprite(wallDecor, clock, 280, 0)
-  placeSprite(wallDecor, smallPainting, 212, -3)
-  placeSprite(wallDecor, smallPainting2, 348, -3)
+  placeSprite(wallDecor, windowWide, 324, 8)
   placeSprite(wallDecor, hangingPlant, 172, 4)
   placeSprite(wallDecor, hangingPlant, 388, 4)
 
-  // 상단 좌우 책장·화분 (PM 양옆 균형 배치)
+  // 상단 좌우 책장·화분·정수기
   placeSprite(floorProps, doubleBookshelf, 172, 26, {
     collision: new Rectangle(172, 32, 32, 20),
   })
@@ -294,10 +320,20 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
   placeSprite(floorProps, plant2, 168, 286, {
     collision: new Rectangle(168, 296, 14, 14),
   })
-  placeSprite(floorProps, plant, 394, 286, {
-    collision: new Rectangle(394, 296, 14, 14),
+  placeSprite(floorProps, waterCooler, 392, 316, {
+    collision: new Rectangle(394, 330, 12, 16),
   })
   placeSprite(floorProps, bin, 280, 180)
+
+  // 중앙 업무 책상 소품 (모니터·캐릭터를 가리지 않는 양쪽 코너)
+  placeSprite(floorProps, deskPapers, 263, 52) // PM 좌측 코너
+  placeSprite(floorProps, deskMug, 298, 52)    // PM 우측 코너
+  placeSprite(floorProps, deskPapers, 214, 106)
+  placeSprite(floorProps, deskMug, 346, 124)
+  placeSprite(floorProps, deskMug, 248, 208)
+  placeSprite(floorProps, deskPapers, 312, 226)
+  placeSprite(floorProps, deskPapers, 214, 300)
+  placeSprite(floorProps, deskMug, 346, 300)
 
   // --------------------------------------------------------------------------
   // 5. 회의실 (x: 416..560, y: 28..232 / 출입구 x 416, y 182..218)
@@ -327,17 +363,15 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
   placeSprite(wallDecor, smallPainting2, 464, 212)
   placeSprite(wallDecor, clock, 520, 216)
 
-  // 커피 바 카운터
-  placeSprite(floorProps, smallTableFront, 456, 232, {
-    collision: new Rectangle(456, 242, 32, 20),
+  // 정수기 + 싱크대·에스프레소 카운터 + 휴지통
+  placeSprite(floorProps, waterCooler, 444, 228, {
+    collision: new Rectangle(446, 242, 12, 16),
   })
-  placeSprite(floorProps, smallTableFront, 490, 232, {
-    collision: new Rectangle(490, 242, 32, 20),
+  placeSprite(floorProps, pantryCounter, 470, 232, {
+    collision: new Rectangle(470, 240, 48, 20),
   })
-  placeSprite(floorProps, coffee, 464, 244)
-  placeSprite(floorProps, pot, 498, 240)
-  placeSprite(floorProps, bin, 536, 242, {
-    collision: new Rectangle(536, 244, 14, 14),
+  placeSprite(floorProps, bin, 532, 242, {
+    collision: new Rectangle(532, 244, 14, 14),
   })
 
   // 카페 테이블 2세트
@@ -353,7 +387,7 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
     collision: new Rectangle(476, 380, 28, 22),
   })
   placeSprite(floorProps, cushionedBench, 508, 384)
-  placeSprite(floorProps, coffee, 482, 386)
+  placeSprite(floorProps, deskMug, 480, 382)
 
   placeSprite(floorProps, cactus, 424, 396, {
     collision: new Rectangle(424, 406, 14, 14),

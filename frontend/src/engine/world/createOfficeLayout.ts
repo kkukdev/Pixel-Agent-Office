@@ -1,4 +1,4 @@
-import { Assets, Container, Graphics, Rectangle, Texture, TilingSprite, Ticker } from 'pixi.js'
+import { Assets, Container, Graphics, Rectangle, Sprite, Texture, TilingSprite, Ticker } from 'pixi.js'
 
 import { findOfficePath } from './officeNavigation'
 import { createFurnitureLayout } from './createFurnitureLayout'
@@ -40,12 +40,24 @@ export async function createOfficeLayout(
 ) {
   const base = `${import.meta.env.BASE_URL}assets/`
 
-  const [floorTexture, wallAtlas, plainFloor, gridFloor, checkFloor, furnitureLayout, decor] = await Promise.all([
+  const [
+    floorTexture,
+    wallAtlas,
+    plainFloor,
+    gridFloor,
+    checkFloor,
+    statusRunningTexture,
+    statusApprovalTexture,
+    furnitureLayout,
+    decor,
+  ] = await Promise.all([
     Assets.load<Texture>(`${base}floors/floor_6.png`),
     Assets.load<Texture>(`${base}walls/wall_0.png`),
     Assets.load<Texture>(`${base}floors/floor_0.png`),
     Assets.load<Texture>(`${base}floors/floor_3.png`),
     Assets.load<Texture>(`${base}floors/floor_7.png`),
+    Assets.load<Texture>(`${base}custom/status_running.png`),
+    Assets.load<Texture>(`${base}custom/status_approval.png`),
     createFurnitureLayout(),
     createOfficeDecor(),
   ])
@@ -75,7 +87,15 @@ export async function createOfficeLayout(
     return [seat.id, { seat, character, defaultSheet }]
   }))
 
-  for (const texture of [floorTexture, wallAtlas, plainFloor, gridFloor, checkFloor]) {
+  for (const texture of [
+    floorTexture,
+    wallAtlas,
+    plainFloor,
+    gridFloor,
+    checkFloor,
+    statusRunningTexture,
+    statusApprovalTexture,
+  ]) {
     texture.source.scaleMode = 'nearest'
   }
 
@@ -213,25 +233,39 @@ export async function createOfficeLayout(
     movingCharacters,
   )
 
-  const statusColors = {
-    idle: 0x8fb5d0,
-    queued: 0xf59e0b,
-    running: 0x4ade80,
-  }
-
   const defaultDeveloperSeatId = 'office-lower-row-1-left'
-  const badge = new Graphics({ eventMode: 'none' })
+  const badge = new Container({ eventMode: 'none' })
+  const idleBadgeDot = new Graphics({ eventMode: 'none' })
+  const statusBubble = new Sprite(statusRunningTexture)
+  statusBubble.eventMode = 'none'
+  statusBubble.position.set(0, -14)
+  statusBubble.visible = false
+  badge.addChild(idleBadgeDot, statusBubble)
 
   function setDeveloperStatus(status: DeveloperSeatStatus) {
-    badge.clear()
+    idleBadgeDot.clear()
+    statusBubble.visible = false
+
     if (status === 'unknown') return
 
-    badge.rect(3, -7, 10, 9).fill(0x121a22)
-    badge.rect(5, -5, 6, 5).fill(statusColors[status])
+    if (status === 'running') {
+      statusBubble.texture = statusRunningTexture
+      statusBubble.visible = true
+      return
+    }
+
+    if (status === 'queued') {
+      statusBubble.texture = statusApprovalTexture
+      statusBubble.visible = true
+      return
+    }
+
+    idleBadgeDot.rect(4, -7, 8, 7).fill(0x121a22)
+    idleBadgeDot.rect(6, -5, 4, 3).fill(0x8fb5d0)
   }
 
   office.once('destroyed', () => {
-    if (!badge.destroyed) badge.destroy()
+    if (!badge.destroyed) badge.destroy({ children: true })
   })
 
   function applySeatAssignments(assignments: OfficeSeatAssignments | null): OfficeSeatOption[] {
