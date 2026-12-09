@@ -15,6 +15,7 @@ import {
   type OfficeSeatAssignments,
   type OfficeSeatHover,
   type OfficeSeatOption,
+  type OfficeSeatVisualStatus,
 } from './officeSeat'
 
 
@@ -24,7 +25,7 @@ export interface OfficeControls {
   seatOptions: OfficeSeatOption[]
   applySeatAssignments: (assignments: OfficeSeatAssignments | null) => OfficeSeatOption[]
   playMovementDemo: (() => void) | null
-  setDeveloperStatus: (status: DeveloperSeatStatus) => void
+  setRoleStatuses: (statuses: ReadonlyMap<string, OfficeSeatVisualStatus>) => void
   setSelectedSeat: (seatId: string | null) => void
 }
 
@@ -36,7 +37,7 @@ export const OFFICE_MAP_SIZE = {
 
 
 /**
- * 바닥, 벽, 가구, 공용 소품을 배치하고 좌석에 캐릭터를 연결해 오피스 장면을 생성
+ * 바닥, 벽, 가구, 공용 소품을 배치하고 좌석에 캐릭터·상태 배지·모니터 연출을 연결해 오피스 장면을 생성
  * 중앙 위쪽 맨 위 가운데 좌석의 캐릭터에는 대표실 왕복 이동 시연 동작 연결
  */
 export async function createOfficeLayout(
@@ -54,6 +55,7 @@ export async function createOfficeLayout(
     checkFloor,
     statusRunningTexture,
     statusApprovalTexture,
+    statusFailedTexture,
     furnitureLayout,
     decor,
   ] = await Promise.all([
@@ -64,11 +66,12 @@ export async function createOfficeLayout(
     Assets.load<Texture>(`${base}floors/floor_7.png`),
     Assets.load<Texture>(`${base}custom/status_running.png`),
     Assets.load<Texture>(`${base}custom/status_approval.png`),
+    Assets.load<Texture>(`${base}custom/status_failed.png`),
     createFurnitureLayout(),
     createOfficeDecor(),
   ])
 
-  const { container: furniture, seats, deskBounds } = furnitureLayout
+  const { container: furniture, seats, deskBounds, pcTextures } = furnitureLayout
 
   const characterSheets = await Promise.all(
     Array.from({ length: OFFICE_CHARACTER_COUNT }, (_, appearance) => loadOfficeCharacterSheet(appearance)),
@@ -81,30 +84,6 @@ export async function createOfficeLayout(
     throw error
   })
 
-  const characters = new Map(seats.map((seat, index) => {
-    const defaultAppearance = index % OFFICE_CHARACTER_COUNT
-    const defaultSheet = characterSheets[defaultAppearance]
-    const character = createOfficeCharacter(defaultSheet, seat.facing)
-    seat.occupantLayer.addChild(character.sprite)
-
-    character.sprite.eventMode = 'static'
-    character.sprite.cursor = 'pointer'
-    character.sprite.on('pointertap', () => onSeatSelect(seat.id))
-
-    return [
-      seat.id,
-      {
-        seat,
-        character,
-        defaultAppearance,
-        defaultSheet,
-        assignment: undefined as OfficeSeatAssignment | undefined,
-        activity: 'idle' as OfficeCharacterActivity,
-        phaseOffset: index % 2,
-      },
-    ]
-  }))
-
   for (const texture of [
     floorTexture,
     wallAtlas,
@@ -113,6 +92,7 @@ export async function createOfficeLayout(
     checkFloor,
     statusRunningTexture,
     statusApprovalTexture,
+    statusFailedTexture,
   ]) {
     texture.source.scaleMode = 'nearest'
   }
@@ -195,7 +175,6 @@ export async function createOfficeLayout(
 
     wallEdges.rect(left, top, width, 2).fill(0x9cb3c5)
     wallEdges.rect(left, y, width, 2).fill(0x273947)
-    // 바닥에 떨어지는 은은한 픽셀 벽 그림자
     wallShadows.rect(left, y + 2, width, 4).fill({ color: 0x0e161e, alpha: 0.22 })
   }
 
@@ -237,12 +216,13 @@ export async function createOfficeLayout(
   ]
 
   const movingCharacters = new Container()
+  const statusBubbleLayer = new Container({ eventMode: 'none' })
   const seatHighlightLayer = new Container({ eventMode: 'none' })
   const hoverFrame = new Graphics({ eventMode: 'none' })
   const selectionFrame = new Graphics({ eventMode: 'none' })
   seatHighlightLayer.addChild(hoverFrame, selectionFrame)
 
-  // 바닥 → 방별 바닥 → 카펫 → 벽 그림자 → 가구/소품 → 벽 → 벽면 소품 → 이동 캐릭터 → 선택/호버 프레임
+  // 바닥 → 방별 바닥 → 카펫 → 벽 그림자 → 가구/소품 → 벽 → 벽면 소품 → 이동 캐릭터 → 상태 배지 → 선택/호버 프레임
   office.addChild(
     floor,
     roomFloors,
@@ -254,11 +234,54 @@ export async function createOfficeLayout(
     wallEdges,
     decor.wallDecor,
     movingCharacters,
+    statusBubbleLayer,
     seatHighlightLayer,
   )
 
+  const characters = new Map(seats.map((seat, index) => {
+    const defaultAppearance = index % OFFICE_CHARACTER_COUNT
+    const defaultSheet = characterSheets[defaultAppearance]
+    const character = createOfficeCharacter(defaultSheet, seat.facing)
+    seat.occupantLayer.addChild(character.sprite)
+
+    character.sprite.eventMode = 'static'
+    character.sprite.cursor = 'pointer'
+    character.sprite.on('pointertap', () => onSeatSelect(seat.id))
+
+    const seatPos = statusBubbleLayer.toLocal({ x: 0, y: 0 }, seat.occupantLayer)
+    const statusBubble = new Sprite(statusRunningTexture)
+    statusBubble.eventMode = 'none'
+    statusBubble.position.set(Math.round(seatPos.x), Math.round(seatPos.y) - 14)
+    statusBubble.visible = false
+    statusBubbleLayer.addChild(statusBubble)
+
+    return [
+      seat.id,
+      {
+        seat,
+        character,
+        defaultAppearance,
+        defaultSheet,
+        statusBubble,
+        statusBubbleBaseY: Math.round(seatPos.y) - 14,
+        assignment: undefined as OfficeSeatAssignment | undefined,
+        visualStatus: 'idle' as OfficeSeatVisualStatus,
+        activity: 'idle' as OfficeCharacterActivity,
+        phaseOffset: index % 3,
+      },
+    ]
+  }))
+
   let selectedSeatId: string | null = null
   let hoveredSeatId: string | null = null
+  let roleStatuses: ReadonlyMap<string, OfficeSeatVisualStatus> = new Map()
+  let isDemoMoving = false
+  let activityElapsedMs = 0
+  let lastActivityTick = -1
+
+  const prefersReducedMotion = () =>
+    typeof window !== 'undefined'
+    && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
   function drawPixelHighlight(
     target: Graphics,
@@ -277,14 +300,12 @@ export async function createOfficeLayout(
     const w = 22
     const h = 30
 
-    // 은은한 선택 배경과 어두운 1px 대비 외곽선
     target.rect(x, y, w, h).fill({ color: style.fill, alpha: style.fillAlpha })
     target.rect(x - 1, y - 1, w + 2, 1).fill(0x121a22)
     target.rect(x - 1, y + h, w + 2, 1).fill(0x121a22)
     target.rect(x - 1, y, 1, h).fill(0x121a22)
     target.rect(x + w, y, 1, h).fill(0x121a22)
 
-    // 4개 모서리 픽셀 브래킷
     const arm = 5
     target.rect(x, y, arm, 2).fill(style.stroke)
     target.rect(x, y, 2, arm).fill(style.stroke)
@@ -298,7 +319,6 @@ export async function createOfficeLayout(
     target.rect(x + w - arm, y + h - 2, arm, 2).fill(style.stroke)
     target.rect(x + w - 2, y + h - arm, 2, arm).fill(style.stroke)
 
-    // 모서리 픽셀 하이라이트 점
     target.rect(x, y, 1, 1).fill(style.accent)
     target.rect(x + w - 1, y, 1, 1).fill(style.accent)
     target.rect(x, y + h - 1, 1, 1).fill(style.accent)
@@ -347,14 +367,13 @@ export async function createOfficeLayout(
     }
 
     const globalTopCenter = entry.seat.occupantLayer.toGlobal({ x: 8, y: 2 })
-    const isRunning = entry.activity !== 'idle' || Boolean(entry.assignment?.isRunning)
 
     onSeatHover({
       seatId,
       seatLabel: entry.seat.label,
       roleId: entry.assignment?.roleId ?? null,
       roleLabel: entry.assignment?.roleLabel ?? null,
-      isRunning,
+      status: entry.visualStatus,
       xRatio: globalTopCenter.x / OFFICE_MAP_SIZE.width,
       yRatio: globalTopCenter.y / OFFICE_MAP_SIZE.height,
     })
@@ -380,20 +399,10 @@ export async function createOfficeLayout(
     redrawSeatHighlights()
   }
 
-  const defaultDeveloperSeatId = 'office-lower-row-1-left'
-  let activeDeveloperSeatId: string | undefined = defaultDeveloperSeatId
-  let currentDeveloperStatus: DeveloperSeatStatus = 'unknown'
-  let isDemoMoving = false
-  let activityElapsedMs = 0
-  let lastActivityTick = -1
-
-  const prefersReducedMotion = () =>
-    typeof window !== 'undefined'
-    && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-
   function hasActiveSeatedAnimation() {
     for (const entry of characters.values()) {
-      if (entry.character.sprite.visible && entry.activity !== 'idle') {
+      if (!entry.character.sprite.visible) continue
+      if (entry.visualStatus === 'running' || entry.visualStatus === 'waiting_approval') {
         return true
       }
     }
@@ -409,9 +418,45 @@ export async function createOfficeLayout(
     }
   }
 
-  function applyActivityFrames(tickIndex: number) {
+  function applyVisualFrames(tickIndex: number) {
+    const reduced = prefersReducedMotion()
+
     for (const [id, entry] of characters) {
-      if (!entry.character.sprite.visible) continue
+      const visible = entry.character.sprite.visible
+      const isRunning = visible && entry.visualStatus === 'running'
+
+      // 1. PC 모니터 ON/OFF 및 실행 중 화면 프레임 애니메이션
+      if (entry.seat.facing === 'up') {
+        entry.seat.pcSprite.texture = isRunning
+          ? pcTextures.frontOn[(tickIndex + entry.phaseOffset) % pcTextures.frontOn.length]
+          : pcTextures.frontOff
+      } else if (entry.seat.screenGlow) {
+        entry.seat.screenGlow.visible = isRunning
+        if (isRunning) {
+          entry.seat.screenGlow.alpha = reduced || (tickIndex + entry.phaseOffset) % 2 === 0 ? 1 : 0.65
+        }
+      }
+
+      // 2. 머리 위 상태 말풍선 (실제 서버 상태와만 연동, 대기 중엔 숨김)
+      if (!visible || entry.visualStatus === 'idle') {
+        entry.statusBubble.visible = false
+      } else if (entry.visualStatus === 'running') {
+        entry.statusBubble.texture = statusRunningTexture
+        entry.statusBubble.y = entry.statusBubbleBaseY
+        entry.statusBubble.visible = true
+      } else if (entry.visualStatus === 'waiting_approval' || entry.visualStatus === 'queued') {
+        entry.statusBubble.texture = statusApprovalTexture
+        const bobOffset = !reduced && entry.visualStatus === 'waiting_approval' && tickIndex % 2 === 1 ? -1 : 0
+        entry.statusBubble.y = entry.statusBubbleBaseY + bobOffset
+        entry.statusBubble.visible = true
+      } else {
+        entry.statusBubble.texture = statusFailedTexture
+        entry.statusBubble.y = entry.statusBubbleBaseY
+        entry.statusBubble.visible = true
+      }
+
+      // 3. 착석 캐릭터 포즈 (이동 시연 중인 끝자리는 걷기 포즈 유지)
+      if (!visible) continue
       if (isDemoMoving && id === OFFICE_UPPER_CENTER_SEAT_ID) continue
 
       if (entry.activity === 'idle') {
@@ -422,6 +467,41 @@ export async function createOfficeLayout(
     }
   }
 
+  function recomputeSeatVisualStates() {
+    // 역할별 보조 상태(승인 대기·대기열·실패·fallback 실행)는 해당 역할의 첫 유휴 좌석에 표시
+    const appliedFallbackRoles = new Set<string>()
+
+    for (const entry of characters.values()) {
+      if (!entry.character.sprite.visible) {
+        entry.visualStatus = 'idle'
+        entry.activity = 'idle'
+        continue
+      }
+
+      if (entry.assignment?.isRunning) {
+        entry.visualStatus = 'running'
+        entry.activity = getRoleWorkingActivity(entry.assignment.roleId)
+        continue
+      }
+
+      const roleId = entry.assignment?.roleId
+      const roleStatus = roleId ? roleStatuses.get(roleId) : undefined
+
+      if (roleId && roleStatus && roleStatus !== 'idle' && !appliedFallbackRoles.has(roleId)) {
+        appliedFallbackRoles.add(roleId)
+        entry.visualStatus = roleStatus
+        entry.activity = roleStatus === 'running' ? getRoleWorkingActivity(roleId) : 'idle'
+      } else {
+        entry.visualStatus = 'idle'
+        entry.activity = 'idle'
+      }
+    }
+
+    applyVisualFrames(Math.max(0, lastActivityTick))
+    syncTickerState()
+    if (hoveredSeatId) emitSeatHover(hoveredSeatId)
+  }
+
   const updateSeatedActivities = (frame: Ticker) => {
     if (!hasActiveSeatedAnimation() || prefersReducedMotion()) return
 
@@ -430,53 +510,20 @@ export async function createOfficeLayout(
     if (tickIndex === lastActivityTick) return
 
     lastActivityTick = tickIndex
-    applyActivityFrames(tickIndex)
+    applyVisualFrames(tickIndex)
   }
 
   ticker.add(updateSeatedActivities)
 
-  const badge = new Container({ eventMode: 'none' })
-  const statusBubble = new Sprite(statusRunningTexture)
-  statusBubble.eventMode = 'none'
-  statusBubble.position.set(0, -14)
-  statusBubble.visible = false
-  badge.addChild(statusBubble)
-
-  function syncDeveloperFallbackActivity() {
-    if (!activeDeveloperSeatId) return
-    const entry = characters.get(activeDeveloperSeatId)
-    if (!entry) return
-
-    if (currentDeveloperStatus === 'running') {
-      entry.activity = 'typing'
-    } else if (entry.activity === 'typing' && currentDeveloperStatus !== 'unknown') {
-      entry.activity = 'idle'
-    }
-
-    applyActivityFrames(Math.max(0, lastActivityTick))
-    syncTickerState()
-  }
-
-  function setDeveloperStatus(status: DeveloperSeatStatus) {
-    currentDeveloperStatus = status
-    statusBubble.visible = false
-
-    if (status === 'running') {
-      statusBubble.texture = statusRunningTexture
-      statusBubble.visible = true
-    } else if (status === 'queued') {
-      statusBubble.texture = statusApprovalTexture
-      statusBubble.visible = true
-    }
-
-    syncDeveloperFallbackActivity()
-  }
-
   office.once('destroyed', () => {
     ticker.remove(updateSeatedActivities)
     if (ticker.started) ticker.stop()
-    if (!badge.destroyed) badge.destroy({ children: true })
   })
+
+  function setRoleStatuses(nextStatuses: ReadonlyMap<string, OfficeSeatVisualStatus>) {
+    roleStatuses = new Map(nextStatuses)
+    recomputeSeatVisualStates()
+  }
 
   function applySeatAssignments(assignments: OfficeSeatAssignments | null): OfficeSeatOption[] {
     for (const [seatId, assignment] of assignments ?? []) {
@@ -495,15 +542,13 @@ export async function createOfficeLayout(
       character.sprite.visible = isOccupied
       character.sprite.eventMode = isOccupied ? 'static' : 'none'
       if (!isOccupied) {
+        entry.visualStatus = 'idle'
         entry.activity = 'idle'
         continue
       }
 
       const appearance = assignment ? assignment.appearance : defaultAppearance
       character.setSheet(assignment ? characterSheets[assignment.appearance] : defaultSheet)
-      entry.activity = assignment?.isRunning
-        ? getRoleWorkingActivity(assignment.roleId)
-        : 'idle'
 
       const roleLabel = assignment?.roleId === 'pm'
         ? `${assignment.roleLabel} (자동 계획)`
@@ -521,26 +566,8 @@ export async function createOfficeLayout(
       })
     }
 
-    activeDeveloperSeatId = assignments === null
-      ? defaultDeveloperSeatId
-      : [...assignments].find(([, assignment]) => assignment.roleId === 'developer')?.[0]
-    const badgeLayer = activeDeveloperSeatId && characters.get(activeDeveloperSeatId)?.seat.occupantLayer
-
-    if (badgeLayer) badgeLayer.addChild(badge)
-    else badge.removeFromParent()
-
-    // 실행 중 임대가 아직 좌석에 잡히기 전에도 Developer 작업 상태를 반영
-    if (activeDeveloperSeatId && currentDeveloperStatus === 'running') {
-      const devEntry = characters.get(activeDeveloperSeatId)
-      if (devEntry && devEntry.activity === 'idle') {
-        devEntry.activity = 'typing'
-      }
-    }
-
-    applyActivityFrames(Math.max(0, lastActivityTick))
-    syncTickerState()
+    recomputeSeatVisualStates()
     redrawSeatHighlights()
-    if (hoveredSeatId) emitSeatHover(hoveredSeatId)
 
     return seatOptions
   }
@@ -657,7 +684,7 @@ export async function createOfficeLayout(
     seatOptions: applySeatAssignments(null),
     applySeatAssignments,
     playMovementDemo,
-    setDeveloperStatus,
+    setRoleStatuses,
     setSelectedSeat,
   }
 }

@@ -1,6 +1,13 @@
-import { Assets, Container, Rectangle, Sprite, Texture } from 'pixi.js'
+import { Assets, Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js'
 
 import { OFFICE_UPPER_CENTER_SEAT_ID, type OfficeSeat } from './officeSeat'
+
+
+export interface OfficePcTextures {
+  frontOff: Texture
+  frontOn: readonly [Texture, Texture, Texture]
+  back: Texture
+}
 
 
 // 오피스에 배치할 15석 업무 가구와 회의 테이블 레이아웃 생성 (576 x 448 컴팩트 맵 기준)
@@ -10,7 +17,10 @@ export async function createFurnitureLayout() {
   const [
     deskFront,
     deskSide,
-    pcFront,
+    pcFrontOff,
+    pcFrontOn1,
+    pcFrontOn2,
+    pcFrontOn3,
     pcBack,
     chairFront,
     chairBack,
@@ -19,7 +29,10 @@ export async function createFurnitureLayout() {
   ] = await Promise.all([
     Assets.load<Texture>(`${base}furniture/DESK/DESK_FRONT.png`),
     Assets.load<Texture>(`${base}furniture/DESK/DESK_SIDE.png`),
+    Assets.load<Texture>(`${base}furniture/PC/PC_FRONT_OFF.png`),
     Assets.load<Texture>(`${base}furniture/PC/PC_FRONT_ON_1.png`),
+    Assets.load<Texture>(`${base}furniture/PC/PC_FRONT_ON_2.png`),
+    Assets.load<Texture>(`${base}furniture/PC/PC_FRONT_ON_3.png`),
     Assets.load<Texture>(`${base}furniture/PC/PC_BACK.png`),
     Assets.load<Texture>(`${base}furniture/WOODEN_CHAIR/WOODEN_CHAIR_FRONT.png`),
     Assets.load<Texture>(`${base}furniture/WOODEN_CHAIR/WOODEN_CHAIR_BACK.png`),
@@ -30,7 +43,10 @@ export async function createFurnitureLayout() {
   for (const texture of [
     deskFront,
     deskSide,
-    pcFront,
+    pcFrontOff,
+    pcFrontOn1,
+    pcFrontOn2,
+    pcFrontOn3,
     pcBack,
     chairFront,
     chairBack,
@@ -38,6 +54,12 @@ export async function createFurnitureLayout() {
     meetingChairSide,
   ]) {
     texture.source.scaleMode = 'nearest'
+  }
+
+  const pcTextures: OfficePcTextures = {
+    frontOff: pcFrontOff,
+    frontOn: [pcFrontOn1, pcFrontOn2, pcFrontOn3],
+    back: pcBack,
   }
 
   const furniture = new Container()
@@ -66,11 +88,17 @@ export async function createFurnitureLayout() {
     desk.height = height
     desk.position.set(x, y)
 
-    const pc = new Sprite(facing === 'up' ? pcFront : pcBack)
-    pc.position.set(
-      Math.round(centerX - pc.width / 2),
-      y,
-    )
+    const pc = new Sprite(facing === 'up' ? pcFrontOff : pcBack)
+    pc.position.set(Math.round(centerX - pc.width / 2), y)
+
+    // 뒤쪽을 보는 모니터(facing === 'down')의 실행 중 은은한 화면 반사광
+    let screenGlow: Graphics | null = null
+    if (facing === 'down') {
+      screenGlow = new Graphics({ eventMode: 'none' })
+      screenGlow.rect(pc.x + 2, pc.y + 6, 12, 3).fill({ color: 0x4ade80, alpha: 0.42 })
+      screenGlow.rect(pc.x + 4, pc.y + 5, 8, 1).fill({ color: 0x8fb5d0, alpha: 0.7 })
+      screenGlow.visible = false
+    }
 
     const chair = new Sprite(facing === 'up' ? chairBack : chairFront)
     chair.position.set(
@@ -86,10 +114,14 @@ export async function createFurnitureLayout() {
       label,
       facing,
       occupantLayer,
+      pcSprite: pc,
+      screenGlow,
     })
 
     if (facing === 'up') {
       parent.addChild(desk, pc, occupantLayer, chair)
+    } else if (screenGlow) {
+      parent.addChild(chair, occupantLayer, desk, screenGlow, pc)
     } else {
       parent.addChild(chair, occupantLayer, desk, pc)
     }
@@ -149,8 +181,7 @@ export async function createFurnitureLayout() {
       addCollision: false,
     })
 
-    // 마주 보는 2행 클러스터를 하나의 충돌 박스로 묶어 A* 경로 안정화
-    deskBounds.push(new Rectangle(x, 102, deskWidth, 58))
+    deskBounds.push(new Rectangle(x, 102, deskWidth, 46))
   }
 
   // 중앙 아래쪽 6석 (Developer 6석, 쇼룸 출입구 앞 통로 여유 확보)
@@ -193,7 +224,7 @@ export async function createFurnitureLayout() {
       addCollision: false,
     })
 
-    deskBounds.push(new Rectangle(x, 204, deskWidth, 58))
+    deskBounds.push(new Rectangle(x, 204, deskWidth, 46))
     deskBounds.push(new Rectangle(x, 296, deskWidth, deskHeight - 4))
   }
 
@@ -230,7 +261,7 @@ export async function createFurnitureLayout() {
       addCollision: false,
     })
 
-    deskBounds.push(new Rectangle(x, 294, projectDeskWidth, 58))
+    deskBounds.push(new Rectangle(x, 294, projectDeskWidth, 44))
   }
 
   // --------------------------------------------------------------------------
@@ -281,5 +312,5 @@ export async function createFurnitureLayout() {
   deskBounds.push(new Rectangle(456, 76, tableWidth + 16, 94))
 
   furniture.addChild(centralOffice, projectWorkstations, meetingArea)
-  return { container: furniture, seats, deskBounds }
+  return { container: furniture, seats, deskBounds, pcTextures }
 }

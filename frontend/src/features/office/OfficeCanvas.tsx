@@ -4,9 +4,18 @@ import { useEffect, useRef, useState } from 'react'
 import { bindOfficeViewport } from './bindOfficeViewport'
 import { createOfficeLayout, OFFICE_MAP_SIZE } from '../../engine/world/createOfficeLayout'
 import type { OfficeControls } from '../../engine/world/createOfficeLayout'
-import type { OfficeSeatHover } from '../../engine/world/officeSeat'
-import { Badge, Button } from '../../shared/ui'
+import type { OfficeSeatHover, OfficeSeatVisualStatus } from '../../engine/world/officeSeat'
+import { Badge, Button, type BadgeTone } from '../../shared/ui'
 import './OfficeCanvas.css'
+
+
+const seatStatusBadge: Record<OfficeSeatVisualStatus, { label: string; tone: BadgeTone; pulse: boolean }> = {
+  idle: { label: '대기', tone: 'neutral', pulse: false },
+  queued: { label: '대기열', tone: 'warning', pulse: false },
+  running: { label: '실행 중', tone: 'success', pulse: true },
+  waiting_approval: { label: '승인 대기', tone: 'warning', pulse: true },
+  failed: { label: '실패', tone: 'danger', pulse: false },
+}
 
 
 export function OfficeCanvas({
@@ -65,7 +74,7 @@ export function OfficeCanvas({
           seatOptions,
           applySeatAssignments,
           playMovementDemo,
-          setDeveloperStatus,
+          setRoleStatuses,
           setSelectedSeat,
         } = await createOfficeLayout(
           app.ticker,
@@ -102,9 +111,9 @@ export function OfficeCanvas({
           playMovementDemo: playMovementDemo && (() => {
             if (!disposed) playMovementDemo()
           }),
-          setDeveloperStatus: (status) => {
+          setRoleStatuses: (statuses) => {
             if (disposed) return
-            setDeveloperStatus(status)
+            setRoleStatuses(statuses)
             app.render()
           },
           setSelectedSeat: (seatId) => {
@@ -146,6 +155,7 @@ export function OfficeCanvas({
     ? Math.max(4, Math.min(92, hoveredSeat.yRatio * 100))
     : 50
   const placeBelow = hoveredSeat !== null && hoveredSeat.yRatio < 0.2
+  const hoverStatusInfo = hoveredSeat ? seatStatusBadge[hoveredSeat.status] : null
 
   return (
     <div className="office-canvas-wrapper">
@@ -164,7 +174,7 @@ export function OfficeCanvas({
       >
         <div className="office-canvas" ref={hostRef} aria-hidden="true" />
 
-        {hoveredSeat && (
+        {hoveredSeat && hoverStatusInfo && (
           <div
             className={`office-seat-tooltip${placeBelow ? ' office-seat-tooltip--below' : ''}`}
             style={{ left: `${clampedLeft}%`, top: `${clampedTop}%` }}
@@ -175,11 +185,11 @@ export function OfficeCanvas({
                 {hoveredSeat.roleLabel ?? '미배정 좌석'}
               </Badge>
               <Badge
-                tone={hoveredSeat.isRunning ? 'success' : 'neutral'}
+                tone={hoverStatusInfo.tone}
                 dot
-                pulse={hoveredSeat.isRunning}
+                pulse={hoverStatusInfo.pulse}
               >
-                {hoveredSeat.isRunning ? '실행 중' : '대기'}
+                {hoverStatusInfo.label}
               </Badge>
             </div>
             <span className="office-seat-tooltip-seat">{hoveredSeat.seatLabel}</span>

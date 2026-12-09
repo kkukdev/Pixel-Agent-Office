@@ -14,7 +14,7 @@ import { TaskDetailDialog } from './features/tasks/TaskDetailDialog'
 import { useTaskSummaryCounts } from './features/tasks/useTaskSummaryCounts'
 
 import type { OfficeControls, DeveloperSeatStatus } from './engine/world/createOfficeLayout'
-import type { OfficeSeatOption } from './engine/world/officeSeat'
+import type { OfficeSeatOption, OfficeSeatVisualStatus } from './engine/world/officeSeat'
 import { useTaskEvents } from './shared/api/useTaskEvents'
 
 
@@ -173,8 +173,21 @@ function App() {
   }
 
   useEffect(() => {
-    officeControls?.setDeveloperStatus(developerStatus)
-  }, [officeControls, developerStatus])
+    if (!officeControls) return
+
+    const statuses = new Map<string, OfficeSeatVisualStatus>()
+    if (isGitHubConnected && connectionStatus === 'connected') {
+      if (developerStatus === 'running') {
+        statuses.set('developer', 'running')
+      } else if ((taskSummary?.awaitingDecision ?? 0) > 0) {
+        statuses.set('developer', 'waiting_approval')
+      } else if (developerStatus === 'queued') {
+        statuses.set('developer', 'queued')
+      }
+    }
+
+    officeControls.setRoleStatuses(statuses)
+  }, [officeControls, isGitHubConnected, connectionStatus, developerStatus, taskSummary])
 
   useEffect(() => {
     officeControls?.setSelectedSeat(selectedSeatId)

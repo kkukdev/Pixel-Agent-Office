@@ -1,4 +1,4 @@
-import type { Container } from 'pixi.js'
+import type { Container, Graphics, Sprite } from 'pixi.js'
 
 
 export const OFFICE_UPPER_CENTER_SEAT_ID = 'office-upper-top-center'
@@ -7,6 +7,7 @@ export const OFFICE_CHARACTER_COUNT = 12
 
 export type OfficeFacing = 'up' | 'down' | 'left' | 'right'
 export type OfficeCharacterActivity = 'idle' | 'typing' | 'reading'
+export type OfficeSeatVisualStatus = 'idle' | 'queued' | 'running' | 'waiting_approval' | 'failed'
 
 export interface OfficeSeatOption {
   id: string
@@ -23,7 +24,7 @@ export interface OfficeSeatHover {
   seatLabel: string
   roleId: string | null
   roleLabel: string | null
-  isRunning: boolean
+  status: OfficeSeatVisualStatus
   xRatio: number
   yRatio: number
 }
@@ -43,6 +44,8 @@ export interface OfficeSeat {
   label: string
   facing: OfficeFacing
   occupantLayer: Container
+  pcSprite: Sprite
+  screenGlow: Graphics | null
 }
 
 
