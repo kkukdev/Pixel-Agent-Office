@@ -1,0 +1,115 @@
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pixel);
+  background: var(--status-neutral-bg);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.ui-badge--mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-badge--neutral {
+  border-color: var(--status-neutral-border);
+  background: var(--status-neutral-bg);
+  color: var(--brand-200);
+}
+
+.ui-badge--brand {
+  border-color: var(--border-default);
+  background: var(--accent-signature-soft);
+  color: var(--brand-100);
+}
+
+.ui-badge--creative {
+  border-color: rgb(108 159 165 / 55%);
+  background: var(--accent-creative-soft);
+  color: #cbe3e6;
+}
+
+.ui-badge--success {
+  border-color: var(--status-success-border);
+  background: var(--status-success-bg);
+  color: #bbf7d0;
+}
+
+.ui-badge--warning {
+  border-color: var(--status-warning-border);
+  background: var(--status-warning-bg);
+  color: #fde68a;
+}
+
+.ui-badge--danger {
+  border-color: var(--status-danger-border);
+  background: var(--status-danger-bg);
+  color: #fecaca;
+}
+
+/* Role Identity Badges */
+.ui-badge--role-pm {
+  border-color: rgb(192 132 252 / 48%);
+  background: rgb(192 132 252 / 14%);
+  color: #e9d5ff;
+}
+
+.ui-badge--role-developer {
+  border-color: rgb(143 181 208 / 50%);
+  background: var(--accent-primary-soft);
+  color: var(--brand-100);
+}
+
+.ui-badge--role-researcher {
+  border-color: rgb(108 159 165 / 55%);
+  background: var(--accent-creative-soft);
+  color: #d2eaed;
+}
+
+.ui-badge--role-planner {
+  border-color: rgb(147 168 232 / 48%);
+  background: rgb(147 168 232 / 14%);
+  color: #dbe4ff;
+}
+
+.ui-badge--role-qa {
+  border-color: rgb(242 166 90 / 48%);
+  background: rgb(242 166 90 / 14%);
+  color: #fde1c4;
+}
+
+.ui-badge--role-editor {
+  border-color: rgb(230 138 184 / 48%);
+  background: rgb(230 138 184 / 14%);
+  color: #fbd4e8;
+}
+
+.ui-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.ui-badge-dot--pulse {
+  animation: ui-badge-pulse 1.6s steps(2, end) infinite;
+}
+
+@keyframes ui-badge-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}

@@ -1,0 +1,60 @@
+.ui-empty-state {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-recessed);
+  text-align: center;
+}
+
+.ui-empty-state--compact {
+  padding: var(--space-4) var(--space-3);
+}
+
+.ui-empty-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pixel);
+  background: var(--bg-surface);
+  color: var(--accent-primary);
+  font-family: var(--font-pixel);
+  font-size: var(--text-sm);
+}
+
+.ui-empty-state-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.ui-empty-state-description {
+  max-width: 30rem;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.ui-empty-state-action {
+  margin-top: var(--space-1);
+}
+
+.ui-empty-state-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border-default);
+  border-top-color: var(--accent-primary);
+  border-radius: var(--radius-pixel);
+  animation: ui-empty-spin 0.9s steps(4, end) infinite;
+}
+
+@keyframes ui-empty-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
