@@ -52,7 +52,7 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
   const [
     rugPattern,
     deskFront,
-    pcFrontOn,
+    pcBack,
     cushionedChairFront,
     doubleBookshelf,
     bookshelf,
@@ -87,7 +87,7 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
   ] = await Promise.all([
     Assets.load<Texture>(`${base}floors/floor_0.png`),
     Assets.load<Texture>(`${base}furniture/DESK/DESK_FRONT.png`),
-    Assets.load<Texture>(`${base}furniture/PC/PC_FRONT_ON_1.png`),
+    Assets.load<Texture>(`${base}furniture/PC/PC_BACK.png`),
     Assets.load<Texture>(`${base}furniture/CUSHIONED_CHAIR/CUSHIONED_CHAIR_FRONT.png`),
     Assets.load<Texture>(`${base}furniture/DOUBLE_BOOKSHELF/DOUBLE_BOOKSHELF.png`),
     Assets.load<Texture>(`${base}furniture/BOOKSHELF/BOOKSHELF.png`),
@@ -124,7 +124,7 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
   for (const texture of [
     rugPattern,
     deskFront,
-    pcFrontOn,
+    pcBack,
     cushionedChairFront,
     doubleBookshelf,
     bookshelf,
@@ -242,16 +242,16 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
     collision: new Rectangle(56, 32, 32, 20),
   })
 
-  // 대표 업무 책상 세트
+  // 대표 업무 책상 세트 (책상 상판 y: 92..103, x: 42..89)
   placeSprite(floorProps, cushionedChairFront, 58, 76)
-  placeSprite(floorProps, deskFront, 40, 88, {
+  placeSprite(floorProps, deskFront, 40, 80, {
     width: 52,
     height: 34,
     collision: new Rectangle(40, 92, 52, 28),
   })
-  placeSprite(floorProps, pcFrontOn, 58, 78)
-  placeSprite(floorProps, deskPapers, 42, 95)
-  placeSprite(floorProps, coffee, 76, 94)
+  placeSprite(floorProps, pcBack, 58, 80)
+  placeSprite(floorProps, deskPapers, 42, 89)
+  placeSprite(floorProps, coffee, 69, 94)
   placeSprite(floorProps, bin, 94, 102)
 
   // 대표실 하단 응접 코너
@@ -292,8 +292,8 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
   placeSprite(floorProps, bin, 118, 414)
 
   // 프로젝트실 책상 위 소품 (좌/우 빈 코너)
-  placeSprite(floorProps, deskPapers, 36, 298)
-  placeSprite(floorProps, deskMug, 124, 316)
+  placeSprite(floorProps, deskPapers, 36, 300)
+  placeSprite(floorProps, deskMug, 124, 317)
 
   // --------------------------------------------------------------------------
   // 4. 중앙 업무 공간 벽면·창문·책상 소품 (x: 160..416, y: 28..356)
@@ -328,12 +328,12 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
   // 중앙 업무 책상 소품 (모니터·캐릭터를 가리지 않는 양쪽 코너)
   placeSprite(floorProps, deskPapers, 263, 52) // PM 좌측 코너
   placeSprite(floorProps, deskMug, 298, 52)    // PM 우측 코너
-  placeSprite(floorProps, deskPapers, 214, 106)
-  placeSprite(floorProps, deskMug, 346, 124)
-  placeSprite(floorProps, deskMug, 248, 208)
+  placeSprite(floorProps, deskPapers, 214, 109)
+  placeSprite(floorProps, deskMug, 346, 126)
+  placeSprite(floorProps, deskMug, 248, 212)
   placeSprite(floorProps, deskPapers, 312, 226)
-  placeSprite(floorProps, deskPapers, 214, 300)
-  placeSprite(floorProps, deskMug, 346, 300)
+  placeSprite(floorProps, deskPapers, 214, 303)
+  placeSprite(floorProps, deskMug, 346, 304)
 
   // --------------------------------------------------------------------------
   // 5. 회의실 (x: 416..560, y: 28..232 / 출입구 x 416, y 182..218)
@@ -360,8 +360,8 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
   // --------------------------------------------------------------------------
   // 6. 탕비실 (x: 416..560, y: 232..436 / 출입구 x 416, y 244..280)
   // --------------------------------------------------------------------------
-  placeSprite(wallDecor, smallPainting2, 464, 212)
-  placeSprite(wallDecor, clock, 520, 216)
+  placeSprite(wallDecor, smallPainting2, 464, 206)
+  placeSprite(wallDecor, clock, 520, 210)
 
   // 정수기 + 싱크대·에스프레소 카운터 + 휴지통
   placeSprite(floorProps, waterCooler, 444, 228, {
