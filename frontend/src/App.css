@@ -103,4 +103,8 @@ label[for='office-seat'],
   .pixel-agent-office {
     padding: var(--space-3);
   }
+
+  .app-shell--with-bottom-nav .pixel-agent-office {
+    padding-bottom: calc(5.25rem + env(safe-area-inset-bottom));
+  }
 }

@@ -1,8 +1,9 @@
 import './App.css'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 
 import { AppHeader, type AppSection } from './app/AppHeader'
+import { MobileBottomNav, type MobileNavTab } from './app/MobileBottomNav'
 import { SectionView } from './app/SectionView'
 import { SystemStatusBanners } from './app/SystemStatusBanners'
 import { WorkspaceView, type DeveloperWorkload, type MobileView } from './app/WorkspaceView'
@@ -72,9 +73,18 @@ function App() {
     setOpenTask({ taskId, trigger })
   }
 
-  function selectMobileView(view: MobileView) {
-    if (view === mobileView) return
-    setMobileView(view)
+  function handleMobileTabSelect(tab: MobileNavTab) {
+    if (tab === 'office') {
+      setActiveSection('workspace')
+      setMobileView('office')
+    } else if (tab === 'tasks') {
+      setActiveSection('workspace')
+      setMobileView('dashboard')
+    } else if (tab === 'schedules') {
+      setActiveSection('schedules')
+    } else {
+      setActiveSection('models')
+    }
     window.scrollTo(0, 0)
   }
 
@@ -172,9 +182,7 @@ function App() {
     else developerStatus = 'idle'
   }
 
-  useEffect(() => {
-    if (!officeControls) return
-
+  const roleStatuses = useMemo(() => {
     const statuses = new Map<string, OfficeSeatVisualStatus>()
     if (isGitHubConnected && connectionStatus === 'connected') {
       if (developerStatus === 'running') {
@@ -187,16 +195,31 @@ function App() {
         statuses.set(roleId, 'waiting_approval')
       }
     }
+    return statuses
+  }, [isGitHubConnected, connectionStatus, developerStatus, taskSummary])
 
-    officeControls.setRoleStatuses(statuses)
-  }, [officeControls, isGitHubConnected, connectionStatus, developerStatus, taskSummary])
+  useEffect(() => {
+    officeControls?.setRoleStatuses(roleStatuses)
+  }, [officeControls, roleStatuses])
 
   useEffect(() => {
     officeControls?.setSelectedSeat(selectedSeatId)
   }, [officeControls, selectedSeatId])
 
+  const selectedSeatStatus: OfficeSeatVisualStatus = selectedSeat?.roleId
+    ? (roleStatuses.get(selectedSeat.roleId) ?? (selectedSeat.isRunning ? 'running' : 'idle'))
+    : 'idle'
+
+  const activeMobileTab: MobileNavTab = activeSection === 'schedules'
+    ? 'schedules'
+    : activeSection === 'models'
+      ? 'models'
+      : mobileView === 'dashboard'
+        ? 'tasks'
+        : 'office'
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell${isGitHubConnected ? ' app-shell--with-bottom-nav' : ''}`}>
       <AppHeader
         activeSection={activeSection}
         onSelectSection={setActiveSection}
@@ -227,10 +250,10 @@ function App() {
           authStatus={authStatus}
           onAuthRetry={handleAuthRetry}
           mobileView={mobileView}
-          onSelectMobileView={selectMobileView}
           seatOptions={seatOptions}
           selectedSeatId={selectedSeatId}
           selectedSeat={selectedSeat}
+          selectedSeatStatus={selectedSeatStatus}
           onSeatSelect={setSelectedSeatId}
           officeControls={officeControls}
           onOfficeReady={setOfficeControls}
@@ -240,6 +263,7 @@ function App() {
           onShowTask={showTask}
           onCommandRegistered={showRegisteredTask}
           onShowSeatCommand={showSeatCommand}
+          onJumpToApprovals={jumpToApprovals}
           taskCommandHeadingRef={taskCommandHeadingRef}
           taskListHeadingRef={taskListHeadingRef}
         />
@@ -265,6 +289,15 @@ function App() {
           </SectionView>
         )}
       </main>
+
+      {isGitHubConnected && (
+        <MobileBottomNav
+          activeTab={activeMobileTab}
+          approvalCount={taskSummary?.awaitingDecision ?? 0}
+          runningCount={taskSummary?.running ?? 0}
+          onSelectTab={handleMobileTabSelect}
+        />
+      )}
 
       {isGitHubConnected && openTask && (
         <TaskDetailDialog

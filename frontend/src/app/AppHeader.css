@@ -143,8 +143,7 @@
   }
 
   .app-header-nav {
-    width: 100%;
-    overflow-x: auto;
+    display: none;
   }
 
   .app-header-right {

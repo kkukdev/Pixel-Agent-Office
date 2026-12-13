@@ -1,9 +1,14 @@
 import { useCallback, useState, type RefObject } from 'react'
 
 import type { DeveloperSeatStatus, OfficeControls } from '../engine/world/createOfficeLayout'
-import { OFFICE_UPPER_CENTER_SEAT_ID, type OfficeSeatOption } from '../engine/world/officeSeat'
+import {
+  OFFICE_UPPER_CENTER_SEAT_ID,
+  type OfficeSeatOption,
+  type OfficeSeatVisualStatus,
+} from '../engine/world/officeSeat'
 import type { AccountAuthStatus } from '../features/auth/GitHubAccount'
 import { OnboardingCard } from '../features/auth/OnboardingCard'
+import { MobileSeatSheet } from '../features/office/MobileSeatSheet'
 import { OfficeCanvas } from '../features/office/OfficeCanvas'
 import { TaskDispatchPanel, type DispatchTab } from '../features/tasks/TaskDispatchPanel'
 import { TaskList } from '../features/tasks/TaskList'
@@ -24,10 +29,10 @@ interface WorkspaceViewProps {
   authStatus: AccountAuthStatus
   onAuthRetry: () => void
   mobileView: MobileView
-  onSelectMobileView: (view: MobileView) => void
   seatOptions: OfficeSeatOption[]
   selectedSeatId: string | null
   selectedSeat: OfficeSeatOption | undefined
+  selectedSeatStatus: OfficeSeatVisualStatus
   onSeatSelect: (seatId: string | null) => void
   officeControls: OfficeControls | null
   onOfficeReady: (controls: OfficeControls) => void
@@ -37,6 +42,7 @@ interface WorkspaceViewProps {
   onShowTask: (taskId: string, trigger: HTMLElement) => void
   onCommandRegistered: (taskId: string) => void
   onShowSeatCommand: () => void
+  onJumpToApprovals: () => void
   taskCommandHeadingRef: RefObject<HTMLHeadingElement | null>
   taskListHeadingRef: RefObject<HTMLHeadingElement | null>
 }
@@ -56,10 +62,10 @@ export function WorkspaceView({
   authStatus,
   onAuthRetry,
   mobileView,
-  onSelectMobileView,
   seatOptions,
   selectedSeatId,
   selectedSeat,
+  selectedSeatStatus,
   onSeatSelect,
   officeControls,
   onOfficeReady,
@@ -69,14 +75,17 @@ export function WorkspaceView({
   onShowTask,
   onCommandRegistered,
   onShowSeatCommand,
+  onJumpToApprovals,
   taskCommandHeadingRef,
   taskListHeadingRef,
 }: WorkspaceViewProps) {
   const [dispatchTab, setDispatchTab] = useState<DispatchTab>('command')
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false)
 
   const handleCanvasSeatSelect = useCallback((seatId: string) => {
     onSeatSelect(seatId)
     setDispatchTab('command')
+    setMobileSheetOpen(true)
   }, [onSeatSelect])
 
   const developerStatusText = developerStatus !== 'unknown' && developerWorkload
@@ -85,27 +94,6 @@ export function WorkspaceView({
 
   return (
     <div hidden={hidden}>
-      {isConnected && (
-        <div className="workspace-view-switch" role="group" aria-label="모바일 화면">
-          <button
-            type="button"
-            aria-controls="office-view"
-            aria-pressed={mobileView === 'office'}
-            onClick={() => onSelectMobileView('office')}
-          >
-            오피스
-          </button>
-          <button
-            type="button"
-            aria-controls="task-dashboard"
-            aria-pressed={mobileView === 'dashboard'}
-            onClick={() => onSelectMobileView('dashboard')}
-          >
-            작업 대시보드
-          </button>
-        </div>
-      )}
-
       <div
         className={`workspace-grid${isConnected ? '' : ' workspace-grid--onboarding'}`}
         data-mobile-view={isConnected ? mobileView : 'all'}
@@ -139,7 +127,7 @@ export function WorkspaceView({
 
           <div className="workspace-stage-footer">
             <span className="workspace-stage-hint">
-              좌석 클릭으로 담당자 선택 · 휠/핀치 또는 우측 하단 HUD로 확대·이동
+              좌석 클릭·탭으로 담당자 선택 · 휠/핀치 또는 우측 하단 HUD로 확대·이동
             </span>
             <div className="workspace-stage-actions">
               <Button
@@ -153,19 +141,6 @@ export function WorkspaceView({
               >
                 이동 시연
               </Button>
-              {isConnected && selectedSeat?.roleId && (
-                <Button
-                  className="workspace-mobile-shortcut"
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    setDispatchTab('command')
-                    onShowSeatCommand()
-                  }}
-                >
-                  {selectedSeat.label}에 작업 지시
-                </Button>
-              )}
             </div>
           </div>
         </Panel>
@@ -201,6 +176,23 @@ export function WorkspaceView({
           <OnboardingCard authStatus={authStatus} onRetryCheck={onAuthRetry} />
         )}
       </div>
+
+      {!hidden && isConnected && mobileView === 'office' && mobileSheetOpen && selectedSeat && (
+        <MobileSeatSheet
+          seat={selectedSeat}
+          seatStatus={selectedSeatStatus}
+          onDispatchCommand={() => {
+            setDispatchTab('command')
+            setMobileSheetOpen(false)
+            onShowSeatCommand()
+          }}
+          onOpenApprovals={() => {
+            setMobileSheetOpen(false)
+            onJumpToApprovals()
+          }}
+          onDismiss={() => setMobileSheetOpen(false)}
+        />
+      )}
     </div>
   )
 }
