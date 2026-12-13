@@ -1,0 +1,51 @@
+/* ==========================================================================
+ * Pixel Agent Office — Pixel Studio Theme Utilities
+ * Shared visual primitives for 16-bit beveled panels, pixel titles, a11y.
+ * ========================================================================== */
+
+.pixel-frame {
+  border: var(--border-width-pixel) solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  box-shadow: var(--bevel-inset), var(--shadow-pixel-md);
+}
+
+.pixel-frame-subtle {
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-recessed);
+}
+
+.pixel-title {
+  font-family: var(--font-pixel);
+  letter-spacing: 0.04em;
+  line-height: var(--leading-tight);
+}
+
+.pixel-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pixel-art {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.pixel-divider {
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  margin: var(--space-3) 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

@@ -38,7 +38,7 @@ class AgentSeat(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     seat_id: str
-    appearance: int = Field(ge=0, le=5)
+    appearance: int = Field(ge=0, le=11)
 
 
 class AgentRole(BaseModel):

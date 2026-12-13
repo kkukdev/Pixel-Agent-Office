@@ -1,7 +1,8 @@
-from typing import Annotated, Literal
+from collections.abc import AsyncIterator, Mapping
+from datetime import datetime, timezone
+from typing import Annotated, Any, Literal
 from uuid import UUID
 from asyncio import sleep
-from collections.abc import AsyncIterator
 
 import httpx2
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -101,10 +102,85 @@ class CommandRequest(BaseModel):
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
 
 
+TaskKind = Literal["review", "command", "research", "task"]
+SUMMARY_MAX_LENGTH = 120
+
+
+def _format_utc_iso(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if "T" in stripped:
+            return stripped if stripped.endswith("Z") or "+" in stripped else f"{stripped}Z"
+        return f"{stripped.replace(' ', 'T', 1)}Z"
+    return None
+
+
+def _summarize_instruction(instruction: str | None) -> str | None:
+    if not instruction:
+        return None
+    first_line = next((line.strip() for line in instruction.splitlines() if line.strip()), "")
+    collapsed = " ".join(first_line.split())
+    if not collapsed:
+        return None
+    if len(collapsed) <= SUMMARY_MAX_LENGTH:
+        return collapsed
+    return f"{collapsed[: SUMMARY_MAX_LENGTH - 1]}…"
+
+
+def _extract_task_summary_fields(row: Mapping[str, Any]) -> dict[str, Any]:
+    pull_number = row.get("review_pull_number")
+    schedule_id = row.get("research_schedule_id")
+    command_role_id = row.get("command_role_id")
+    command_instruction = row.get("command_instruction")
+
+    if pull_number is not None:
+        task_kind: TaskKind = "review"
+        role_id = command_role_id or "developer"
+        summary = f"PR #{pull_number} 리뷰"
+    elif schedule_id is not None:
+        task_kind = "research"
+        role_id = command_role_id or "researcher"
+        summary = _summarize_instruction(command_instruction) or "정기 리서치"
+    elif command_role_id is not None:
+        task_kind = "command"
+        role_id = command_role_id
+        summary = _summarize_instruction(command_instruction)
+    else:
+        task_kind = "task"
+        role_id = None
+        summary = None
+
+    return {
+        "task_kind": task_kind,
+        "role_id": role_id,
+        "summary": summary,
+        "pull_number": pull_number,
+        "permission_mode": row.get("permission_mode"),
+        "created_at": _format_utc_iso(row.get("created_at")),
+    }
+
+
 class TaskSummary(BaseModel):
     task_id: UUID
     target_repo_id: int | None
     status: str
+    task_kind: TaskKind = "task"
+    role_id: str | None = None
+    summary: str | None = None
+    pull_number: int | None = None
+    permission_mode: PermissionMode | None = None
+    created_at: str | None = None
+
+
+def _task_summary_from_row(row: Mapping[str, Any]) -> TaskSummary:
+    return TaskSummary.model_validate({**row, **_extract_task_summary_fields(row)})
 
 
 class PendingPermissionRequest(BaseModel):
@@ -255,7 +331,7 @@ async def stream_task_events(
                 id=str(cursor),
                 data={
                     "tasks": [
-                        TaskSummary.model_validate(task).model_dump(mode="json")
+                        _task_summary_from_row(task).model_dump(mode="json")
                         for task in tasks
                     ],
                 },
@@ -298,7 +374,7 @@ def read_tasks(
     - 결과 마크다운은 작업 상세 조회에서 확인 가능
     """
     return [
-        TaskSummary.model_validate(task)
+        _task_summary_from_row(task)
         for task in list_tasks(limit=limit, offset=offset)
     ]
 
@@ -321,7 +397,7 @@ def read_task(task_id: UUID) -> TaskDetail:
     if task is None:
         raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
 
-    detail = TaskDetail.model_validate(task)
+    detail = TaskDetail.model_validate({**task, **_extract_task_summary_fields(task)})
     if task["review_publish_mode"] is not None:
         detail.review_publication = ReviewPublication(
             mode=task["review_publish_mode"],

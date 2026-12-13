@@ -28,7 +28,7 @@ class OpenAIProvider:
     def list_models(self, *, api_key: str) -> list[str]:
         """연결된 OpenAI 프로젝트에서 조회한 모델 ID를 반환한다."""
         try:
-            response = httpx2.get(MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout=10)
+            response = httpx2.get(MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout=30)
         except httpx2.RequestError:
             raise LLMProviderError("catalog_unavailable", "OpenAI 모델 목록을 불러오지 못했습니다.") from None
         _check_status(response.status_code)

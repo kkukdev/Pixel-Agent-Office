@@ -1,0 +1,23 @@
+.task-dispatch-body {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.task-dispatch-pane {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.task-dispatch-review-intro {
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-recessed);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.task-dispatch-pane .task-command-form,
+.task-dispatch-pane .review-target-picker {
+  margin-top: 0;
+}

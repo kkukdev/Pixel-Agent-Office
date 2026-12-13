@@ -528,7 +528,9 @@ def get_task(task_id: str) -> RowMapping | None:
         return connection.execute(
             text("""
                 SELECT t.task_id, t.parent_task_id, t.target_repo_id, t.status, t.priority, t.permission_mode,
-                       t.result_markdown, t.error_code,
+                       t.created_at, t.result_markdown, t.error_code,
+                       review.pull_number AS review_pull_number,
+                       schedule_run.schedule_id AS research_schedule_id,
                        publication.mode AS review_publish_mode,
                        publication.github_url AS github_review_url,
                        publication.error_code AS review_publication_error,
@@ -548,6 +550,8 @@ def get_task(task_id: str) -> RowMapping | None:
                        change.status AS change_status,
                        change.follow_up AS change_follow_up
                 FROM tasks AS t
+                LEFT JOIN github_review_runs AS review ON review.task_id = t.task_id
+                LEFT JOIN research_schedule_runs AS schedule_run ON schedule_run.task_id = t.task_id
                 LEFT JOIN github_review_publications AS publication ON publication.task_id = t.task_id
                 LEFT JOIN task_commands AS command ON command.task_id = t.task_id
                 LEFT JOIN permission_requests AS pending
@@ -604,9 +608,20 @@ def update_queued_task_priority(
 def _list_tasks(connection: Connection, limit: int, offset: int) -> Sequence[RowMapping]:
     return connection.execute(
         text("""
-            SELECT task_id, target_repo_id, status
-            FROM tasks
-            ORDER BY created_at DESC, task_id DESC
+            SELECT t.task_id,
+                   t.target_repo_id,
+                   t.status,
+                   t.permission_mode,
+                   t.created_at,
+                   command.role_id AS command_role_id,
+                   command.instruction AS command_instruction,
+                   review.pull_number AS review_pull_number,
+                   schedule_run.schedule_id AS research_schedule_id
+            FROM tasks AS t
+            LEFT JOIN task_commands AS command ON command.task_id = t.task_id
+            LEFT JOIN github_review_runs AS review ON review.task_id = t.task_id
+            LEFT JOIN research_schedule_runs AS schedule_run ON schedule_run.task_id = t.task_id
+            ORDER BY t.created_at DESC, t.task_id DESC
             LIMIT :limit OFFSET :offset
         """),
         {

@@ -1,0 +1,27 @@
+# Pixel Agent Office — UI/UX 개편 회귀 검증 보고서
+
+## 1. 자동 검증 실행 결과
+
+| 검증 항목 | 명령어 | 결과 |
+|---|---|---|
+| 프런트엔드 정적 린트 | `pnpm --dir frontend run lint` (`oxlint`) | 통과 (51 files, 0 warnings, 0 errors) |
+| 프런트엔드 타입 검사 및 번들 빌드 | `pnpm --dir frontend run build` (`tsc -b && vite build`) | 통과 |
+| 백엔드·에셋·좌석 동기화 회귀 테스트 | `uv run --directory backend python -m unittest discover -s tests -v` | 통과 (6/6 tests) |
+
+## 2. 주요 시나리오 및 인수 기준(AT) 점검 결과
+
+| 시나리오 | 관련 기준 | 검증 내용 | 상태 |
+|---|---|---|---|
+| 로그인 / 온보딩 | AT-01 | 미인증 상태에서 오피스 미리보기 + GitHub 연결 온보딩 카드 표시, 인증 실패 시 재시도 및 로그아웃 후 상태 초기화 확인 | 확인 완료 |
+| 픽셀 오피스 15석·에셋·상태 동기화 | AT-09 | 백엔드 `OFFICE_SEAT_IDS` 15석과 `createFurnitureLayout.ts` 15석 ID 1:1 일치, 12종 캐릭터(`char_0~11.png`) 및 커스텀 16px 소품/말풍선 61개 에셋 존재, SSE `running`/`queued`/`waiting_approval` 상태가 모니터·애니메이션·말풍선에 동기화됨 | 확인 완료 |
+| 좌석 선택 → 명령 / PR 리뷰 접수 | AT-04, AT-10 | 캔버스 좌석 클릭 ↔ 선택 에이전트 컨텍스트 카드 양방향 동기화, `[에이전트 명령]` / `[GitHub PR 리뷰]` 탭 분리, A/B/C 권한 모드 설명형 선택기, PR 연속 접수 후 입력 초기화 확인 | 확인 완료 |
+| 승인·요구사항 변경안 결정 UI | AT-06 | `ReviewPermissionPanel`·`ReviewChangePanel` 앰버 강조 결정 카드, 전·후 비교 2열 레이아웃, 승인(`success`)/거절(`danger`)/후속 선택 3종 위계 분리, 409/401 오류 피드백 확인 | 확인 완료 |
+| 작업 결과 마크다운 / 원문 전환 & XSS 방어 | AT-14 | `react-markdown` + `remark-gfm` 읽기 모드 및 `[읽기 모드 \| 원문 보기]` 전환·원문 복사 확인, `rehype-raw`/`dangerouslySetInnerHTML` 미사용 및 `javascript:`·프로토콜 상대(`//`) URL 차단 보강 | 확인 완료 |
+| SSE 재연결 재동기화 | AT-07, AT-09 | `useTaskEvents` `onopen` 시 `eventRevision` 자동 갱신으로 좌석 배정, Developer 상태, 작업 요약 카운트, 작업 목록, 열려 있는 상세 모달·PM 타임라인·리서치 회차 일괄 재동기화 확인 | 확인 완료 |
+| 정기 리서치 & 모델 설정 | AT-03, AT-11 | 예약 등록 폼(`시작` vs `전달 목표` 실시간 미리보기)과 등록 목록 2열 분리, 전달 상태 배지·시도 이력 타임라인, `ModelSettings` 공급자 키 카드·역할별 주/예비 모델 및 4지표 동시 실행 한도 요약 확인, `window.confirm` 전면 제거(`ConfirmDialog` 통일) | 확인 완료 |
+| 모바일 핀치 줌·화면 전환·접근성 | AT-10 | `< 48rem` 고정 하단 4탭 내비게이션(`MobileBottomNav`), 캐릭터 탭 시 `MobileSeatSheet` 퀵 액션, `touch-action` 및 `text-size-adjust` 기반 캔버스 줌/UI 텍스트 분리, 44px 이상 터치 타겟, `--text-subtle` WCAG AA(>= 4.67:1) 보정, 스킵 링크·`Escape` 닫기·`aria-live` 확인 | 확인 완료 |
+
+## 3. 회귀 검증 중 발견 및 반영한 수정 사항
+
+1. **`TaskResultViewer.tsx` 프로토콜 상대 URL(`//...`) 차단 보강**: `sanitizeUrl`에서 `/`로 시작하는 상대 경로 허용 시 `//evil.example` 형태의 프로토콜 상대 외부 이동이 통과할 수 있던 엣지 케이스를 `!trimmed.startsWith('//')` 조건으로 차단했습니다.
+2. **자동 회귀 테스트 추가 (`backend/tests/test_ui_ux_regression.py`)**: 15석 좌석 ID 일치, `config/agents.example.yaml` 12종 외형 검증, 참조 PNG 에셋 전수 확인, `TaskSummary` 4종 유형 추출, 프런트엔드 보안·다이얼로그 위생(`window.confirm`/`dangerouslySetInnerHTML`/`rehype-raw` 금지)을 반복 검증할 수 있게 구성했습니다.

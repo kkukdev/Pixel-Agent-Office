@@ -1,0 +1,22 @@
+.pixel-avatar {
+  display: inline-block;
+  width: 3rem;
+  height: 3rem;
+  border: var(--border-width-pixel) solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface-recessed);
+  background-repeat: no-repeat;
+  background-size: 336px 288px;
+  background-position: -48px -2px;
+  box-shadow: var(--bevel-inset), var(--shadow-pixel-sm);
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  flex-shrink: 0;
+}
+
+.pixel-avatar--sm {
+  width: 2.25rem;
+  height: 2.25rem;
+  background-size: 252px 216px;
+  background-position: -36px -1px;
+}

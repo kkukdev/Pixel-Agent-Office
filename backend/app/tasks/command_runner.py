@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from app.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
 from app.database import engine
 from app.integrations.llm import ChatMessage, LLMProviderError
-from app.integrations.llm_providers import complete_model_text
+from app.integrations.llm_providers import complete_model_text, resolve_llm_timeout_seconds
 from app.operational_log import log_event
 from app.provider_settings import ModelReference, resolve_role_models
 from app.tasks.command_repository import (
@@ -19,13 +19,36 @@ from app.tasks.plan_repository import TaskPlanRequest, advance_task_plan, attach
 from app.tasks.research_retry_repository import finish_research_attempt
 from app.tasks.research_scheduler import enqueue_due_research_runs
 from app.tasks.scheduler_settings import load_scheduler_settings
-from app.tasks.task_leases import TaskLeaseLostError, finish_task_lease
+from app.tasks.task_leases import (
+    TASK_LEASE_SECONDS,
+    TaskLeaseLostError,
+    extend_task_lease,
+    finish_task_lease,
+)
 
 
-PM_PLAN_TIMEOUT_SECONDS = 60.0
+PM_PLAN_TIMEOUT_SECONDS = 300.0
+COMMAND_TIMEOUT_SECONDS = 300.0
+COMMAND_LEASE_RESULT_BUFFER_SECONDS = 120
 
 
-def _generate_plan(instruction: str, roles: list[AgentRole], model: ModelReference, *, task_id: str) -> TaskPlanRequest:
+def _ensure_command_lease(task_id: str, lease_token: str, timeout_seconds: float) -> None:
+    if timeout_seconds >= TASK_LEASE_SECONDS:
+        extend_task_lease(
+            task_id,
+            lease_token=lease_token,
+            minimum_seconds=int(timeout_seconds) + COMMAND_LEASE_RESULT_BUFFER_SECONDS,
+        )
+
+
+def _generate_plan(
+    instruction: str,
+    roles: list[AgentRole],
+    model: ModelReference,
+    *,
+    task_id: str,
+    lease_token: str,
+) -> TaskPlanRequest:
     """PM의 텍스트 응답을 검증된 하위 작업 계획으로 변환한다."""
     available_roles = {
         role.role_id: role.label
@@ -34,6 +57,9 @@ def _generate_plan(instruction: str, roles: list[AgentRole], model: ModelReferen
     }
     if not available_roles:
         raise LLMProviderError("no_plan_roles", "PM이 하위 작업을 맡길 수 있는 역할이 없습니다.")
+
+    timeout_seconds = resolve_llm_timeout_seconds(model.provider, default=PM_PLAN_TIMEOUT_SECONDS)
+    _ensure_command_lease(task_id, lease_token, timeout_seconds)
 
     response = complete_model_text(
         model.provider, model.model_id,
@@ -55,7 +81,7 @@ def _generate_plan(instruction: str, roles: list[AgentRole], model: ModelReferen
                 "content": dumps({"instruction": instruction, "available_roles": available_roles}, ensure_ascii=False),
             },
         ],
-        max_tokens=4096, direct=True, timeout_seconds=PM_PLAN_TIMEOUT_SECONDS, task_id=task_id,
+        max_tokens=4096, direct=True, timeout_seconds=timeout_seconds, task_id=task_id,
     )
     # 코드 블록으로 감싼 JSON도 본문만 꺼내 동일한 계획 검증을 거친다.
     opening, _, contents = response.partition("\n")
@@ -120,7 +146,8 @@ def run_next_command_task(
     try:
         if task.routing_mode == "orchestrated":
             plan = model_runner.run(lambda selected: _generate_plan(
-                task.instruction, agents.roles, selected, task_id=task.task_id,
+                task.instruction, agents.roles, selected,
+                task_id=task.task_id, lease_token=task.lease_token,
             ))
         else:
             content = task.instruction
@@ -141,9 +168,18 @@ def run_next_command_task(
                 },
                 {"role": "user", "content": content},
             ]
-            result = model_runner.run(lambda selected: complete_model_text(
-                selected.provider, selected.model_id, messages, max_tokens=2048, task_id=task.task_id,
-            ))
+
+            def run_direct_command(selected: ModelReference) -> str:
+                timeout_seconds = resolve_llm_timeout_seconds(
+                    selected.provider, default=COMMAND_TIMEOUT_SECONDS
+                )
+                _ensure_command_lease(task.task_id, task.lease_token, timeout_seconds)
+                return complete_model_text(
+                    selected.provider, selected.model_id, messages,
+                    max_tokens=2048, timeout_seconds=timeout_seconds, task_id=task.task_id,
+                )
+
+            result = model_runner.run(run_direct_command)
     except LLMProviderError as error:
         error_code = error.code
         retryable = error.retryable

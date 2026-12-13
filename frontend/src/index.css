@@ -1,14 +1,9 @@
-:root {
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
-  color: #e8eef7;
-  background: #111827;
-}
+/* ==========================================================================
+ * Pixel Agent Office — Global Stylesheet Entry
+ * Load order: design tokens -> base reset -> native controls -> pixel theme
+ * ========================================================================== */
 
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin:0;
-}
+@import './styles/tokens.css';
+@import './styles/base.css';
+@import './styles/controls.css';
+@import './styles/pixel-theme.css';
