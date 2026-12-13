@@ -98,6 +98,13 @@ export function TaskDetailDialog({
           >
             {copyState === 'copied' ? 'ID 복사됨' : copyState === 'error' ? '복사 실패' : 'ID 복사'}
           </Button>
+          <span className="sr-only" role="status" aria-live="polite">
+            {copyState === 'copied'
+              ? '작업 ID를 클립보드에 복사했습니다.'
+              : copyState === 'error'
+                ? '작업 ID를 복사하지 못했습니다.'
+                : ''}
+          </span>
         </div>
         <div className="task-detail-dialog-actions">
           <Button variant="secondary" size="sm" onClick={onDismiss}>

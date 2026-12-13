@@ -9,6 +9,7 @@
   border-radius: var(--radius-pixel);
   background: var(--bg-canvas);
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .office-canvas-stage > .office-canvas {
@@ -62,11 +63,14 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  max-width: calc(100% - var(--space-2));
   padding: 3px;
   border: var(--border-width-pixel) solid var(--border-default);
   border-radius: var(--radius-sm);
   background: var(--bg-overlay);
   box-shadow: var(--bevel-inset), var(--shadow-pixel-sm);
+  touch-action: manipulation;
+  overflow-x: auto;
 }
 
 .office-hud-btn {
@@ -192,12 +196,13 @@
   }
 
   .office-hud-btn {
-    min-width: 2.25rem;
-    min-height: 2.25rem;
-    font-size: var(--text-xs);
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 0.5rem;
+    font-size: var(--text-sm);
   }
 
   .office-legend-popover {
-    bottom: 3.5rem;
+    bottom: 4.125rem;
   }
 }

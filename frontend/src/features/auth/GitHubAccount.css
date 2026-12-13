@@ -57,3 +57,11 @@
   font-size: var(--text-xs);
   color: var(--status-danger);
 }
+
+@media (width < 48rem) {
+  .github-account-login {
+    min-height: 44px;
+    padding-inline: 0.875rem;
+    font-size: var(--text-sm);
+  }
+}

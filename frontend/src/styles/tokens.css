@@ -52,7 +52,7 @@
   --text-primary: var(--brand-50);           /* #F3F7FA */
   --text-secondary: var(--brand-200);        /* #D1E1EB */
   --text-muted: var(--brand-400);            /* #8FB5D0 */
-  --text-subtle: var(--brand-500);           /* #648DAA */
+  --text-subtle: #7fa4bf;                    /* WCAG AA+ (>= 4.67:1) on all dark surfaces */
   --text-inverse: var(--color-deep-night);   /* #121A22 */
 
   /* ------------------------------------------------------------------------

@@ -18,6 +18,7 @@ button {
   font: inherit;
   font-weight: 600;
   line-height: 1.2;
+  touch-action: manipulation;
   cursor: pointer;
   transition:
     background-color var(--transition-fast),
@@ -128,4 +129,27 @@ legend {
 dialog {
   color: var(--text-primary);
   color-scheme: dark;
+}
+
+@media (width < 48rem) {
+  button,
+  summary {
+    min-block-size: 44px;
+  }
+
+  input:not([type='checkbox'], [type='radio']),
+  select {
+    min-block-size: 44px;
+    font-size: 1rem;
+  }
+
+  textarea {
+    font-size: 1rem;
+  }
+
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
 }

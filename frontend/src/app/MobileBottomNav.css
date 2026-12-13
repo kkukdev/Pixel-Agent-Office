@@ -15,6 +15,7 @@
     border-top: var(--border-width-pixel) solid var(--border-default);
     background: var(--bg-surface);
     box-shadow: 0 -4px 16px rgb(6 10 15 / 55%);
+    touch-action: manipulation;
   }
 
   .mobile-bottom-nav-item {

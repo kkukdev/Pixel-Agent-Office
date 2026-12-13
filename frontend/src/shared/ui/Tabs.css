@@ -144,8 +144,12 @@
 }
 
 @media (width < 48rem) {
-  .ui-tab {
+  .ui-tab,
+  .ui-tabs--underline .ui-tab,
+  .ui-tabs--segmented .ui-tab,
+  .ui-tabs--pills .ui-tab {
     min-height: 44px;
+    padding-inline: 0.625rem;
     font-size: var(--text-sm);
   }
 }

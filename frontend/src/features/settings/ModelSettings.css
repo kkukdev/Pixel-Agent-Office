@@ -355,3 +355,10 @@
   color: var(--text-muted);
   font-size: var(--text-xs);
 }
+
+@media (width < 48rem) {
+  .settings-field :is(input, select) {
+    height: auto;
+    min-height: 44px;
+  }
+}

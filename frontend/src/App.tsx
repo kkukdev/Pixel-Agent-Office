@@ -220,6 +220,10 @@ function App() {
 
   return (
     <div className={`app-shell${isGitHubConnected ? ' app-shell--with-bottom-nav' : ''}`}>
+      <a className="skip-link" href="#main-content">
+        본문으로 건너뛰기
+      </a>
+
       <AppHeader
         activeSection={activeSection}
         onSelectSection={setActiveSection}
@@ -232,7 +236,7 @@ function App() {
         onJumpToApprovals={jumpToApprovals}
       />
 
-      <main className="pixel-agent-office">
+      <main id="main-content" className="pixel-agent-office" tabIndex={-1}>
         <SystemStatusBanners
           isConnected={isGitHubConnected}
           connectionStatus={connectionStatus}

@@ -420,3 +420,14 @@
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
+
+@media (width < 48rem) {
+  .research-field input:not([type='checkbox'], [type='radio']) {
+    height: auto;
+    min-height: 44px;
+  }
+
+  .research-attempts > summary {
+    min-height: 44px;
+  }
+}

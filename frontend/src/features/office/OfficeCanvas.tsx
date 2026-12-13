@@ -46,6 +46,17 @@ export function OfficeCanvas({
   }, [onSeatSelect, onOfficeReady])
 
   useEffect(() => {
+    if (!legendOpen) return
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setLegendOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [legendOpen])
+
+  useEffect(() => {
     const host = hostRef.current
     if (!host) return
 

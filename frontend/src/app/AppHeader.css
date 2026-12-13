@@ -152,6 +152,8 @@
   }
 
   .app-header-approval-jump {
-    min-height: 2rem;
+    min-height: 44px;
+    padding-inline: 0.625rem;
+    font-size: var(--text-sm);
   }
 }
