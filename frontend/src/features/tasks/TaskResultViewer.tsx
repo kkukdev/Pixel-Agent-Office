@@ -17,7 +17,9 @@ const viewModeOptions: readonly TabOption<ViewMode>[] = [
 function sanitizeUrl(url: string): string {
   const trimmed = url.trim()
   if (!trimmed) return ''
-  if (trimmed.startsWith('#') || trimmed.startsWith('/')) return trimmed
+  if (trimmed.startsWith('#') || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) {
+    return trimmed
+  }
 
   try {
     const parsed = new URL(trimmed)
