@@ -98,25 +98,6 @@ label[for='office-seat'],
   text-align: start;
 }
 
-/* 공급자 및 역할별 모델 설정 */
-.model-settings,
-.model-settings fieldset {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.model-settings :is(input, select) {
-  width: min(100%, 32rem);
-  margin-block-start: var(--space-1);
-}
-
-.model-test-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-block-start: var(--space-2);
-}
-
 /* 모바일 공통 여백 */
 @media (width < 48rem) {
   .pixel-agent-office {

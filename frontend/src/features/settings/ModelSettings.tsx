@@ -1,4 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+
+import { AlertBanner, Badge, Button, ConfirmDialog, Panel } from '../../shared/ui'
+import './ModelSettings.css'
 
 
 const settingsPath = '/api/model-settings'
@@ -7,324 +10,685 @@ type Model = { provider: string; model_id: string }
 type Models = { primary: Model; fallback: Model | null }
 type RoleSettings = { role_id: string; label: string; max_parallel_runs: number; models: Models }
 type Provider = {
-    provider_id: string
-    label: string
-    key_configured: boolean
-    model_max_parallel_runs: Record<string, number>
+  provider_id: string
+  label: string
+  key_configured: boolean
+  model_max_parallel_runs: Record<string, number>
 }
 type Settings = {
-    max_concurrent_tasks: number
-    providers: Provider[]
-    roles: RoleSettings[]
+  max_concurrent_tasks: number
+  providers: Provider[]
+  roles: RoleSettings[]
 }
 
 async function requestError(response: Response, fallback: string) {
-    const payload = await response.json().catch(() => null)
-    return new Error(typeof payload?.detail === 'string' ? payload.detail : fallback)
+  const payload = await response.json().catch(() => null)
+  return new Error(typeof payload?.detail === 'string' ? payload.detail : fallback)
 }
 
 function normalizedModelId(model: Model) {
-    const id = model.model_id.trim()
-    return model.provider === 'gemini' ? id.replace(/^models\//, '') : id
+  const id = model.model_id.trim()
+  return model.provider === 'gemini' ? id.replace(/^models\//, '') : id
 }
+
 
 export function ModelSettings() {
-    const [settings, setSettings] = useState<Settings | null>(null)
-    const [roleId, setRoleId] = useState('')
-    const [loadError, setLoadError] = useState('')
-    const [catalogs, setCatalogs] = useState<Record<string, string[]>>({})
-    const [catalogStatus, setCatalogStatus] = useState('')
-    const [loadingCatalog, setLoadingCatalog] = useState<string | null>(null)
-    const [savingKey, setSavingKey] = useState(false)
-    const [saving, setSaving] = useState(false)
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [roleId, setRoleId] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [catalogs, setCatalogs] = useState<Record<string, string[]>>({})
+  const [catalogFeedback, setCatalogFeedback] = useState<{ error: boolean; text: string } | null>(null)
+  const [loadingCatalog, setLoadingCatalog] = useState<string | null>(null)
+  const [savingKey, setSavingKey] = useState(false)
+  const [saving, setSaving] = useState(false)
 
-    useEffect(() => {
-        const controller = new AbortController()
-        async function load() {
-            try {
-                const response = await fetch(settingsPath, { cache: 'no-store', signal: controller.signal })
-                if (!response.ok) throw await requestError(response, '모델 설정을 불러오지 못했습니다.')
-                const data: Settings = await response.json()
-                if (controller.signal.aborted) return
-                setSettings(data)
-                setRoleId(data.roles[0]?.role_id ?? '')
-            } catch (error) {
-                if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : '모델 설정 조회 실패')
-            }
+  useEffect(() => {
+    const controller = new AbortController()
+    async function load() {
+      try {
+        const response = await fetch(settingsPath, { cache: 'no-store', signal: controller.signal })
+        if (!response.ok) throw await requestError(response, '모델 설정을 불러오지 못했습니다.')
+        const data: Settings = await response.json()
+        if (controller.signal.aborted) return
+        setSettings(data)
+        setRoleId(data.roles[0]?.role_id ?? '')
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setLoadError(error instanceof Error ? error.message : '모델 설정 조회 실패')
         }
-        void load()
-        return () => controller.abort()
-    }, [])
-
-    async function loadCatalog(provider: Provider) {
-        setLoadingCatalog(provider.provider_id)
-        setCatalogStatus('')
-        try {
-            const response = await fetch(`${settingsPath}/${encodeURIComponent(provider.provider_id)}/models`, { cache: 'no-store' })
-            if (!response.ok) throw await requestError(response, '모델 목록을 불러오지 못했습니다.')
-            const ids: string[] = await response.json()
-            setCatalogs((current) => ({ ...current, [provider.provider_id]: ids }))
-            setCatalogStatus(ids.length ? `${provider.label} 모델 후보 ${ids.length}개를 불러왔습니다.` : '조회된 모델이 없습니다.')
-        } catch (error) {
-            setCatalogStatus(error instanceof Error ? error.message : '모델 목록 조회 실패')
-        } finally {
-            setLoadingCatalog(null)
-        }
+      }
     }
+    void load()
+    return () => controller.abort()
+  }, [])
 
-    function updateKeyStatus(providerId: string, configured: boolean) {
-        setSettings((current) => current && ({
-            ...current,
-            providers: current.providers.map((provider) => provider.provider_id === providerId
-                ? { ...provider, key_configured: configured }
-                : provider),
-        }))
-        setCatalogs((current) => ({ ...current, [providerId]: [] }))
-        setCatalogStatus('')
+  async function loadCatalog(provider: Provider) {
+    setLoadingCatalog(provider.provider_id)
+    setCatalogFeedback(null)
+    try {
+      const response = await fetch(`${settingsPath}/${encodeURIComponent(provider.provider_id)}/models`, {
+        cache: 'no-store',
+      })
+      if (!response.ok) throw await requestError(response, '모델 목록을 불러오지 못했습니다.')
+      const ids: string[] = await response.json()
+      setCatalogs((current) => ({ ...current, [provider.provider_id]: ids }))
+      setCatalogFeedback({
+        error: false,
+        text: ids.length
+          ? `${provider.label} 모델 후보 ${ids.length}개를 불러왔습니다. 아래 모델 ID 입력창에서 자동완성으로 선택하거나 직접 입력할 수 있습니다.`
+          : `${provider.label}에서 조회된 모델이 없습니다. 모델 ID를 직접 입력해 주세요.`,
+      })
+    } catch (error) {
+      setCatalogFeedback({
+        error: true,
+        text: error instanceof Error ? error.message : '모델 목록 조회 실패',
+      })
+    } finally {
+      setLoadingCatalog(null)
     }
+  }
 
-    const role = settings?.roles.find((entry) => entry.role_id === roleId)
+  function updateKeyStatus(providerId: string, configured: boolean) {
+    setSettings((current) => current && ({
+      ...current,
+      providers: current.providers.map((provider) => provider.provider_id === providerId
+        ? { ...provider, key_configured: configured }
+        : provider),
+    }))
+    setCatalogs((current) => ({ ...current, [providerId]: [] }))
+    setCatalogFeedback(null)
+  }
 
+  if (loadError) {
     return (
-        <section className="office-panel model-settings" aria-labelledby="model-settings-title">
-            <h2 id="model-settings-title">공급자와 역할별 모델 설정</h2>
-            {loadError && <p role="alert">{loadError}</p>}
-            {!settings && !loadError && <p role="status">모델 설정을 불러오는 중입니다.</p>}
-            {settings && (
-                <>
-                    {settings.providers.map((provider) => (
-                        <fieldset key={provider.provider_id}>
-                            <legend>{provider.label}</legend>
-                            <ProviderKeyForm provider={provider} disabled={loadingCatalog !== null || savingKey}
-                                onSaving={setSavingKey} onSaved={(configured) => updateKeyStatus(provider.provider_id, configured)} />
-                            <div>
-                                <button type="button" disabled={!provider.key_configured || loadingCatalog !== null || savingKey}
-                                    onClick={() => void loadCatalog(provider)}>
-                                    {loadingCatalog === provider.provider_id ? '목록 조회 중…' : `${provider.label} 모델 목록 조회`}
-                                </button>
-                            </div>
-                            <datalist id={`model-catalog-${provider.provider_id}`}>
-                                {(catalogs[provider.provider_id] ?? []).map((id) => <option key={id} value={id} />)}
-                            </datalist>
-                        </fieldset>
-                    ))}
-                    {catalogStatus && <p role="status">{catalogStatus} 모델 ID는 직접 입력할 수 있어요.</p>}
-                    <label>
-                        역할
-                        <select value={roleId} disabled={saving} onChange={(event) => setRoleId(event.target.value)}>
-                            {settings.roles.map((entry) => <option key={entry.role_id} value={entry.role_id}>{entry.label}</option>)}
-                        </select>
-                    </label>
-                    {role && (
-                        <RoleModelForm key={role.role_id} role={role} settings={settings} onSaving={setSaving}
-                            onSaved={(models) => setSettings((current) => current && ({
-                                ...current,
-                                roles: current.roles.map((entry) => entry.role_id === role.role_id ? { ...entry, models } : entry),
-                            }))}
-                        />
-                    )}
-                </>
-            )}
-        </section>
+      <div className="model-settings-layout">
+        <AlertBanner tone="danger" title="모델 설정을 불러오지 못했습니다">
+          {loadError}
+        </AlertBanner>
+      </div>
     )
+  }
+
+  if (!settings) {
+    return (
+      <div className="model-settings-layout">
+        <p className="model-settings-loading" role="status">
+          공급자 및 역할별 모델 설정을 불러오는 중입니다.
+        </p>
+      </div>
+    )
+  }
+
+  const configuredCount = settings.providers.filter((provider) => provider.key_configured).length
+  const role = settings.roles.find((entry) => entry.role_id === roleId) ?? settings.roles[0] ?? null
+
+  return (
+    <div className="model-settings-layout">
+      <Panel
+        title="공급자 & API 키"
+        subtitle="외부 LLM 공급자 API 키를 검증·저장하고 사용 가능한 모델 후보 목록을 조회합니다."
+        actions={(
+          <Badge tone={configuredCount > 0 ? 'success' : 'warning'} dot mono>
+            연결됨 {configuredCount} / {settings.providers.length}
+          </Badge>
+        )}
+      >
+        <div className="provider-section-body">
+          <div className="provider-cards-grid">
+            {settings.providers.map((provider) => (
+              <ProviderKeyCard
+                key={provider.provider_id}
+                provider={provider}
+                catalogCount={catalogs[provider.provider_id]?.length ?? 0}
+                isLoadingCatalog={loadingCatalog === provider.provider_id}
+                disabled={loadingCatalog !== null || savingKey}
+                onSaving={setSavingKey}
+                onSaved={(configured) => updateKeyStatus(provider.provider_id, configured)}
+                onLoadCatalog={() => void loadCatalog(provider)}
+                catalogIds={catalogs[provider.provider_id] ?? []}
+              />
+            ))}
+          </div>
+
+          {catalogFeedback && (
+            <AlertBanner tone={catalogFeedback.error ? 'danger' : 'info'} compact>
+              {catalogFeedback.text}
+            </AlertBanner>
+          )}
+        </div>
+      </Panel>
+
+      <Panel
+        title="역할별 모델 & 동시 실행 한도"
+        subtitle="에이전트 역할마다 주 모델과 예비(Fallback) 모델을 지정하고 응답을 테스트합니다."
+        actions={(
+          <Badge tone="brand" mono>
+            오피스 전역 최대 {settings.max_concurrent_tasks}건
+          </Badge>
+        )}
+      >
+        <div className="role-section-body">
+          <div className="role-selector-grid" role="group" aria-label="에이전트 역할 선택">
+            {settings.roles.map((entry) => {
+              const selected = entry.role_id === role?.role_id
+              return (
+                <button
+                  key={entry.role_id}
+                  type="button"
+                  className="role-selector-card"
+                  aria-pressed={selected}
+                  disabled={saving}
+                  onClick={() => setRoleId(entry.role_id)}
+                >
+                  <div className="role-selector-top">
+                    <Badge roleId={entry.role_id}>{entry.label}</Badge>
+                    <span className="role-selector-limit">최대 {entry.max_parallel_runs}건</span>
+                  </div>
+                  <span
+                    className="role-selector-model"
+                    title={`${entry.models.primary.provider} · ${entry.models.primary.model_id}`}
+                  >
+                    {entry.models.primary.model_id || '모델 미지정'}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          {role && (
+            <RoleModelForm
+              key={role.role_id}
+              role={role}
+              settings={settings}
+              onSaving={setSaving}
+              onSaved={(models) => setSettings((current) => current && ({
+                ...current,
+                roles: current.roles.map((entry) => entry.role_id === role.role_id ? { ...entry, models } : entry),
+              }))}
+            />
+          )}
+        </div>
+      </Panel>
+    </div>
+  )
 }
 
-function ProviderKeyForm({ provider, disabled, onSaving, onSaved }: {
-    provider: Provider
-    disabled: boolean
-    onSaving: (saving: boolean) => void
-    onSaved: (configured: boolean) => void
+
+function ProviderKeyCard({
+  provider,
+  catalogCount,
+  catalogIds,
+  isLoadingCatalog,
+  disabled,
+  onSaving,
+  onSaved,
+  onLoadCatalog,
+}: {
+  provider: Provider
+  catalogCount: number
+  catalogIds: string[]
+  isLoadingCatalog: boolean
+  disabled: boolean
+  onSaving: (saving: boolean) => void
+  onSaved: (configured: boolean) => void
+  onLoadCatalog: () => void
 }) {
-    const [apiKey, setApiKey] = useState('')
-    const [pending, setPending] = useState<'PUT' | 'DELETE' | null>(null)
-    const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
+  const inputId = useId()
+  const [apiKey, setApiKey] = useState('')
+  const [pending, setPending] = useState<'PUT' | 'DELETE' | null>(null)
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
 
-    async function changeKey(method: 'PUT' | 'DELETE') {
-        const key = apiKey.trim()
-        if (disabled || pending || (method === 'PUT' && !key)) return
-        if (method === 'DELETE' && !window.confirm(`${provider.label} API 키를 삭제할까요?`)) return
+  async function changeKey(method: 'PUT' | 'DELETE') {
+    const key = apiKey.trim()
+    if (disabled || pending || (method === 'PUT' && !key)) return
 
-        setPending(method)
-        onSaving(true)
-        setFeedback(null)
-        setApiKey('')
-        try {
-            const response = await fetch(`${settingsPath}/providers/${encodeURIComponent(provider.provider_id)}/key`, {
-                method,
-                ...(method === 'PUT' ? {
-                    headers: { 'Content-Type': 'application/json', 'X-Office-Action': 'provider-key-update' },
-                    body: JSON.stringify({ api_key: key }),
-                } : { headers: { 'X-Office-Action': 'provider-key-delete' } }),
-            })
-            if (!response.ok) throw await requestError(response, 'API 키를 변경하지 못했습니다.')
-            onSaved(method === 'PUT')
-            setFeedback({
-                error: false,
-                text: method === 'PUT' ? '키를 검증하고 저장했습니다. 새 요청부터 적용됩니다.' : 'API 키를 삭제했습니다.',
-            })
-        } catch (error) {
-            setFeedback({ error: true, text: error instanceof Error ? error.message : 'API 키 변경 실패' })
-        } finally {
-            setPending(null)
-            onSaving(false)
-        }
+    setPending(method)
+    onSaving(true)
+    setFeedback(null)
+    setApiKey('')
+    try {
+      const response = await fetch(`${settingsPath}/providers/${encodeURIComponent(provider.provider_id)}/key`, {
+        method,
+        ...(method === 'PUT' ? {
+          headers: { 'Content-Type': 'application/json', 'X-Office-Action': 'provider-key-update' },
+          body: JSON.stringify({ api_key: key }),
+        } : { headers: { 'X-Office-Action': 'provider-key-delete' } }),
+      })
+      if (!response.ok) throw await requestError(response, 'API 키를 변경하지 못했습니다.')
+      setConfirmDeleteOpen(false)
+      onSaved(method === 'PUT')
+      setFeedback({
+        error: false,
+        text: method === 'PUT'
+          ? '키를 검증하고 저장했습니다. 새 요청부터 적용됩니다.'
+          : 'API 키를 삭제했습니다.',
+      })
+    } catch (error) {
+      setConfirmDeleteOpen(false)
+      setFeedback({ error: true, text: error instanceof Error ? error.message : 'API 키 변경 실패' })
+    } finally {
+      setPending(null)
+      onSaving(false)
     }
+  }
 
-    return (
-        <form onSubmit={(event) => { event.preventDefault(); void changeKey('PUT') }}>
-            <p>{provider.key_configured ? 'API 키 설정됨' : 'API 키 미설정'}</p>
-            <label>
-                새 {provider.label} API 키
-                <input type="password" autoComplete="new-password" spellCheck={false} maxLength={2048}
-                    value={apiKey} disabled={disabled} onChange={(event) => setApiKey(event.target.value)} />
-            </label>
-            <div className="model-test-actions">
-                <button type="submit" disabled={disabled || !apiKey.trim()}>
-                    {pending === 'PUT' ? '키 검증 중…' : '키 검증 후 저장'}
-                </button>
-                <button type="button" disabled={disabled || !provider.key_configured} onClick={() => void changeKey('DELETE')}>
-                    {pending === 'DELETE' ? '삭제 중…' : '키 삭제'}
-                </button>
+  return (
+    <article
+      className={`provider-card${provider.key_configured ? ' provider-card--configured' : ''}`}
+      aria-label={`${provider.label} 공급자 설정`}
+    >
+      <header className="provider-card-header">
+        <div className="provider-card-title-group">
+          <h3 className="provider-card-title">{provider.label}</h3>
+          <span className="provider-card-id">{provider.provider_id}</span>
+        </div>
+        <Badge tone={provider.key_configured ? 'success' : 'warning'} dot>
+          {provider.key_configured ? '키 설정됨' : '미설정'}
+        </Badge>
+      </header>
+
+      <form
+        className="provider-key-form"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void changeKey('PUT')
+        }}
+      >
+        <div className="settings-field">
+          <label htmlFor={inputId}>
+            {provider.key_configured ? `${provider.label} API 키 교체` : `${provider.label} API 키 등록`}
+          </label>
+          <input
+            id={inputId}
+            type="password"
+            autoComplete="new-password"
+            spellCheck={false}
+            maxLength={2048}
+            placeholder="검증 후 암호화 저장할 API 키 입력"
+            value={apiKey}
+            disabled={disabled}
+            onChange={(event) => setApiKey(event.target.value)}
+          />
+        </div>
+
+        <div className="provider-card-actions">
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            disabled={disabled || !apiKey.trim()}
+            isLoading={pending === 'PUT'}
+          >
+            {pending === 'PUT' ? '키 검증 중…' : '키 검증 후 저장'}
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={disabled || !provider.key_configured}
+            isLoading={pending === 'DELETE'}
+            onClick={() => setConfirmDeleteOpen(true)}
+          >
+            {pending === 'DELETE' ? '삭제 중…' : '키 삭제'}
+          </Button>
+        </div>
+      </form>
+
+      {feedback && (
+        <AlertBanner tone={feedback.error ? 'danger' : 'success'} compact>
+          {feedback.text}
+        </AlertBanner>
+      )}
+
+      <div className="provider-catalog-bar">
+        <span className="provider-catalog-meta">
+          {catalogCount > 0
+            ? `모델 후보 ${catalogCount}개 로드됨`
+            : provider.key_configured
+              ? '모델 후보 목록을 조회할 수 있습니다.'
+              : '키를 등록하면 모델 목록을 조회할 수 있습니다.'}
+        </span>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!provider.key_configured || disabled}
+          isLoading={isLoadingCatalog}
+          onClick={onLoadCatalog}
+        >
+          {isLoadingCatalog ? '목록 조회 중…' : '모델 목록 조회'}
+        </Button>
+      </div>
+
+      <datalist id={`model-catalog-${provider.provider_id}`}>
+        {catalogIds.map((id) => <option key={id} value={id} />)}
+      </datalist>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title={`${provider.label} API 키 삭제`}
+        description={`${provider.label}에 저장된 API 키를 삭제할까요? 삭제 후에는 새 키를 다시 등록하기 전까지 이 공급자의 모델을 호출할 수 없습니다.`}
+        confirmLabel="API 키 삭제"
+        cancelLabel="취소"
+        confirmVariant="danger"
+        isPending={pending === 'DELETE'}
+        onConfirm={() => void changeKey('DELETE')}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
+    </article>
+  )
+}
+
+
+function RoleModelForm({
+  role,
+  settings,
+  onSaving,
+  onSaved,
+}: {
+  role: RoleSettings
+  settings: Settings
+  onSaving: (saving: boolean) => void
+  onSaved: (models: Models) => void
+}) {
+  const [primary, setPrimary] = useState(role.models.primary)
+  const [fallback, setFallback] = useState(role.models.fallback)
+  const [saving, setSaving] = useState(false)
+  const [testingSlot, setTestingSlot] = useState<'primary' | 'fallback' | null>(null)
+  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
+  const [testFeedback, setTestFeedback] = useState<{
+    slot: 'primary' | 'fallback'
+    error: boolean
+    text: string
+  } | null>(null)
+
+  const primaryId = normalizedModelId(primary)
+  const fallbackId = fallback ? normalizedModelId(fallback) : ''
+  const duplicate = fallback !== null && primary.provider === fallback.provider && primaryId !== '' && primaryId === fallbackId
+  const canSave = primaryId !== '' && (fallback === null || fallbackId !== '') && !duplicate
+  const isBusy = saving || testingSlot !== null
+
+  function resolveModelLimit(model: Model) {
+    const limits = settings.providers.find((provider) => provider.provider_id === model.provider)?.model_max_parallel_runs ?? {}
+    const modelId = normalizedModelId(model)
+    const modelSpecific = Object.hasOwn(limits, modelId) ? limits[modelId] : null
+    const configured = modelSpecific ?? settings.max_concurrent_tasks
+    return {
+      effective: Math.min(configured, role.max_parallel_runs, settings.max_concurrent_tasks),
+      modelSpecific,
+    }
+  }
+
+  async function test(slot: 'primary' | 'fallback', model: Model) {
+    const modelId = normalizedModelId(model)
+    if (!modelId || isBusy) return
+    setTestingSlot(slot)
+    onSaving(true)
+    setTestFeedback(null)
+    try {
+      const response = await fetch(`${settingsPath}/${encodeURIComponent(model.provider)}/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Office-Action': `${model.provider}-model-test` },
+        body: JSON.stringify({ model_id: modelId }),
+      })
+      if (!response.ok) throw await requestError(response, '모델 ID를 확인해 주세요.')
+      setTestFeedback({
+        slot,
+        error: false,
+        text: `${slot === 'primary' ? '주 모델' : '예비 모델'} (${modelId}) · 텍스트 응답 정상 확인`,
+      })
+    } catch (error) {
+      setTestFeedback({
+        slot,
+        error: true,
+        text: error instanceof Error ? error.message : '모델 응답 확인 실패',
+      })
+    } finally {
+      setTestingSlot(null)
+      onSaving(false)
+    }
+  }
+
+  async function save() {
+    if (!canSave || isBusy) return
+    setSaving(true)
+    onSaving(true)
+    setFeedback(null)
+    const models: Models = {
+      primary: { ...primary, model_id: primaryId },
+      fallback: fallback && { ...fallback, model_id: fallbackId },
+    }
+    try {
+      const response = await fetch(`${settingsPath}/roles/${encodeURIComponent(role.role_id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Office-Action': 'role-models-update' },
+        body: JSON.stringify(models),
+      })
+      if (!response.ok) throw await requestError(response, '모델 ID를 확인해 주세요.')
+      setPrimary(models.primary)
+      setFallback(models.fallback)
+      onSaved(models)
+      setFeedback({ error: false, text: `${role.label} 모델 설정을 저장했습니다. 다음 작업부터 적용됩니다.` })
+    } catch (error) {
+      setFeedback({ error: true, text: error instanceof Error ? error.message : '모델 설정 저장 실패' })
+    } finally {
+      setSaving(false)
+      onSaving(false)
+    }
+  }
+
+  const primaryLimit = primaryId ? resolveModelLimit(primary) : null
+  const fallbackLimit = fallback && fallbackId ? resolveModelLimit(fallback) : null
+
+  return (
+    <form
+      className="role-model-form"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void save()
+      }}
+    >
+      <fieldset className="role-model-fieldset" disabled={isBusy}>
+        <div className="model-pair-grid">
+          <ModelFields
+            slot="primary"
+            label="주 모델"
+            model={primary}
+            providers={settings.providers}
+            isTesting={testingSlot === 'primary'}
+            onChange={(model) => { if (model) setPrimary(model) }}
+            onTest={(model) => test('primary', model)}
+          />
+          <ModelFields
+            slot="fallback"
+            label="예비 모델"
+            model={fallback}
+            providers={settings.providers}
+            optional
+            isTesting={testingSlot === 'fallback'}
+            onChange={setFallback}
+            onTest={(model) => test('fallback', model)}
+          />
+        </div>
+
+        {testingSlot && (
+          <AlertBanner tone="info" compact>
+            {testingSlot === 'primary' ? '주 모델' : '예비 모델'}의 텍스트 응답을 확인하는 중입니다…
+          </AlertBanner>
+        )}
+
+        {testFeedback && (
+          <AlertBanner
+            tone={testFeedback.error ? 'danger' : 'success'}
+            title={testFeedback.slot === 'primary' ? '주 모델 테스트 결과' : '예비 모델 테스트 결과'}
+            compact
+          >
+            {testFeedback.text}
+          </AlertBanner>
+        )}
+
+        <section className="concurrency-summary-card" aria-label="동시 실행 한도 요약">
+          <div className="concurrency-summary-header">
+            <h3 className="concurrency-summary-title">{role.label} 적용 동시 실행 한도</h3>
+            <Badge roleId={role.role_id}>{role.label}</Badge>
+          </div>
+
+          <dl className="concurrency-metrics-grid">
+            <div className="concurrency-metric">
+              <dt>오피스 전역 한도</dt>
+              <dd>{settings.max_concurrent_tasks}건</dd>
+              <span className="concurrency-metric-sub">전체 동시 작업 상한</span>
             </div>
-            {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-        </form>
-    )
+            <div className="concurrency-metric">
+              <dt>{role.label} 역할 한도</dt>
+              <dd>{role.max_parallel_runs}건</dd>
+              <span className="concurrency-metric-sub">해당 역할 동시 실행 상한</span>
+            </div>
+            <div className="concurrency-metric concurrency-metric--applied">
+              <dt>주 모델 실제 적용</dt>
+              <dd>{primaryLimit ? `${primaryLimit.effective}건` : '-'}</dd>
+              <span className="concurrency-metric-sub">
+                {primaryLimit?.modelSpecific !== null && primaryLimit?.modelSpecific !== undefined
+                  ? `모델별 상한 ${primaryLimit.modelSpecific}건 반영`
+                  : '전역 · 역할 기준 적용'}
+              </span>
+            </div>
+            <div className="concurrency-metric concurrency-metric--applied">
+              <dt>예비 모델 실제 적용</dt>
+              <dd>{fallbackLimit ? `${fallbackLimit.effective}건` : '미사용'}</dd>
+              <span className="concurrency-metric-sub">
+                {fallbackLimit
+                  ? (fallbackLimit.modelSpecific !== null
+                    ? `모델별 상한 ${fallbackLimit.modelSpecific}건 반영`
+                    : '전역 · 역할 기준 적용')
+                  : '주 모델 실패 시 자동 전환 안 함'}
+              </span>
+            </div>
+          </dl>
+
+          <p className="concurrency-footnote">
+            실제 동시 실행 수는 전역 · 역할 · 모델별 한도 중 가장 작은 값으로 제한됩니다. 계정별 분당 요청·토큰 한도는 해당 공급자 콘솔에서 확인해 주세요.
+          </p>
+        </section>
+
+        {duplicate && (
+          <AlertBanner tone="danger" compact>
+            주 모델과 예비 모델을 서로 다르게 설정해 주세요.
+          </AlertBanner>
+        )}
+
+        <div className="role-model-save-bar">
+          <p className="role-model-save-note">
+            변경 사항은 저장 후 새로 시작되는 작업부터 적용됩니다.
+          </p>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={!canSave || testingSlot !== null}
+            isLoading={saving}
+          >
+            {saving ? '저장 중…' : `${role.label} 모델 설정 저장`}
+          </Button>
+        </div>
+      </fieldset>
+
+      {feedback && (
+        <AlertBanner tone={feedback.error ? 'danger' : 'success'} compact>
+          {feedback.text}
+        </AlertBanner>
+      )}
+    </form>
+  )
 }
 
-function RoleModelForm({ role, settings, onSaving, onSaved }: {
-    role: RoleSettings
-    settings: Settings
-    onSaving: (saving: boolean) => void
-    onSaved: (models: Models) => void
+
+function ModelFields({
+  slot,
+  label,
+  model,
+  providers,
+  optional = false,
+  isTesting,
+  onChange,
+  onTest,
+}: {
+  slot: 'primary' | 'fallback'
+  label: string
+  model: Model | null
+  providers: Provider[]
+  optional?: boolean
+  isTesting: boolean
+  onChange: (model: Model | null) => void
+  onTest: (model: Model) => Promise<void>
 }) {
-    const [primary, setPrimary] = useState(role.models.primary)
-    const [fallback, setFallback] = useState(role.models.fallback)
-    const [saving, setSaving] = useState(false)
-    const [testing, setTesting] = useState(false)
-    const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
-    const [testFeedback, setTestFeedback] = useState<{ error: boolean; text: string } | null>(null)
-    const primaryId = normalizedModelId(primary)
-    const fallbackId = fallback ? normalizedModelId(fallback) : ''
-    const duplicate = fallback !== null && primary.provider === fallback.provider && primaryId !== '' && primaryId === fallbackId
-    const canSave = primaryId !== '' && (fallback === null || fallbackId !== '') && !duplicate
+  const providerId = useId()
+  const modelInputId = useId()
+  const provider = providers.find((entry) => entry.provider_id === model?.provider)
 
-    function modelLimit(model: Model) {
-        const limits = settings.providers.find((provider) => provider.provider_id === model.provider)?.model_max_parallel_runs ?? {}
-        const modelId = normalizedModelId(model)
-        const configured = Object.hasOwn(limits, modelId)
-            ? limits[modelId]
-            : settings.max_concurrent_tasks
-        return Math.min(configured, role.max_parallel_runs, settings.max_concurrent_tasks)
-    }
+  return (
+    <div className={`model-slot-card${slot === 'primary' ? ' model-slot-card--primary' : ''}`}>
+      <header className="model-slot-header">
+        <h3 className="model-slot-title">{label}</h3>
+        <Badge tone={slot === 'primary' ? 'brand' : 'neutral'}>
+          {slot === 'primary' ? '필수 · 기본 호출' : '선택 · 실패 시 전환'}
+        </Badge>
+      </header>
 
-    async function test(model: Model) {
-        const modelId = normalizedModelId(model)
-        if (!modelId || saving || testing) return
-        setTesting(true)
-        onSaving(true)
-        setTestFeedback(null)
-        try {
-            const response = await fetch(`${settingsPath}/${encodeURIComponent(model.provider)}/test`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Office-Action': `${model.provider}-model-test` },
-                body: JSON.stringify({ model_id: modelId }),
-            })
-            if (!response.ok) throw await requestError(response, '모델 ID를 확인해 주세요.')
-            setTestFeedback({ error: false, text: `${modelId} · 텍스트 응답 확인` })
-        } catch (error) {
-            setTestFeedback({ error: true, text: error instanceof Error ? error.message : '모델 응답 확인 실패' })
-        } finally {
-            setTesting(false)
-            onSaving(false)
-        }
-    }
+      <div className="model-slot-fields">
+        <div className="settings-field">
+          <label htmlFor={providerId}>공급자</label>
+          <select
+            id={providerId}
+            value={model?.provider ?? ''}
+            onChange={(event) => {
+              const id = event.target.value
+              onChange(id ? { provider: id, model_id: '' } : null)
+            }}
+          >
+            {optional && <option value="">사용 안 함</option>}
+            {providers.map((entry) => (
+              <option key={entry.provider_id} value={entry.provider_id}>
+                {entry.label}{entry.key_configured ? '' : ' (키 미설정)'}
+              </option>
+            ))}
+          </select>
+        </div>
 
-    async function save() {
-        if (!canSave || saving || testing) return
-        setSaving(true)
-        onSaving(true)
-        setFeedback(null)
-        const models: Models = {
-            primary: { ...primary, model_id: primaryId },
-            fallback: fallback && { ...fallback, model_id: fallbackId },
-        }
-        try {
-            const response = await fetch(`${settingsPath}/roles/${encodeURIComponent(role.role_id)}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json', 'X-Office-Action': 'role-models-update' },
-                body: JSON.stringify(models),
-            })
-            if (!response.ok) throw await requestError(response, '모델 ID를 확인해 주세요.')
-            setPrimary(models.primary)
-            setFallback(models.fallback)
-            onSaved(models)
-            setFeedback({ error: false, text: '저장했습니다. 다음 작업부터 적용됩니다.' })
-        } catch (error) {
-            setFeedback({ error: true, text: error instanceof Error ? error.message : '모델 설정 저장 실패' })
-        } finally {
-            setSaving(false)
-            onSaving(false)
-        }
-    }
+        {model ? (
+          <div className="settings-field">
+            <label htmlFor={modelInputId}>{label} ID</label>
+            <input
+              id={modelInputId}
+              list={`model-catalog-${model.provider}`}
+              value={model.model_id}
+              placeholder="목록에서 선택하거나 모델 ID 직접 입력"
+              onChange={(event) => onChange({ ...model, model_id: event.target.value })}
+              required
+              maxLength={200}
+            />
+          </div>
+        ) : (
+          <p className="model-slot-empty">
+            예비 모델을 사용하지 않도록 설정되어 있습니다. 필요할 때 공급자를 선택해 Fallback 모델을 지정할 수 있습니다.
+          </p>
+        )}
+      </div>
 
-    return (
-        <form onSubmit={(event) => { event.preventDefault(); void save() }}>
-            <fieldset disabled={saving || testing}>
-                <legend>{role.label} 모델</legend>
-                <ModelFields label="주 모델" model={primary} providers={settings.providers}
-                    onChange={(model) => { if (model) setPrimary(model) }} onTest={test} />
-                <ModelFields label="예비 모델" model={fallback} providers={settings.providers}
-                    optional onChange={setFallback} onTest={test} />
-                {testing && <p role="status">모델 응답을 확인하는 중입니다.</p>}
-                {testFeedback && <p role={testFeedback.error ? 'alert' : 'status'}>{testFeedback.text}</p>}
-                <p>
-                    오피스 동시 실행 한도 · 전체 {settings.max_concurrent_tasks}건 · 역할 {role.max_parallel_runs}건
-                    {primaryId && ` · 주 모델 적용 ${modelLimit(primary)}건`}
-                    {fallback && fallbackId && ` · 예비 모델 적용 ${modelLimit(fallback)}건`}
-                </p>
-                <p>계정별 분당 요청·토큰 한도는 해당 공급자에서 확인해 주세요.</p>
-                {duplicate && <p role="alert">주 모델과 예비 모델을 서로 다르게 설정해 주세요.</p>}
-                <button type="submit" disabled={!canSave}>{saving ? '저장 중…' : '모델 설정 저장'}</button>
-            </fieldset>
-            {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-        </form>
-    )
-}
-
-function ModelFields({ label, model, providers, optional = false, onChange, onTest }: {
-    label: string
-    model: Model | null
-    providers: Provider[]
-    optional?: boolean
-    onChange: (model: Model | null) => void
-    onTest: (model: Model) => Promise<void>
-}) {
-    const provider = providers.find((entry) => entry.provider_id === model?.provider)
-
-    return (
-        <fieldset>
-            <legend>{label}</legend>
-            <label>
-                공급자
-                <select value={model?.provider ?? ''} onChange={(event) => {
-                    const id = event.target.value
-                    onChange(id ? { provider: id, model_id: '' } : null)
-                }}>
-                    {optional && <option value="">사용 안 함</option>}
-                    {providers.map((entry) => <option key={entry.provider_id} value={entry.provider_id}>{entry.label}</option>)}
-                </select>
-            </label>
-            {model && (
-                <>
-                    <label>
-                        {label} ID
-                        <input list={`model-catalog-${model.provider}`} value={model.model_id}
-                            onChange={(event) => onChange({ ...model, model_id: event.target.value })} required maxLength={200} />
-                    </label>
-                    <button type="button" disabled={!provider?.key_configured || !normalizedModelId(model)}
-                        onClick={() => void onTest(model)}>{label} 테스트</button>
-                </>
-            )}
-        </fieldset>
-    )
+      {model && (
+        <div className="model-slot-footer">
+          <span className="model-slot-key-hint">
+            {provider && !provider.key_configured ? `${provider.label} API 키가 미설정 상태입니다.` : ''}
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={!provider?.key_configured || !normalizedModelId(model)}
+            isLoading={isTesting}
+            onClick={() => void onTest(model)}
+          >
+            {isTesting ? '응답 확인 중…' : `${label} 테스트`}
+          </Button>
+        </div>
+      )}
+    </div>
+  )
 }
