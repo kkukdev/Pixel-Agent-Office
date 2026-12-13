@@ -55,8 +55,7 @@
 /* 작업 지시 및 리뷰 선택 폼 */
 label[for='office-seat'],
 .review-target-picker label,
-.task-command-form label,
-.research-schedule-form label {
+.task-command-form label {
   display: block;
   margin-bottom: var(--space-1);
 }
@@ -68,8 +67,7 @@ label[for='office-seat'],
   margin-top: var(--space-4);
 }
 
-.task-command-form textarea,
-.research-schedule-form textarea {
+.task-command-form textarea {
   resize: vertical;
 }
 
@@ -117,57 +115,6 @@ label[for='office-seat'],
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-block-start: var(--space-2);
-}
-
-/* 정기 리서치 예약 */
-.research-schedule-form fieldset {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.research-schedule-form button[type='submit'] {
-  justify-self: start;
-}
-
-.research-fields,
-.research-run-times {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
-  gap: var(--space-3);
-}
-
-.research-schedule-list,
-.research-runs {
-  margin-block-start: var(--space-4);
-}
-
-.research-schedule,
-.research-run-list > li {
-  padding: var(--space-3);
-  border: var(--border-width) solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface-recessed);
-}
-
-.research-schedule + .research-schedule,
-.research-run-list > li + li {
-  margin-block-start: var(--space-2);
-}
-
-.research-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-block-start: var(--space-2);
-}
-
-.research-run-list {
-  padding: 0;
-  list-style: none;
-}
-
-.research-run-times dd {
-  margin: 0;
 }
 
 /* 모바일 공통 여백 */
