@@ -18,7 +18,7 @@ class NvidiaProvider:
     def list_models(self, *, api_key: str) -> list[str]:
         """NVIDIA 카탈로그에서 모델 ID만 반환한다."""
         try:
-            response = httpx2.get(MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout=10)
+            response = httpx2.get(MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout=30)
             if response.status_code in {401, 403}:
                 raise LLMProviderError("authentication", "NVIDIA API 키 또는 접근 권한을 확인해 주세요.")
             response.raise_for_status()

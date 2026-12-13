@@ -39,6 +39,7 @@ from app.tasks.task_repository import (
 from app.tasks.tool_permissions import ReviewToolPermissionError, require_review_tool_permission
 
 
+DEFAULT_REVIEW_TIMEOUT_SECONDS = 600
 REVIEW_TIMEOUT_SECONDS = {"exaone": 3600}
 REVIEW_LEASE_RESULT_BUFFER_SECONDS = 120
 # EXAONE은 추론과 최종 답변에 같은 생성 토큰 한도를 사용한다.
@@ -109,7 +110,7 @@ def _review_text(
     if saved_result is not None:
         return saved_result
 
-    timeout_seconds = REVIEW_TIMEOUT_SECONDS.get(model.provider, 30)
+    timeout_seconds = REVIEW_TIMEOUT_SECONDS.get(model.provider, DEFAULT_REVIEW_TIMEOUT_SECONDS)
     if timeout_seconds >= TASK_LEASE_SECONDS:
         extend_task_lease(
             task.task_id, lease_token=task.lease_token,

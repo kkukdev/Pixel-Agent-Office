@@ -10,6 +10,12 @@ from app.operational_log import trace_external_request
 
 
 DEFAULT_PROVIDER_ID = "nvidia"
+DEFAULT_LLM_TIMEOUT_SECONDS = 300.0
+PROBE_LLM_TIMEOUT_SECONDS = 120.0
+PROVIDER_LLM_TIMEOUT_SECONDS: dict[str, float] = {
+    "exaone": 3600.0,
+}
+
 LLM_PROVIDERS: dict[str, LLMProvider] = {
     DEFAULT_PROVIDER_ID: NvidiaProvider(),
     "openai": OpenAIProvider(),
@@ -34,6 +40,14 @@ def list_provider_models(provider_id: str) -> list[str]:
     return LLM_PROVIDERS[provider_id].list_models(api_key=require_provider_key(provider_id))
 
 
+def resolve_llm_timeout_seconds(
+    provider_id: str,
+    default: float = DEFAULT_LLM_TIMEOUT_SECONDS,
+) -> float:
+    """공급자 특성에 맞는 기본 텍스트 생성 제한 시간(초)을 반환한다."""
+    return PROVIDER_LLM_TIMEOUT_SECONDS.get(provider_id, default)
+
+
 def validate_provider_key(provider_id: str, api_key: str) -> None:
     """저장하기 전에 새 키로 해당 공급자에 인증한다."""
     provider = LLM_PROVIDERS[provider_id]
@@ -42,7 +56,8 @@ def validate_provider_key(provider_id: str, api_key: str) -> None:
         try:
             provider.complete_text(
                 K_EXAONE_MODEL_ID, [{"role": "user", "content": "Reply briefly with OK."}],
-                api_key=api_key, max_tokens=provider.probe_max_tokens, timeout_seconds=30.0,
+                api_key=api_key, max_tokens=provider.probe_max_tokens,
+                timeout_seconds=PROBE_LLM_TIMEOUT_SECONDS,
                 options=provider.completion_options(K_EXAONE_MODEL_ID, direct=True),
             )
         except LLMProviderError as error:
@@ -59,14 +74,19 @@ def complete_model_text(
     messages: list[ChatMessage],
     *,
     max_tokens: int,
-    timeout_seconds: float = 30.0,
+    timeout_seconds: float | None = None,
     direct: bool = False,
     task_id: str | None = None,
 ) -> str:
     provider = LLM_PROVIDERS[provider_id]
     api_key = require_provider_key(provider_id)
+    effective_timeout = (
+        resolve_llm_timeout_seconds(provider_id)
+        if timeout_seconds is None
+        else timeout_seconds
+    )
     with trace_external_request(task_id, provider_id, "generate_text") if task_id is not None else nullcontext():
         return provider.complete_text(
             model_id, messages, api_key=api_key, max_tokens=max_tokens,
-            timeout_seconds=timeout_seconds, options=provider.completion_options(model_id, direct=direct),
+            timeout_seconds=effective_timeout, options=provider.completion_options(model_id, direct=direct),
         )

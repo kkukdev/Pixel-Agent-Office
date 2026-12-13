@@ -44,7 +44,7 @@ class GeminiProvider:
         params: dict[str, str | int] = {"pageSize": 1000}
         while True:
             try:
-                response = httpx2.get(MODELS_URL, headers={"x-goog-api-key": api_key}, params=params, timeout=10)
+                response = httpx2.get(MODELS_URL, headers={"x-goog-api-key": api_key}, params=params, timeout=30)
             except httpx2.RequestError:
                 raise LLMProviderError("catalog_unavailable", "Gemini 모델 목록을 불러오지 못했습니다.") from None
             _check_status(response.status_code)
