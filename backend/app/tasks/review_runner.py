@@ -20,10 +20,18 @@ from app.integrations.llm_providers import LLM_PROVIDERS, complete_model_text, r
 from app.operational_log import log_event, trace_external_request
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.provider_settings import ModelReference, resolve_role_models
-from app.tasks.external_execution_repository import confirm_external_execution, reserve_external_execution
+from app.tasks.external_execution_repository import (
+    confirm_external_execution,
+    discard_unsubmitted_external_execution,
+    reserve_external_execution,
+)
 from app.tasks.model_execution import TaskModelRunner
 from app.tasks.review_batches import ReviewBatchError, build_review_batches
-from app.tasks.review_publication_repository import prepare_review_publication, snapshot_review_publication
+from app.tasks.review_publication_repository import (
+    prepare_review_publication,
+    save_review_publication_commits,
+    snapshot_review_publication,
+)
 from app.tasks.scheduler_settings import SchedulerSettings, load_scheduler_settings
 from app.tasks.task_leases import TASK_LEASE_SECONDS, TaskLeaseLostError, extend_task_lease
 from app.tasks.task_repository import (
@@ -212,6 +220,8 @@ def _run_claimed_review_task(
                 github_url = _publish_review(task, repository, report)
             except GitHubReviewPublicationError as error:
                 publication_error = error.code
+        elif prepared is None:
+            save_review_publication_commits(task, base_sha=report.base_sha, head_sha=report.head_sha)
 
         if mode != "github":
             report_markdown = report.markdown
@@ -374,7 +384,14 @@ def _publish_review(task: ClaimedReviewTask, repository: AllowedRepository, repo
             external_id, url = reconcile()
         else:
             external_id, url = sync()
-    except GitHubReviewPublicationError:
+    except GitHubReviewPublicationError as error:
+        if execution.state == "reserved" and error.code in {
+            "github_publish_visibility",
+            "github_publish_pr_changed",
+        }:
+            discard_unsubmitted_external_execution(
+                execution.execution_id, target_repo_id=task.target_repo_id
+            )
         raise
     except httpx2.HTTPStatusError as error:
         status = error.response.status_code

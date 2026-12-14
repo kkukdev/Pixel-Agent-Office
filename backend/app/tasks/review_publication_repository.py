@@ -34,6 +34,28 @@ def snapshot_review_publication(task: ClaimedReviewTask, repository: AllowedRepo
         return snapshot
 
 
+def save_review_publication_commits(task: ClaimedReviewTask, *, base_sha: str, head_sha: str) -> None:
+    """내부 전용 리뷰에서도 후속 수동 게시 검증에 사용할 base/head 커밋 SHA를 보존한다."""
+    with engine.begin() as connection:
+        updated = connection.execute(text("""
+            UPDATE github_review_publications
+            SET base_sha = COALESCE(base_sha, :base_sha),
+                head_sha = COALESCE(head_sha, :head_sha)
+            WHERE task_id = :task_id AND EXISTS (
+                SELECT 1 FROM tasks WHERE task_id = :task_id AND status = 'running'
+                    AND lease_token = :lease_token AND lease_expires_at > unixepoch()
+            )
+            RETURNING task_id
+        """), {
+            "task_id": task.task_id,
+            "base_sha": base_sha,
+            "head_sha": head_sha,
+            "lease_token": task.lease_token,
+        }).scalar_one_or_none()
+        if updated is None:
+            raise ReviewLeaseLostError("리뷰 커밋 정보를 저장할 실행 임대가 없습니다.")
+
+
 def prepare_review_publication(task: ClaimedReviewTask, *, base_sha: str, head_sha: str, report: str) -> None:
     """외부 요청 전에 보고서와 검토한 커밋을 저장해 중단 후 같은 결과를 복구한다."""
     with engine.begin() as connection:
