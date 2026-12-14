@@ -6,7 +6,11 @@ from pydantic import ValidationError
 from app.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
 from app.database import engine
 from app.integrations.llm import ChatMessage, LLMProviderError
-from app.integrations.llm_providers import complete_model_text, resolve_llm_timeout_seconds
+from app.integrations.llm_providers import (
+    complete_model_text,
+    resolve_llm_timeout_seconds,
+    resolve_model_max_tokens,
+)
 from app.operational_log import log_event
 from app.provider_settings import ModelReference, resolve_role_models
 from app.tasks.command_repository import (
@@ -30,6 +34,8 @@ from app.tasks.task_leases import (
 PM_PLAN_TIMEOUT_SECONDS = 300.0
 COMMAND_TIMEOUT_SECONDS = 300.0
 COMMAND_LEASE_RESULT_BUFFER_SECONDS = 120
+PM_PLAN_DEFAULT_MAX_TOKENS = 4096
+DIRECT_COMMAND_DEFAULT_MAX_TOKENS = 4096
 
 
 def _ensure_command_lease(task_id: str, lease_token: str, timeout_seconds: float) -> None:
@@ -59,6 +65,9 @@ def _generate_plan(
         raise LLMProviderError("no_plan_roles", "PM이 하위 작업을 맡길 수 있는 역할이 없습니다.")
 
     timeout_seconds = resolve_llm_timeout_seconds(model.provider, default=PM_PLAN_TIMEOUT_SECONDS)
+    max_tokens = resolve_model_max_tokens(
+        model.provider, model.max_tokens, default=PM_PLAN_DEFAULT_MAX_TOKENS
+    )
     _ensure_command_lease(task_id, lease_token, timeout_seconds)
 
     response = complete_model_text(
@@ -81,7 +90,7 @@ def _generate_plan(
                 "content": dumps({"instruction": instruction, "available_roles": available_roles}, ensure_ascii=False),
             },
         ],
-        max_tokens=4096, direct=True, timeout_seconds=timeout_seconds, task_id=task_id,
+        max_tokens=max_tokens, direct=True, timeout_seconds=timeout_seconds, task_id=task_id,
     )
     # 코드 블록으로 감싼 JSON도 본문만 꺼내 동일한 계획 검증을 거친다.
     opening, _, contents = response.partition("\n")
@@ -173,10 +182,13 @@ def run_next_command_task(
                 timeout_seconds = resolve_llm_timeout_seconds(
                     selected.provider, default=COMMAND_TIMEOUT_SECONDS
                 )
+                max_tokens = resolve_model_max_tokens(
+                    selected.provider, selected.max_tokens, default=DIRECT_COMMAND_DEFAULT_MAX_TOKENS
+                )
                 _ensure_command_lease(task.task_id, task.lease_token, timeout_seconds)
                 return complete_model_text(
                     selected.provider, selected.model_id, messages,
-                    max_tokens=2048, timeout_seconds=timeout_seconds, task_id=task.task_id,
+                    max_tokens=max_tokens, timeout_seconds=timeout_seconds, task_id=task.task_id,
                 )
 
             result = model_runner.run(run_direct_command)

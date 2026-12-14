@@ -16,7 +16,7 @@ from app.integrations.github_app import (
     sync_pull_request_review,
 )
 from app.integrations.llm import ChatMessage, LLMProviderError
-from app.integrations.llm_providers import LLM_PROVIDERS, complete_model_text
+from app.integrations.llm_providers import LLM_PROVIDERS, complete_model_text, resolve_model_max_tokens
 from app.operational_log import log_event, trace_external_request
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.provider_settings import ModelReference, resolve_role_models
@@ -42,8 +42,6 @@ from app.tasks.tool_permissions import ReviewToolPermissionError, require_review
 DEFAULT_REVIEW_TIMEOUT_SECONDS = 600
 REVIEW_TIMEOUT_SECONDS = {"exaone": 3600}
 REVIEW_LEASE_RESULT_BUFFER_SECONDS = 120
-# EXAONE은 추론과 최종 답변에 같은 생성 토큰 한도를 사용한다.
-REVIEW_MAX_TOKENS = {"exaone": 8192}
 
 
 def _load_review_limits() -> tuple[SchedulerSettings, AgentRole | None]:
@@ -69,7 +67,7 @@ def _review_text(
     같은 입력의 응답을 재사용하고, 새 응답은 부분별로 저장
     """
     provider = LLM_PROVIDERS[model.provider]
-    max_tokens = REVIEW_MAX_TOKENS.get(model.provider, max_tokens)
+    max_tokens = resolve_model_max_tokens(model.provider, model.max_tokens, default=max_tokens)
     require_review_tool_permission(
         provider.review_tool_action,
         permission_mode=task.permission_mode,

@@ -15,6 +15,10 @@ PROBE_LLM_TIMEOUT_SECONDS = 120.0
 PROVIDER_LLM_TIMEOUT_SECONDS: dict[str, float] = {
     "exaone": 3600.0,
 }
+# EXAONE은 추론과 최종 답변에 같은 생성 토큰 한도를 사용한다.
+PROVIDER_DEFAULT_MAX_TOKENS: dict[str, int] = {
+    "exaone": 8192,
+}
 
 LLM_PROVIDERS: dict[str, LLMProvider] = {
     DEFAULT_PROVIDER_ID: NvidiaProvider(),
@@ -46,6 +50,18 @@ def resolve_llm_timeout_seconds(
 ) -> float:
     """공급자 특성에 맞는 기본 텍스트 생성 제한 시간(초)을 반환한다."""
     return PROVIDER_LLM_TIMEOUT_SECONDS.get(provider_id, default)
+
+
+def resolve_model_max_tokens(
+    provider_id: str,
+    configured_max_tokens: int | None,
+    *,
+    default: int,
+) -> int:
+    """역할 모델에 지정된 max_tokens를 우선 적용하고, 미설정 시 공급자·작업 기본값을 반환한다."""
+    if configured_max_tokens is not None:
+        return configured_max_tokens
+    return PROVIDER_DEFAULT_MAX_TOKENS.get(provider_id, default)
 
 
 def validate_provider_key(provider_id: str, api_key: str) -> None:
