@@ -122,6 +122,44 @@
   font-size: var(--text-xs);
 }
 
+.model-max-tokens-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.model-preset-chip {
+  min-height: 1.75rem;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.model-preset-chip:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.model-preset-chip[aria-pressed='true'] {
+  border-color: var(--accent-primary);
+  background: var(--accent-signature);
+  color: var(--color-pure-white);
+}
+
+.settings-field-error {
+  margin: 0;
+  color: var(--status-danger);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
 .settings-field :is(input, select) {
   height: 2.5rem;
 }
@@ -392,5 +430,11 @@
   .settings-field :is(input, select) {
     height: auto;
     min-height: 44px;
+  }
+
+  .model-preset-chip {
+    min-height: 44px;
+    padding-inline: 0.75rem;
+    font-size: var(--text-sm);
   }
 }
