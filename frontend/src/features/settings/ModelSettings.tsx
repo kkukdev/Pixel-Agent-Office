@@ -1,12 +1,13 @@
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 
 import { AlertBanner, Badge, Button, ConfirmDialog, Panel } from '../../shared/ui'
 import './ModelSettings.css'
 
 
 const settingsPath = '/api/model-settings'
+const CUSTOM_MODEL_OPTION = '__custom__'
 
-type Model = { provider: string; model_id: string }
+type Model = { provider: string; model_id: string; max_tokens?: number | null }
 type Models = { primary: Model; fallback: Model | null }
 type RoleSettings = { role_id: string; label: string; max_parallel_runs: number; models: Models }
 type Provider = {
@@ -38,12 +39,65 @@ export function ModelSettings() {
   const [loadError, setLoadError] = useState('')
   const [catalogs, setCatalogs] = useState<Record<string, string[]>>({})
   const [catalogFeedback, setCatalogFeedback] = useState<{ error: boolean; text: string } | null>(null)
-  const [loadingCatalog, setLoadingCatalog] = useState<string | null>(null)
+  const [loadingCatalogs, setLoadingCatalogs] = useState<ReadonlySet<string>>(() => new Set())
   const [savingKey, setSavingKey] = useState(false)
   const [saving, setSaving] = useState(false)
+  const catalogControllers = useRef<Map<string, AbortController>>(new Map())
+
+  const fetchProviderCatalog = useCallback(async (
+    provider: Pick<Provider, 'provider_id' | 'label'>,
+    options: { silent?: boolean } = {},
+  ) => {
+    const { silent = false } = options
+    catalogControllers.current.get(provider.provider_id)?.abort()
+    const controller = new AbortController()
+    catalogControllers.current.set(provider.provider_id, controller)
+
+    setLoadingCatalogs((current) => new Set([...current, provider.provider_id]))
+    if (!silent) setCatalogFeedback(null)
+
+    try {
+      const response = await fetch(`${settingsPath}/${encodeURIComponent(provider.provider_id)}/models`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+      if (!response.ok) throw await requestError(response, '모델 목록을 불러오지 못했습니다.')
+      const ids: string[] = await response.json()
+      if (controller.signal.aborted) return
+
+      setCatalogs((current) => ({ ...current, [provider.provider_id]: ids }))
+      if (!silent) {
+        setCatalogFeedback({
+          error: false,
+          text: ids.length
+            ? `${provider.label} 모델 후보 ${ids.length}개를 불러왔습니다. 아래 드롭다운에서 선택하거나 목록에 없는 모델 ID를 직접 입력할 수 있습니다.`
+            : `${provider.label}에서 조회된 모델이 없습니다. 모델 ID를 직접 입력해 주세요.`,
+        })
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && !silent) {
+        setCatalogFeedback({
+          error: true,
+          text: error instanceof Error ? error.message : '모델 목록 조회 실패',
+        })
+      }
+    } finally {
+      if (catalogControllers.current.get(provider.provider_id) === controller) {
+        catalogControllers.current.delete(provider.provider_id)
+      }
+      setLoadingCatalogs((current) => {
+        if (!current.has(provider.provider_id)) return current
+        const next = new Set(current)
+        next.delete(provider.provider_id)
+        return next
+      })
+    }
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
+    const activeCatalogControllers = catalogControllers.current
+
     async function load() {
       try {
         const response = await fetch(settingsPath, { cache: 'no-store', signal: controller.signal })
@@ -52,6 +106,12 @@ export function ModelSettings() {
         if (controller.signal.aborted) return
         setSettings(data)
         setRoleId(data.roles[0]?.role_id ?? '')
+
+        for (const provider of data.providers) {
+          if (provider.key_configured) {
+            void fetchProviderCatalog(provider, { silent: true })
+          }
+        }
       } catch (error) {
         if (!controller.signal.aborted) {
           setLoadError(error instanceof Error ? error.message : '모델 설정 조회 실패')
@@ -59,44 +119,27 @@ export function ModelSettings() {
       }
     }
     void load()
-    return () => controller.abort()
-  }, [])
-
-  async function loadCatalog(provider: Provider) {
-    setLoadingCatalog(provider.provider_id)
-    setCatalogFeedback(null)
-    try {
-      const response = await fetch(`${settingsPath}/${encodeURIComponent(provider.provider_id)}/models`, {
-        cache: 'no-store',
-      })
-      if (!response.ok) throw await requestError(response, '모델 목록을 불러오지 못했습니다.')
-      const ids: string[] = await response.json()
-      setCatalogs((current) => ({ ...current, [provider.provider_id]: ids }))
-      setCatalogFeedback({
-        error: false,
-        text: ids.length
-          ? `${provider.label} 모델 후보 ${ids.length}개를 불러왔습니다. 아래 모델 ID 입력창에서 자동완성으로 선택하거나 직접 입력할 수 있습니다.`
-          : `${provider.label}에서 조회된 모델이 없습니다. 모델 ID를 직접 입력해 주세요.`,
-      })
-    } catch (error) {
-      setCatalogFeedback({
-        error: true,
-        text: error instanceof Error ? error.message : '모델 목록 조회 실패',
-      })
-    } finally {
-      setLoadingCatalog(null)
+    return () => {
+      controller.abort()
+      for (const catalogController of activeCatalogControllers.values()) {
+        catalogController.abort()
+      }
+      activeCatalogControllers.clear()
     }
-  }
+  }, [fetchProviderCatalog])
 
-  function updateKeyStatus(providerId: string, configured: boolean) {
+  function updateKeyStatus(provider: Provider, configured: boolean) {
     setSettings((current) => current && ({
       ...current,
-      providers: current.providers.map((provider) => provider.provider_id === providerId
-        ? { ...provider, key_configured: configured }
-        : provider),
+      providers: current.providers.map((entry) => entry.provider_id === provider.provider_id
+        ? { ...entry, key_configured: configured }
+        : entry),
     }))
-    setCatalogs((current) => ({ ...current, [providerId]: [] }))
+    setCatalogs((current) => ({ ...current, [provider.provider_id]: [] }))
     setCatalogFeedback(null)
+    if (configured) {
+      void fetchProviderCatalog(provider, { silent: true })
+    }
   }
 
   if (loadError) {
@@ -140,12 +183,11 @@ export function ModelSettings() {
                 key={provider.provider_id}
                 provider={provider}
                 catalogCount={catalogs[provider.provider_id]?.length ?? 0}
-                isLoadingCatalog={loadingCatalog === provider.provider_id}
-                disabled={loadingCatalog !== null || savingKey}
+                isLoadingCatalog={loadingCatalogs.has(provider.provider_id)}
+                disabled={savingKey}
                 onSaving={setSavingKey}
-                onSaved={(configured) => updateKeyStatus(provider.provider_id, configured)}
-                onLoadCatalog={() => void loadCatalog(provider)}
-                catalogIds={catalogs[provider.provider_id] ?? []}
+                onSaved={(configured) => updateKeyStatus(provider, configured)}
+                onLoadCatalog={() => void fetchProviderCatalog(provider)}
               />
             ))}
           </div>
@@ -200,6 +242,9 @@ export function ModelSettings() {
               key={role.role_id}
               role={role}
               settings={settings}
+              catalogs={catalogs}
+              loadingCatalogs={loadingCatalogs}
+              onRefreshCatalog={(provider) => void fetchProviderCatalog(provider)}
               onSaving={setSaving}
               onSaved={(models) => setSettings((current) => current && ({
                 ...current,
@@ -217,7 +262,6 @@ export function ModelSettings() {
 function ProviderKeyCard({
   provider,
   catalogCount,
-  catalogIds,
   isLoadingCatalog,
   disabled,
   onSaving,
@@ -226,7 +270,6 @@ function ProviderKeyCard({
 }: {
   provider: Provider
   catalogCount: number
-  catalogIds: string[]
   isLoadingCatalog: boolean
   disabled: boolean
   onSaving: (saving: boolean) => void
@@ -342,26 +385,24 @@ function ProviderKeyCard({
 
       <div className="provider-catalog-bar">
         <span className="provider-catalog-meta">
-          {catalogCount > 0
-            ? `모델 후보 ${catalogCount}개 로드됨`
-            : provider.key_configured
-              ? '모델 후보 목록을 조회할 수 있습니다.'
-              : '키를 등록하면 모델 목록을 조회할 수 있습니다.'}
+          {isLoadingCatalog
+            ? '모델 후보 목록을 불러오는 중입니다…'
+            : catalogCount > 0
+              ? `모델 후보 ${catalogCount}개 로드됨`
+              : provider.key_configured
+                ? '모델 후보 목록을 조회할 수 있습니다.'
+                : '키를 등록하면 모델 목록을 조회할 수 있습니다.'}
         </span>
         <Button
           variant="secondary"
           size="sm"
-          disabled={!provider.key_configured || disabled}
+          disabled={!provider.key_configured || disabled || isLoadingCatalog}
           isLoading={isLoadingCatalog}
           onClick={onLoadCatalog}
         >
-          {isLoadingCatalog ? '목록 조회 중…' : '모델 목록 조회'}
+          {isLoadingCatalog ? '목록 조회 중…' : (catalogCount > 0 ? '목록 새로고침' : '모델 목록 조회')}
         </Button>
       </div>
-
-      <datalist id={`model-catalog-${provider.provider_id}`}>
-        {catalogIds.map((id) => <option key={id} value={id} />)}
-      </datalist>
 
       <ConfirmDialog
         open={confirmDeleteOpen}
@@ -382,11 +423,17 @@ function ProviderKeyCard({
 function RoleModelForm({
   role,
   settings,
+  catalogs,
+  loadingCatalogs,
+  onRefreshCatalog,
   onSaving,
   onSaved,
 }: {
   role: RoleSettings
   settings: Settings
+  catalogs: Record<string, string[]>
+  loadingCatalogs: ReadonlySet<string>
+  onRefreshCatalog: (provider: Provider) => void
   onSaving: (saving: boolean) => void
   onSaved: (models: Models) => void
 }) {
@@ -494,6 +541,9 @@ function RoleModelForm({
             label="주 모델"
             model={primary}
             providers={settings.providers}
+            catalogIds={catalogs[primary.provider] ?? []}
+            isLoadingCatalog={loadingCatalogs.has(primary.provider)}
+            onRefreshCatalog={onRefreshCatalog}
             isTesting={testingSlot === 'primary'}
             onChange={(model) => { if (model) setPrimary(model) }}
             onTest={(model) => test('primary', model)}
@@ -503,6 +553,9 @@ function RoleModelForm({
             label="예비 모델"
             model={fallback}
             providers={settings.providers}
+            catalogIds={fallback ? (catalogs[fallback.provider] ?? []) : []}
+            isLoadingCatalog={fallback ? loadingCatalogs.has(fallback.provider) : false}
+            onRefreshCatalog={onRefreshCatalog}
             optional
             isTesting={testingSlot === 'fallback'}
             onChange={setFallback}
@@ -606,6 +659,9 @@ function ModelFields({
   label,
   model,
   providers,
+  catalogIds,
+  isLoadingCatalog,
+  onRefreshCatalog,
   optional = false,
   isTesting,
   onChange,
@@ -615,14 +671,30 @@ function ModelFields({
   label: string
   model: Model | null
   providers: Provider[]
+  catalogIds: string[]
+  isLoadingCatalog: boolean
+  onRefreshCatalog: (provider: Provider) => void
   optional?: boolean
   isTesting: boolean
   onChange: (model: Model | null) => void
   onTest: (model: Model) => Promise<void>
 }) {
   const providerId = useId()
+  const catalogSelectId = useId()
+  const catalogFilterId = useId()
   const modelInputId = useId()
+  const modelInputRef = useRef<HTMLInputElement>(null)
+  const [filterQuery, setFilterQuery] = useState('')
   const provider = providers.find((entry) => entry.provider_id === model?.provider)
+
+  const trimmedQuery = filterQuery.trim().toLowerCase()
+  const filteredCatalogIds = trimmedQuery
+    ? catalogIds.filter((id) => id.toLowerCase().includes(trimmedQuery))
+    : catalogIds
+
+  const currentModelId = model ? normalizedModelId(model) : ''
+  const isInFilteredCatalog = Boolean(currentModelId && filteredCatalogIds.includes(currentModelId))
+  const isInFullCatalog = Boolean(currentModelId && catalogIds.includes(currentModelId))
 
   return (
     <div className={`model-slot-card${slot === 'primary' ? ' model-slot-card--primary' : ''}`}>
@@ -641,6 +713,7 @@ function ModelFields({
             value={model?.provider ?? ''}
             onChange={(event) => {
               const id = event.target.value
+              setFilterQuery('')
               onChange(id ? { provider: id, model_id: '' } : null)
             }}
           >
@@ -654,18 +727,98 @@ function ModelFields({
         </div>
 
         {model ? (
-          <div className="settings-field">
-            <label htmlFor={modelInputId}>{label} ID</label>
-            <input
-              id={modelInputId}
-              list={`model-catalog-${model.provider}`}
-              value={model.model_id}
-              placeholder="목록에서 선택하거나 모델 ID 직접 입력"
-              onChange={(event) => onChange({ ...model, model_id: event.target.value })}
-              required
-              maxLength={200}
-            />
-          </div>
+          <>
+            <div className="settings-field">
+              <div className="settings-field-label-row">
+                <label htmlFor={catalogSelectId}>후보 모델 선택</label>
+                <span className="settings-field-meta">
+                  {catalogIds.length > 0 && (
+                    <span>
+                      {trimmedQuery
+                        ? `검색 ${filteredCatalogIds.length} / ${catalogIds.length}개`
+                        : `전체 ${catalogIds.length}개`}
+                    </span>
+                  )}
+                  {provider?.key_configured && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={isLoadingCatalog}
+                      isLoading={isLoadingCatalog}
+                      onClick={() => onRefreshCatalog(provider)}
+                    >
+                      {isLoadingCatalog ? '불러오는 중…' : (catalogIds.length > 0 ? '목록 새로고침' : '목록 불러오기')}
+                    </Button>
+                  )}
+                </span>
+              </div>
+
+              {catalogIds.length > 0 ? (
+                <div className="model-catalog-picker">
+                  {catalogIds.length > 12 && (
+                    <input
+                      id={catalogFilterId}
+                      className="model-catalog-search"
+                      type="search"
+                      aria-label={`${label} 후보 검색`}
+                      placeholder="모델 이름 필터 (예: kimi, nemotron, gpt, gemini)"
+                      value={filterQuery}
+                      onChange={(event) => setFilterQuery(event.target.value)}
+                    />
+                  )}
+                  <select
+                    id={catalogSelectId}
+                    value={isInFilteredCatalog ? currentModelId : CUSTOM_MODEL_OPTION}
+                    onChange={(event) => {
+                      const nextValue = event.target.value
+                      if (nextValue === CUSTOM_MODEL_OPTION) {
+                        modelInputRef.current?.focus()
+                        return
+                      }
+                      onChange({ ...model, model_id: nextValue })
+                    }}
+                  >
+                    <option value={CUSTOM_MODEL_OPTION}>
+                      {currentModelId
+                        ? (isInFullCatalog
+                          ? '다른 모델 선택 또는 아래에서 직접 입력'
+                          : `직접 입력 사용 (${currentModelId})`)
+                        : '목록에서 모델을 선택해 주세요'}
+                    </option>
+                    {filteredCatalogIds.map((id) => (
+                      <option key={id} value={id}>{id}</option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <p className="settings-field-hint">
+                  {isLoadingCatalog
+                    ? `${provider?.label ?? '공급자'} 모델 목록을 자동으로 불러오는 중입니다…`
+                    : provider?.key_configured
+                      ? '조회된 후보가 없습니다. 목록 불러오기를 누르거나 아래에 모델 ID를 직접 입력해 주세요.'
+                      : '상단에서 API 키를 등록하면 공급자 모델 목록을 바로 선택할 수 있습니다. (직접 입력 가능)'}
+                </p>
+              )}
+            </div>
+
+            <div className="settings-field">
+              <label htmlFor={modelInputId}>{label} ID (직접 입력 가능)</label>
+              <input
+                ref={modelInputRef}
+                id={modelInputId}
+                value={model.model_id}
+                placeholder="예: moonshotai/kimi-k3.1-pro"
+                onChange={(event) => onChange({ ...model, model_id: event.target.value })}
+                required
+                maxLength={200}
+              />
+              {catalogIds.length > 0 && currentModelId && !isInFullCatalog && (
+                <p className="settings-field-hint">
+                  카탈로그 목록에 없는 최신·프리뷰 모델 ID를 직접 입력 중입니다. 그대로 테스트 및 저장할 수 있습니다.
+                </p>
+              )}
+            </div>
+          </>
         ) : (
           <p className="model-slot-empty">
             예비 모델을 사용하지 않도록 설정되어 있습니다. 필요할 때 공급자를 선택해 Fallback 모델을 지정할 수 있습니다.
