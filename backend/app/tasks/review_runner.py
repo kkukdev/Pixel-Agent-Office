@@ -13,22 +13,18 @@ from app.integrations.github_app import (
     PullRequestHeadChangedError,
     read_pull_request_diff,
     read_pull_request_files,
-    sync_pull_request_review,
 )
 from app.integrations.llm import ChatMessage, LLMProviderError
 from app.integrations.llm_providers import LLM_PROVIDERS, complete_model_text, resolve_model_max_tokens
 from app.operational_log import log_event, trace_external_request
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.provider_settings import ModelReference, resolve_role_models
-from app.tasks.external_execution_repository import (
-    confirm_external_execution,
-    discard_unsubmitted_external_execution,
-    reserve_external_execution,
-)
+from app.tasks.external_execution_repository import reserve_external_execution
 from app.tasks.model_execution import TaskModelRunner
 from app.tasks.review_batches import ReviewBatchError, build_review_batches
 from app.tasks.review_publication_repository import (
     prepare_review_publication,
+    publish_review_report,
     save_review_publication_commits,
     snapshot_review_publication,
 )
@@ -354,56 +350,18 @@ def _publish_review(task: ClaimedReviewTask, repository: AllowedRepository, repo
         task.task_id, target_repo_id=task.target_repo_id, lease_token=task.lease_token,
         action=action, operation_key=task.task_id,
     )
-
-    def sync(*, body: str | None = None) -> tuple[str, str]:
-        operation = "publish_pull_request_review" if body is not None else "lookup_published_review"
-        with trace_external_request(task.task_id, "github", operation):
-            return sync_pull_request_review(
-                repository.project_id, task.pull_number, repo_id=task.target_repo_id,
-                installation_id=repository.installation_id, base_sha=report.base_sha, head_sha=report.head_sha,
-                execution_id=execution.execution_id, report=body, confirmed_id=execution.external_id,
-            )
-
-    def reconcile() -> tuple[str, str]:
-        try:
-            return sync()
-        except (httpx2.HTTPError, OSError, ValueError, KeyError) as error:
-            raise GitHubReviewPublicationError("github_publish_unconfirmed") from error
-
-    try:
-        if execution.state == "reserved":
-            try:
-                external_id, url = sync(body=report.markdown)
-            except httpx2.HTTPStatusError as error:
-                if error.response.status_code < 500:
-                    raise
-                external_id, url = reconcile()
-            except (httpx2.TransportError, ValueError, KeyError):
-                external_id, url = reconcile()
-        elif execution.state == "needs_check":
-            external_id, url = reconcile()
-        else:
-            external_id, url = sync()
-    except GitHubReviewPublicationError as error:
-        if execution.state == "reserved" and error.code in {
-            "github_publish_visibility",
-            "github_publish_pr_changed",
-        }:
-            discard_unsubmitted_external_execution(
-                execution.execution_id, target_repo_id=task.target_repo_id
-            )
-        raise
-    except httpx2.HTTPStatusError as error:
-        status = error.response.status_code
-        denied = status in {401, 403} or (status == 422 and error.request.url.path.endswith("/access_tokens"))
-        code = "github_publish_permission_denied" if denied else "github_publish_failed"
-        raise GitHubReviewPublicationError(code) from error
-    except (httpx2.HTTPError, OSError, RuntimeError, ValueError, KeyError) as error:
-        raise GitHubReviewPublicationError("github_publish_failed") from error
-
-    if not confirm_external_execution(execution.execution_id, target_repo_id=task.target_repo_id, external_id=external_id):
-        raise GitHubReviewPublicationError("github_publish_unconfirmed")
-    return url
+    return publish_review_report(
+        task_id=task.task_id,
+        project_id=repository.project_id,
+        pull_number=task.pull_number,
+        target_repo_id=task.target_repo_id,
+        installation_id=repository.installation_id,
+        base_sha=report.base_sha,
+        head_sha=report.head_sha,
+        report_markdown=report.markdown,
+        execution=execution,
+        allow_public=False,
+    )
 
 
 def run_next_review_task(

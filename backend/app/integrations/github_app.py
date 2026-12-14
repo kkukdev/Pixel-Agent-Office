@@ -409,6 +409,7 @@ def sync_pull_request_review(
     execution_id: str,
     report: str | None = None,
     confirmed_id: str | None = None,
+    allow_public: bool = False,
 ) -> tuple[str, str]:
     """첫 예약의 보고서를 게시하거나 같은 App이 작성한 기존 리뷰를 찾아 반환한다."""
     marker = f"<!-- pixel-agent-office-review:{execution_id} -->"
@@ -426,7 +427,10 @@ def sync_pull_request_review(
             response = client.get(repository_path, headers=auth_headers)
             response.raise_for_status()
             repository = response.json()
-            if repository["id"] != repo_id or repository.get("visibility") != "private":
+            visibility = repository.get("visibility")
+            if repository["id"] != repo_id or (
+                visibility != "private" and not (allow_public and visibility == "public")
+            ):
                 raise GitHubReviewPublicationError("github_publish_visibility")
 
             response = client.get(pull_path, headers=auth_headers)
