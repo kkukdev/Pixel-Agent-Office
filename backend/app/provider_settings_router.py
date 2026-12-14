@@ -16,7 +16,14 @@ from app.integrations.llm_providers import (
     validate_provider_key,
 )
 from app.integrations.provider_secrets import save_provider_key
-from app.provider_settings import ModelId, ProviderSettingsError, RoleModels, load_provider_settings, save_role_models
+from app.provider_settings import (
+    ModelId,
+    ModelMaxTokens,
+    ProviderSettingsError,
+    RoleModels,
+    load_provider_settings,
+    save_role_models,
+)
 from app.tasks.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
 
 
@@ -50,6 +57,7 @@ class ModelTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     model_id: ModelId
+    max_tokens: ModelMaxTokens | None = None
 
 
 class ProviderKeyUpdate(BaseModel):
