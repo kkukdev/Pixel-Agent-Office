@@ -16,7 +16,14 @@ from app.integrations.llm_providers import (
     validate_provider_key,
 )
 from app.integrations.provider_secrets import save_provider_key
-from app.provider_settings import ModelId, ProviderSettingsError, RoleModels, load_provider_settings, save_role_models
+from app.provider_settings import (
+    ModelId,
+    ModelMaxTokens,
+    ProviderSettingsError,
+    RoleModels,
+    load_provider_settings,
+    save_role_models,
+)
 from app.tasks.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
 
 
@@ -50,6 +57,7 @@ class ModelTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     model_id: ModelId
+    max_tokens: ModelMaxTokens | None = None
 
 
 class ProviderKeyUpdate(BaseModel):
@@ -175,10 +183,15 @@ def test_provider_model(
     if action != f"{provider_id}-model-test":
         raise HTTPException(status_code=403, detail="모델 테스트 요청을 확인할 수 없습니다.")
     try:
+        max_tokens = (
+            request.max_tokens
+            if request.max_tokens is not None
+            else LLM_PROVIDERS[provider_id].probe_max_tokens
+        )
         complete_model_text(
             provider_id, request.model_id,
             [{"role": "user", "content": "Reply briefly with OK."}],
-            max_tokens=LLM_PROVIDERS[provider_id].probe_max_tokens,
+            max_tokens=max_tokens,
             timeout_seconds=PROBE_LLM_TIMEOUT_SECONDS,
             direct=True,
         )

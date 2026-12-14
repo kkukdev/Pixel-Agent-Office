@@ -468,6 +468,14 @@ export async function createOfficeLayout(
   }
 
   function recomputeSeatVisualStates() {
+    // 실제 실행 임대(leased_seats)가 잡힌 좌석이 있는 역할은 보조 'running' 상태를 중복 표시하지 않는다.
+    const rolesWithLeasedRunner = new Set<string>()
+    for (const entry of characters.values()) {
+      if (entry.character.sprite.visible && entry.assignment?.isRunning) {
+        rolesWithLeasedRunner.add(entry.assignment.roleId)
+      }
+    }
+
     // 역할별 보조 상태(승인 대기·대기열·실패·fallback 실행)는 해당 역할의 첫 유휴 좌석에 표시
     const appliedFallbackRoles = new Set<string>()
 
@@ -486,8 +494,9 @@ export async function createOfficeLayout(
 
       const roleId = entry.assignment?.roleId
       const roleStatus = roleId ? roleStatuses.get(roleId) : undefined
+      const skipDuplicateRunning = roleStatus === 'running' && roleId !== undefined && rolesWithLeasedRunner.has(roleId)
 
-      if (roleId && roleStatus && roleStatus !== 'idle' && !appliedFallbackRoles.has(roleId)) {
+      if (roleId && roleStatus && roleStatus !== 'idle' && !skipDuplicateRunning && !appliedFallbackRoles.has(roleId)) {
         appliedFallbackRoles.add(roleId)
         entry.visualStatus = roleStatus
         entry.activity = roleStatus === 'running' ? getRoleWorkingActivity(roleId) : 'idle'

@@ -15,9 +15,12 @@ from app.paths import PROJECT_ROOT
 
 
 PROVIDER_SETTINGS_PATH = PROJECT_ROOT / "config" / "providers.yaml"
+MIN_MODEL_MAX_TOKENS = 128
+MAX_MODEL_MAX_TOKENS = 131072
 RoleId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$")]
 ProviderId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$")]
 ModelId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$", max_length=200)]
+ModelMaxTokens = Annotated[int, Field(ge=MIN_MODEL_MAX_TOKENS, le=MAX_MODEL_MAX_TOKENS)]
 _write_lock = Lock()
 
 
@@ -30,6 +33,7 @@ class ModelReference(BaseModel):
 
     provider: ProviderId
     model_id: ModelId
+    max_tokens: ModelMaxTokens | None = None
 
     @field_validator("provider")
     @classmethod
@@ -63,7 +67,11 @@ class RoleModels(BaseModel):
 
     @model_validator(mode="after")
     def distinct_models(self) -> "RoleModels":
-        if self.primary == self.fallback:
+        if (
+            self.fallback is not None
+            and self.primary.provider == self.fallback.provider
+            and self.primary.model_id == self.fallback.model_id
+        ):
             raise ValueError("주 모델과 예비 모델은 서로 달라야 합니다.")
         return self
 
