@@ -14,6 +14,7 @@ from ruamel.yaml.error import YAMLError
 from app.agent_settings import AgentSettings, AgentSettingsError, load_agent_settings
 from app.auth.github_auth import GitHubSession, github_auth_router, require_github_session
 from app.integrations.github_app import (
+    GitHubReviewPublicationError,
     PullRequestSummary,
     list_user_repository_pairs,
     list_open_pull_requests,
@@ -29,9 +30,16 @@ from app.tasks.change_request_repository import (
     choose_change_follow_up,
     decide_requirement_change,
 )
+from app.tasks.external_execution_repository import reserve_manual_external_execution
 from app.tasks.permission_repository import decide_review_permission
 from app.tasks.plan_repository import PlannedTask, TaskPlanRequest, read_task_plan, save_task_plan
 from app.tasks.research_schedule_router import research_schedules_router
+from app.tasks.review_publication_repository import (
+    extract_report_commit_shas,
+    publish_review_report,
+    read_manual_publication_target,
+    save_manual_review_publication_result,
+)
 from app.tasks.task_leases import LeasedOfficeSeat, read_leased_office_seats
 from app.tasks.task_repository import (
     CommandRoutingMode,
@@ -781,6 +789,113 @@ def register_review(
     )
 
     return ReviewAccepted(task_id=UUID(task_id))
+
+
+_MANUAL_PUBLISH_ERRORS: dict[str, tuple[int, str]] = {
+    "github_publish_permission_denied": (403, "GitHub App에 리뷰 게시 권한이 없습니다."),
+    "github_publish_pr_changed": (409, "리뷰 이후 PR이 닫혔거나 커밋이 변경되었습니다."),
+    "github_publish_visibility": (409, "저장소 공개 범위를 확인할 수 없어 GitHub 게시를 중단했습니다."),
+    "github_publish_unconfirmed": (502, "GitHub에서 게시 결과를 확인하지 못했습니다. PR에서 게시 여부를 확인해 주세요."),
+    "github_publish_failed": (502, "GitHub에 리뷰를 게시하지 못했습니다."),
+}
+
+
+@tasks_router.post(
+    "/{task_id}/review-publication",
+    summary="완료된 내부 PR 리뷰 보고서를 GitHub PR에 수동 게시",
+    responses={
+        403: {"description": "게시 요청 헤더가 없거나 저장소 게시 권한이 없음"},
+        404: {"description": "게시할 PR 리뷰 작업을 찾을 수 없음"},
+        409: {"description": "아직 완료되지 않았거나 이미 게시됨, 또는 PR 커밋이 변경됨"},
+        502: {"description": "GitHub API 통신 오류로 게시를 완료하지 못함"},
+    },
+)
+async def publish_task_review(
+    task_id: UUID,
+    repositories: ReviewableRepositories,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> ReviewPublication:
+    """관리자가 검토한 완료 PR 리뷰 보고서를 해당 GitHub PR 댓글로 게시한다."""
+    if action != "task-review-publish":
+        raise HTTPException(status_code=403, detail="리뷰 게시 요청을 확인할 수 없습니다.")
+
+    target = read_manual_publication_target(str(task_id))
+    if target is None or target.pull_number is None:
+        raise HTTPException(status_code=404, detail="게시할 PR 리뷰 작업을 찾을 수 없습니다.")
+    if target.status != "completed" or not target.result_markdown:
+        raise HTTPException(status_code=409, detail="완료된 PR 리뷰 보고서만 GitHub에 게시할 수 있습니다.")
+    if target.github_url is not None:
+        raise HTTPException(status_code=409, detail="이미 GitHub PR에 게시된 리뷰입니다.")
+
+    repository = next(
+        (repo for repo in repositories.values() if repo.repo_id == target.target_repo_id),
+        None,
+    )
+    if repository is None:
+        raise HTTPException(status_code=403, detail="이 저장소에 리뷰를 게시할 권한이 없습니다.")
+    if target.installation_id is not None and target.installation_id != repository.installation_id:
+        raise HTTPException(status_code=409, detail="리뷰에 저장된 App 설치가 현재 프로젝트 설정과 일치하지 않습니다.")
+
+    if target.base_sha and target.head_sha:
+        base_sha, head_sha = target.base_sha, target.head_sha
+    else:
+        extracted = extract_report_commit_shas(target.result_markdown)
+        if extracted is None:
+            raise HTTPException(status_code=409, detail="리뷰 대상 커밋 정보를 확인할 수 없어 GitHub에 게시할 수 없습니다.")
+        base_sha, head_sha = extracted
+
+    execution = reserve_manual_external_execution(
+        str(task_id),
+        target_repo_id=repository.repo_id,
+        action="github.publish_pull_request_review",
+        operation_key=str(task_id),
+    )
+    if execution is None:
+        raise HTTPException(status_code=409, detail="현재 PR 리뷰를 게시할 수 없는 상태입니다.")
+
+    publication_mode = target.mode or repository.review_publish_mode
+    try:
+        github_url = await run_in_threadpool(
+            publish_review_report,
+            task_id=str(task_id),
+            project_id=repository.project_id,
+            pull_number=target.pull_number,
+            target_repo_id=repository.repo_id,
+            installation_id=repository.installation_id,
+            base_sha=base_sha,
+            head_sha=head_sha,
+            report_markdown=target.result_markdown,
+            execution=execution,
+            allow_public=True,
+        )
+    except GitHubReviewPublicationError as error:
+        save_manual_review_publication_result(
+            str(task_id),
+            mode=publication_mode,
+            installation_id=repository.installation_id,
+            base_sha=base_sha,
+            head_sha=head_sha,
+            error_code=error.code,
+        )
+        status_code, detail = _MANUAL_PUBLISH_ERRORS.get(
+            error.code,
+            (502, "GitHub에 리뷰를 게시하지 못했습니다."),
+        )
+        raise HTTPException(status_code=status_code, detail=detail) from None
+
+    saved = save_manual_review_publication_result(
+        str(task_id),
+        mode=publication_mode,
+        installation_id=repository.installation_id,
+        base_sha=base_sha,
+        head_sha=head_sha,
+        github_url=github_url,
+    )
+    return ReviewPublication(
+        mode=saved["mode"],
+        github_url=saved["github_url"],
+        error_code=saved["error_code"],
+    )
 
 
 app.include_router(tasks_router)
