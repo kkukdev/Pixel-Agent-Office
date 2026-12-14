@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { AlertBanner, Badge, Button, getTaskStatusTone } from '../../shared/ui'
+import { AlertBanner, Badge, Button, ConfirmDialog, getTaskStatusTone } from '../../shared/ui'
 import {
   formatTaskTimestamp,
   roleLabels,
@@ -50,6 +50,8 @@ type DetailState =
   | { status: 'error'; message: string }
 
 type PriorityFeedback = { status: 'saved' | 'error'; message: string }
+type PublishFeedback = { status: 'saved' | 'error'; message: string }
+type ReviewPublicationInfo = NonNullable<ReviewTask['review_publication']>
 
 const validTaskKinds = new Set<string>(['review', 'command', 'research', 'task'])
 
@@ -110,6 +112,9 @@ export function ReviewTaskDetail({
   const [isSavingPriority, setIsSavingPriority] = useState(false)
   const [priorityFeedback, setPriorityFeedback] = useState<PriorityFeedback | null>(null)
   const [decisionFeedback, setDecisionFeedback] = useState<ReviewDecisionFeedback | null>(null)
+  const [confirmPublishOpen, setConfirmPublishOpen] = useState(false)
+  const [isPublishingReview, setIsPublishingReview] = useState(false)
+  const [publishFeedback, setPublishFeedback] = useState<PublishFeedback | null>(null)
 
   const parentTaskId = detail.status === 'ready' ? detail.task.parent_task_id : null
   const priorityInput = priorityDraft ?? (detail.status === 'ready' ? String(detail.task.priority) : '')
@@ -213,6 +218,7 @@ export function ReviewTaskDetail({
 
   function refreshTask() {
     setPriorityDraft(null)
+    setConfirmPublishOpen(false)
     setDetail({ status: 'loading' })
     setRefreshCount((count) => count + 1)
   }
@@ -220,6 +226,59 @@ export function ReviewTaskDetail({
   function refreshAfterDecision(feedback: ReviewDecisionFeedback) {
     setDecisionFeedback(feedback)
     refreshTask()
+  }
+
+  async function publishReviewToGitHub() {
+    if (isPublishingReview) return
+
+    setIsPublishingReview(true)
+    setPublishFeedback(null)
+    try {
+      const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/review-publication`, {
+        method: 'POST',
+        headers: {
+          'X-Office-Action': 'task-review-publish',
+        },
+      })
+
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) {
+        if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
+        const serverDetail = typeof payload?.detail === 'string'
+          ? payload.detail
+          : 'GitHub PR에 리뷰를 게시하지 못했습니다.'
+        if (response.status === 409 || response.status === 502) {
+          refreshTask()
+        }
+        throw new Error(serverDetail)
+      }
+
+      const published = payload as ReviewPublicationInfo
+      if (
+        !['internal', 'github', 'both'].includes(published?.mode)
+        || (published.github_url !== null && (
+          typeof published.github_url !== 'string'
+          || !published.github_url.startsWith('https://github.com/')
+        ))
+        || (published.error_code !== null && typeof published.error_code !== 'string')
+      ) {
+        throw new Error('리뷰 게시 응답 형식이 올바르지 않습니다.')
+      }
+
+      setConfirmPublishOpen(false)
+      setDetail((current) => current.status === 'ready'
+        ? { ...current, task: { ...current.task, review_publication: published } }
+        : current)
+      setPublishFeedback({ status: 'saved', message: 'GitHub PR에 리뷰 보고서를 게시했습니다.' })
+    } catch (error) {
+      setConfirmPublishOpen(false)
+      setPublishFeedback({
+        status: 'error',
+        message: error instanceof Error ? error.message : 'GitHub PR에 리뷰를 게시하지 못했습니다.',
+      })
+    } finally {
+      setIsPublishingReview(false)
+    }
   }
 
   async function savePriority() {
@@ -273,6 +332,14 @@ export function ReviewTaskDetail({
       ? 'PM 자동 계획'
       : `직접 명령 · ${roleLabels[task.command.role_id] ?? task.command.role_id}`)
     : null
+  const isCompletedReview = Boolean(
+    task
+    && task.status === 'completed'
+    && task.result_markdown
+    && (task.task_kind === 'review' || task.pull_number != null || task.review_publication !== null),
+  )
+  const canManualPublish = Boolean(isCompletedReview && !task?.review_publication?.github_url)
+  const showPublicationCard = Boolean(task?.review_publication || isCompletedReview)
 
   return (
     <section aria-label="작업 상세" className="task-detail-body">
@@ -483,34 +550,60 @@ export function ReviewTaskDetail({
             />
           )}
 
-          {task.review_publication && (
+          {showPublicationCard && (
             <section aria-label="리뷰 게시 결과" className="task-publication-card">
               <div className="task-publication-header">
                 <div className="task-publication-badges">
                   <p className="task-detail-section-label">리뷰 게시 위치</p>
-                  <Badge tone="brand">
-                    {publicationModeLabels[task.review_publication.mode]}
-                  </Badge>
-                  {task.review_publication.error_code ? (
+                  {task.review_publication && (
+                    <Badge tone="brand">
+                      {publicationModeLabels[task.review_publication.mode]}
+                    </Badge>
+                  )}
+                  {task.review_publication?.error_code ? (
                     <Badge tone="warning" dot>게시 주의</Badge>
-                  ) : task.review_publication.github_url ? (
+                  ) : task.review_publication?.github_url ? (
                     <Badge tone="success" dot>GitHub 게시됨</Badge>
                   ) : (
                     <Badge tone="neutral">내부 저장</Badge>
                   )}
                 </div>
-                {task.review_publication.github_url && (
-                  <a
-                    className="task-publication-link"
-                    href={task.review_publication.github_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    GitHub에서 리뷰 열기 ↗
-                  </a>
-                )}
+
+                <div className="task-publication-actions">
+                  {canManualPublish && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={isPublishingReview}
+                      isLoading={isPublishingReview}
+                      onClick={() => setConfirmPublishOpen(true)}
+                    >
+                      {isPublishingReview ? 'GitHub 게시 중…' : 'GitHub PR에 게시'}
+                    </Button>
+                  )}
+                  {task.review_publication?.github_url && (
+                    <a
+                      className="task-publication-link"
+                      href={task.review_publication.github_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      GitHub에서 리뷰 열기 ↗
+                    </a>
+                  )}
+                </div>
               </div>
-              {task.review_publication.error_code && (
+
+              {publishFeedback && (
+                <AlertBanner
+                  tone={publishFeedback.status === 'error' ? 'danger' : 'success'}
+                  compact
+                >
+                  {publishFeedback.message}
+                </AlertBanner>
+              )}
+
+              {task.review_publication?.error_code && (
                 <AlertBanner tone="warning" compact>
                   {task.review_publication.mode === 'both' && '오피스 보고서를 저장했습니다. '}
                   {publicationErrors[task.review_publication.error_code]
@@ -523,6 +616,18 @@ export function ReviewTaskDetail({
           {task.result_markdown && (
             <TaskResultViewer markdown={task.result_markdown} />
           )}
+
+          <ConfirmDialog
+            open={confirmPublishOpen}
+            title="GitHub PR에 리뷰 보고서 게시"
+            description="아래 오피스 내부 PR 리뷰 보고서를 해당 GitHub PR 댓글로 게시합니다. 공개 저장소인 경우 외부에서 열람할 수 있으므로 민감한 정보가 없는지 확인한 뒤 게시해 주세요. (@ 멘션과 이미지·HTML 태그는 자동으로 무력화됩니다.)"
+            confirmLabel="GitHub PR에 게시"
+            cancelLabel="취소"
+            confirmVariant="primary"
+            isPending={isPublishingReview}
+            onConfirm={() => { void publishReviewToGitHub() }}
+            onCancel={() => setConfirmPublishOpen(false)}
+          />
         </>
       )}
     </section>
