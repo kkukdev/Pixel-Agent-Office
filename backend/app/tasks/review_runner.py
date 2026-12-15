@@ -1,3 +1,5 @@
+"""GitHub PR 리뷰 작업 점유·diff/배치 리뷰 생성·자동 게시 실행 러너 모듈"""
+
 import json
 from dataclasses import dataclass
 from hashlib import sha256
@@ -70,7 +72,7 @@ _REVIEW_SYSTEM_PROMPT = (
 
 
 def _load_review_limits() -> tuple[SchedulerSettings, AgentRole | None]:
-    """스케줄러와 Developer 역할의 실행 한도를 읽는다."""
+    """스케줄러 설정 및 Developer 역할 동시 실행 한도 로드"""
     scheduler = load_scheduler_settings()
     agents = load_agent_settings()
     developer = next((role for role in agents.roles if role.role_id == "developer"), None)
@@ -85,7 +87,7 @@ def _build_review_input_fingerprint(
     head_sha: str,
     max_tokens: int,
 ) -> str:
-    """체크포인트 재사용 비교를 위한 리뷰 입력 해시를 계산한다."""
+    """체크포인트 재사용 비교용 리뷰 입력 SHA-256 지문 계산"""
     provider = LLM_PROVIDERS[model.provider]
     review_input = {
         **provider.completion_options(model.model_id, direct=True),
@@ -112,9 +114,7 @@ def _review_text(
     head_sha: str,
     max_tokens: int = 2048,
 ) -> str:
-    """
-    같은 입력의 응답을 재사용하고, 새 응답은 부분별로 저장
-    """
+    """동일 입력 체크포인트 재사용 및 신규 LLM 리뷰 응답 부분 저장"""
     provider = LLM_PROVIDERS[model.provider]
     max_tokens = resolve_model_max_tokens(model.provider, model.max_tokens, default=max_tokens)
     require_review_tool_permission(
@@ -143,6 +143,7 @@ def _review_text(
     if saved_result is not None:
         return saved_result
 
+    # 장시간 추론 공급자 호출 도중 임대 만료 방지를 위해 호출 전 최소 여유 시간 확보
     timeout_seconds = resolve_llm_timeout_seconds(model.provider, default=DEFAULT_REVIEW_TIMEOUT_SECONDS)
     if timeout_seconds >= TASK_LEASE_SECONDS:
         extend_task_lease(
@@ -173,9 +174,7 @@ def run_review_task(
     *,
     model: str | None = None,
 ) -> Literal["completed", "failed", "not_claimed"]:
-    """
-    대기 중인 PR 리뷰 한 건을 실행하고 최종 상태를 저장
-    """
+    """지정된 대기 PR 리뷰 1건 점유·실행 및 최종 상태 저장"""
     scheduler, developer = _load_review_limits()
     models = resolve_role_models("developer", model)
     primary_model = models.primary
@@ -198,7 +197,7 @@ def run_review_task(
 
 
 def _resolve_review_repository(task: ClaimedReviewTask, project_id: str) -> AllowedRepository:
-    """작업에 허용된 저장소 설정과 웹훅 설치 ID 일치를 검증한다."""
+    """허용 목록 저장소 존재 여부 및 웹훅 설치 ID 일치 검증"""
     repository = load_allowed_repositories().get(project_id)
     if repository is None:
         raise ReviewToolPermissionError("허용 목록에 등록되지 않은 프로젝트입니다.")
@@ -213,16 +212,14 @@ def _run_claimed_review_task(
     *,
     model_runner: TaskModelRunner,
 ) -> Literal["completed", "failed"]:
-    """
-    이미 점유한 리뷰를 실행하고 임대 토큰으로 결과를 저장
-    """
+    """점유된 PR 리뷰 실행, 게시 정책 처리 및 임대 토큰 기반 최종 결과 저장"""
     report_markdown = None
     error_code = None
     github_url = None
     publication_error = None
     log_event("task_claimed", worker="review", task_id=task.task_id, status="running")
 
-    # GitHub와 NVIDIA를 호출하는 동안에는 DB 쓰기 트랜잭션을 닫음
+    # 외부 GitHub·LLM 네트워크 호출 구간에서는 DB 쓰기 트랜잭션을 점유하지 않음
     try:
         repository = _resolve_review_repository(task, project_id)
 
@@ -293,6 +290,8 @@ def _run_claimed_review_task(
 
 @dataclass(frozen=True)
 class ReviewReport:
+    """생성된 PR 리뷰 보고서와 기준 커밋 SHA 쌍"""
+
     base_sha: str
     head_sha: str
     markdown: str
@@ -303,7 +302,7 @@ def _generate_batched_review_report(
     repository: AllowedRepository,
     model_runner: TaskModelRunner,
 ) -> ReviewReport:
-    """단일 diff 조회가 406으로 거절된 대용량 PR을 파일 묶음 단위로 나누어 리뷰한다."""
+    """단일 diff 조회가 406으로 거절된 대용량 PR의 파일 묶음 단위 분할 리뷰 생성"""
     require_review_tool_permission(
         "github.read_pull_request_files",
         permission_mode=task.permission_mode,
@@ -338,6 +337,7 @@ def _generate_batched_review_report(
 
 
 def _generate_review_report(task: ClaimedReviewTask, repository: AllowedRepository, model_runner: TaskModelRunner) -> ReviewReport:
+    """PR diff 조회 및 406 초과 응답 시 파일 묶음 리뷰 폴백 수행"""
     require_review_tool_permission(
         "github.read_pull_request_diff",
         permission_mode=task.permission_mode,
@@ -354,6 +354,7 @@ def _generate_review_report(task: ClaimedReviewTask, repository: AllowedReposito
                 expected_head_sha=task.expected_head_sha,
             )
     except httpx2.HTTPStatusError as error:
+        # GitHub diff 크기 제한 초과(406) 시 파일별 패치 분할 모드로 전환
         if error.response.status_code != 406 or error.request.headers.get("accept") != "application/vnd.github.diff":
             raise
         return _generate_batched_review_report(task, repository, model_runner)
@@ -373,7 +374,7 @@ def _generate_review_report(task: ClaimedReviewTask, repository: AllowedReposito
 
 
 def _publish_review(task: ClaimedReviewTask, repository: AllowedRepository, report: ReviewReport) -> str:
-    """한 작업의 첫 시도만 게시하고 중단된 요청은 기존 GitHub 리뷰를 조회한다."""
+    """외부 실행 멱등 예약을 거쳐 비공개 PR 리뷰 게시 또는 기존 게시 결과 복구"""
     action = "github.publish_pull_request_review"
     try:
         require_review_tool_permission(
@@ -403,6 +404,8 @@ def _publish_review(task: ClaimedReviewTask, repository: AllowedRepository, repo
 
 @dataclass(frozen=True)
 class ClaimedReviewExecution:
+    """병렬 워커 스레드로 전달할 점유된 PR 리뷰 실행 컨텍스트"""
+
     task: ClaimedReviewTask
     project_id: str
     model_runner: TaskModelRunner
@@ -412,9 +415,7 @@ def claim_next_review_execution(
     *,
     model: str | None = None,
 ) -> ClaimedReviewExecution | None:
-    """
-    만료 임대를 복구하고 허용된 저장소의 다음 대기 리뷰를 한 건 점유
-    """
+    """만료 임대 복구 및 허용 저장소의 다음 대기 PR 리뷰 1건 원자적 점유"""
     scheduler, developer = _load_review_limits()
     models = resolve_role_models("developer", model)
     primary_model = models.primary
@@ -454,9 +455,7 @@ def claim_next_review_execution(
 def execute_claimed_review_task(
     claimed: ClaimedReviewExecution,
 ) -> tuple[str, Literal["completed", "failed"]]:
-    """
-    이미 점유한 리뷰 실행 단위를 수행하고 작업 ID와 결과를 반환
-    """
+    """점유 완료된 PR 리뷰 실행 단위 수행 및 `(task_id, status)` 반환"""
     status = _run_claimed_review_task(
         claimed.task,
         claimed.project_id,
@@ -469,9 +468,7 @@ def run_next_review_task(
     *,
     model: str | None = None,
 ) -> tuple[str, Literal["completed", "failed"]] | None:
-    """
-    허용된 저장소의 다음 리뷰를 실행하고 작업 ID와 결과를 반환
-    """
+    """허용 저장소의 다음 대기 PR 리뷰 1건 점유·실행 및 결과 반환"""
     claimed = claim_next_review_execution(model=model)
     if claimed is None:
         return None

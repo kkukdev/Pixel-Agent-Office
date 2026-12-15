@@ -1,3 +1,5 @@
+"""GitHub 웹훅 전달 이력 멱등 저장 및 자동 PR 리뷰 중복 등록 방지 저장소 모듈"""
+
 from sqlalchemy import text
 
 from app.database import engine
@@ -13,7 +15,7 @@ def record_pull_request_delivery(
     head_sha: str,
     should_review: bool,
 ) -> None:
-    """전달 ID를 기록하고 자동 리뷰가 필요하면 작업까지 한 트랜잭션으로 저장한다."""
+    """웹훅 전달 ID 기록 및 동일 HEAD·정책 중복 제외 후 자동 PR 리뷰 작업 단일 트랜잭션 생성"""
     event = {
         "delivery_id": delivery_id,
         "repo_id": repository.repo_id,
@@ -22,6 +24,7 @@ def record_pull_request_delivery(
         "head_sha": head_sha,
     }
     with engine.begin() as connection:
+        # ON CONFLICT DO NOTHING으로 동일 X-GitHub-Delivery 재전송 차단
         receipt = connection.execute(
             text("""
                 INSERT INTO github_webhook_deliveries
@@ -38,7 +41,7 @@ def record_pull_request_delivery(
         policy = repository.auto_review
         policy_version, policy_snapshot = policy.snapshot()
         versioned_event = {**event, "policy_version": policy_version}
-        # 전달 이력을 삽입한 쓰기 트랜잭션에서 같은 HEAD와 정책의 작업을 확인한다.
+        # 전달 이력을 삽입한 동일 쓰기 트랜잭션에서 같은 HEAD·정책 버전의 기존 리뷰 존재 여부 확인
         exists = connection.execute(
             text("""
                 SELECT 1 FROM github_webhook_deliveries

@@ -1,3 +1,5 @@
+"""GitHub PR 리뷰 작업 점유·임대 종료·만료 복구·체크포인트 저장소 모듈"""
+
 from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import uuid4
@@ -23,6 +25,8 @@ REVIEW_LEASE_SECONDS = TASK_LEASE_SECONDS
 
 @dataclass(frozen=True)
 class ClaimedReviewTask:
+    """실행 임대를 획득한 PR 리뷰 작업 스냅샷"""
+
     task_id: str
     target_repo_id: int
     pull_number: int
@@ -33,7 +37,7 @@ class ClaimedReviewTask:
 
 
 class ReviewLeaseLostError(TaskLeaseLostError):
-    """리뷰의 실행 임대가 만료됐거나 다른 워커로 넘어갔다."""
+    """PR 리뷰 실행 임대가 만료됐거나 다른 워커로 인계됐을 때 발생하는 예외"""
 
 
 def claim_review_task(
@@ -46,9 +50,7 @@ def claim_review_task(
     max_model_parallel_runs: int | None = None,
     seat_role: AgentRole | None = None,
 ) -> ClaimedReviewTask | None:
-    """
-    UUID로 지정한 대기 리뷰를 점유
-    """
+    """UUID로 지정한 대기 상태 PR 리뷰 작업 1건 점유"""
     return _claim_review_task(
         connection,
         task_id,
@@ -71,9 +73,7 @@ def claim_next_review_task(
     max_model_parallel_runs: int | None = None,
     seat_role: AgentRole | None = None,
 ) -> ClaimedReviewTask | None:
-    """
-    허용된 저장소의 대기 리뷰를 우선순위와 등록 시각에 따라 한 건 점유
-    """
+    """허용된 저장소의 대기 PR 리뷰를 우선순위·등록 시각 순으로 1건 점유"""
     if not allowed_repo_ids:
         return None
 
@@ -100,8 +100,9 @@ def _claim_review_task(
     max_model_parallel_runs: int | None,
     seat_role: AgentRole | None,
 ) -> ClaimedReviewTask | None:
-    """전역·역할·모델 한도를 같은 UPDATE에서 확인하고 실행 임대를 기록한다."""
+    """전역·역할·모델 한도와 빈 좌석 검증을 단일 UPDATE에서 수행하고 실행 임대 기록"""
     lease_token = str(uuid4())
+    # MATERIALIZED CTE로 빈 좌석 1개를 고정해 SET 절과 WHERE 존재 검사가 동일 좌석을 참조하도록 보장
     task = connection.execute(
         text(f"""
             WITH free_seat AS MATERIALIZED ({AVAILABLE_LEASE_SEAT})
@@ -202,9 +203,7 @@ def finish_review_task(
     github_review_url: str | None = None,
     review_publication_error: str | None = None,
 ) -> bool:
-    """
-    실행 중인 PR 리뷰의 최종 상태와 이력을 저장
-    """
+    """실행 중인 PR 리뷰의 최종 결과·게시 결과·상태 이력을 단일 트랜잭션에 저장"""
     finished = finish_task_lease(
         connection,
         task_id,
@@ -214,6 +213,7 @@ def finish_review_task(
         error_code=error_code,
     )
     if finished:
+        # 최종 완료·실패 확정 시 임시 복구용 prepared_markdown 정리
         connection.execute(text("""
             UPDATE github_review_publications
             SET github_url = :github_url, error_code = :publication_error, prepared_markdown = NULL
@@ -232,10 +232,7 @@ def requeue_expired_review_tasks(
     *,
     recovered_task_ids: list[str] | None = None,
 ) -> int:
-    """
-    임대가 만료된 PR 리뷰를 대기열로 돌리고 복구한 건수를 반환
-    작업 상태와 상태 변경 이력은 호출자가 연 트랜잭션에 함께 기록
-    """
+    """임대가 만료된 PR 리뷰 작업을 대기열(`queued`)로 복구하고 복구 건수 반환"""
     if not allowed_repo_ids:
         return 0
 
@@ -281,8 +278,10 @@ def get_review_checkpoint(
     part_index: int,
     input_fingerprint: str,
 ) -> str | None:
-    """
-    유효한 임대에서 같은 입력으로 저장된 리뷰 응답을 조회
+    """유효한 임대 검증과 함께 동일 입력 해시로 저장된 부분 리뷰 체크포인트 조회
+
+    Raises:
+        ReviewLeaseLostError: 현재 작업 임대가 만료 또는 상실된 경우 발생
     """
     row = connection.execute(
         text("""
@@ -319,8 +318,10 @@ def save_review_checkpoint(
     input_fingerprint: str,
     result_markdown: str,
 ) -> None:
-    """
-    유효한 임대로 완료된 리뷰 응답을 기록
+    """유효한 임대 조건 하에 완료된 부분 리뷰 응답을 체크포인트 테이블에 업서트
+
+    Raises:
+        ReviewLeaseLostError: 저장 시점에 작업 임대가 만료 또는 상실된 경우 발생
     """
     saved_task_id = connection.execute(
         text("""

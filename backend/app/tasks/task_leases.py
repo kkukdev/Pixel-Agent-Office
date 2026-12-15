@@ -1,3 +1,5 @@
+"""작업 실행 임대 슬롯·좌석 배정 SQL 조건 및 임대 연장·전환·종료 관리 모듈"""
+
 from json import dumps
 from typing import Literal
 
@@ -12,8 +14,8 @@ from app.tasks.task_history import record_task_status_change
 
 TASK_LEASE_SECONDS = 3600
 
-# 실행기의 종류와 관계없이 유효한 실행 임대를 같은 기준으로 집계한다.
-# 모델 ID를 기록하기 전의 실행 임대는 보수적으로 모든 모델의 실행 수에 포함한다.
+# 실행기 종류와 무관하게 유효한 실행 임대를 동일 기준으로 집계(전역·역할·모델 한도 동시 검증)
+# lease_model이 NULL인 구형 임대는 보수적으로 모든 모델의 실행 건수에 포함
 RUN_SLOT_AVAILABLE = """
     SELECT COUNT(*) < :max_concurrent_tasks
         AND COUNT(CASE
@@ -32,7 +34,7 @@ RUN_SLOT_AVAILABLE = """
         AND active_task.lease_expires_at > unixepoch()
 """
 
-# 좌석 선택과 임대 점유가 같은 UPDATE 안에서 이루어진다.
+# 좌석 선택과 임대 점유를 단일 UPDATE 내부 서브쿼리로 결합해 동일 좌석 중복 배정 차단
 AVAILABLE_LEASE_SEAT = """
     SELECT candidate.value
     FROM json_each(:seat_candidates) AS candidate
@@ -49,12 +51,14 @@ AVAILABLE_LEASE_SEAT = """
 
 
 class LeasedOfficeSeat(AgentSeat):
+    """현재 실행 중인 작업이 점유한 오피스 좌석 및 역할 정보 모델"""
+
     role_id: str
     role_label: str
 
 
 def seat_candidates(role: AgentRole | None) -> str | None:
-    """역할의 좌석을 설정 순서대로 작업 점유 후보에 넣는다."""
+    """역할에 배정된 좌석 목록을 설정 순서대로 SQLite `json_each`용 JSON 문자열로 직렬화"""
     if role is None:
         return None
     return dumps([
@@ -64,7 +68,7 @@ def seat_candidates(role: AgentRole | None) -> str | None:
 
 
 def read_leased_office_seats() -> list[LeasedOfficeSeat]:
-    """오피스에 적용할 유효한 임대의 좌석과 외형을 읽는다."""
+    """만료되지 않은 실행 중 작업들이 점유 중인 오피스 좌석 목록 조회"""
     with engine.connect() as connection:
         rows = connection.execute(text("""
             SELECT lease_seat
@@ -78,11 +82,15 @@ def read_leased_office_seats() -> list[LeasedOfficeSeat]:
 
 
 class TaskLeaseLostError(RuntimeError):
-    """작업의 실행 임대가 만료됐거나 다른 워커로 넘어갔다."""
+    """작업 실행 임대가 만료됐거나 다른 워커로 인계됐을 때 발생하는 예외"""
 
 
 def extend_task_lease(task_id: str, *, lease_token: str, minimum_seconds: int) -> None:
-    """현재 워커가 점유 중인 유효한 임대에 최소 실행 시간을 확보한다."""
+    """현재 워커가 보유한 유효 임대의 만료 시각을 최소 필요 시간 이상으로 연장
+
+    Raises:
+        TaskLeaseLostError: 임대가 만료됐거나 토큰이 일치하지 않는 경우 발생
+    """
     with engine.begin() as connection:
         updated = connection.execute(text("""
             UPDATE tasks
@@ -100,8 +108,9 @@ def extend_task_lease(task_id: str, *, lease_token: str, minimum_seconds: int) -
 
 
 def switch_task_lease_model(task_id: str, *, lease_token: str, model: str, limit: int) -> bool:
-    """유효한 작업의 역할과 좌석을 유지한 채 예비 모델의 실행 자리를 확보한다."""
+    """역할과 좌석 점유를 유지한 채 한도 범위 내에서 임대 모델을 예비 모델로 원자적 전환"""
     with engine.begin() as connection:
+        # 자기 자신을 제외한 다른 유효 임대의 대상 모델 사용 건수가 limit 미만일 때만 갱신
         updated = connection.execute(text("""
             UPDATE tasks SET lease_model = :model
             WHERE task_id = :task_id AND status = 'running' AND lease_token = :lease_token
@@ -126,7 +135,7 @@ def finish_task_lease(
     result_markdown: str | None,
     error_code: str | None,
 ) -> bool:
-    """유효한 임대를 가진 작업의 결과와 상태 이력을 같은 트랜잭션에 저장한다."""
+    """유효한 임대를 보유한 작업의 최종 결과 저장, 임대 해제, 임시 권한 만료 및 이력 기록"""
     if (result_markdown is None) == (error_code is None):
         raise ValueError("작업 결과와 오류 코드 중 하나만 지정해야 합니다.")
 

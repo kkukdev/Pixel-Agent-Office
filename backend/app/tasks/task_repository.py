@@ -1,3 +1,5 @@
+"""공통 작업 생성·우선순위 변경 및 리뷰/조회 저장소 호환 재노출 모듈"""
+
 from typing import Literal
 from uuid import uuid4
 
@@ -38,9 +40,7 @@ def _insert_task(
     parent_task_id: str | None = None,
     status: InitialTaskStatus = "queued",
 ) -> str:
-    """
-    열려 있는 트랜잭션에 작업과 최초 상태 이력을 추가
-    """
+    """열려 있는 트랜잭션에 작업 기본 행과 최초 상태 이력 삽입"""
     task_id = str(uuid4())
 
     connection.execute(
@@ -97,9 +97,7 @@ def create_review_task(
     *,
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
 ) -> str:
-    """
-    작업, 최초 상태 이력, 리뷰 대상 PR을 한 트랜잭션에 저장
-    """
+    """작업·최초 상태 이력·PR 리뷰 대상을 단일 트랜잭션으로 저장"""
     with engine.begin() as connection:
         return insert_review_task(connection, target_repo_id, pull_number, permission_mode=permission_mode)
 
@@ -111,7 +109,7 @@ def insert_review_task(
     *,
     permission_mode: PermissionMode,
 ) -> str:
-    """수동 등록과 웹훅이 같은 리뷰 작업 생성 방식을 사용한다."""
+    """수동 등록과 웹훅 공통으로 열려 있는 트랜잭션에 PR 리뷰 작업 행 추가"""
     task_id = _insert_task(connection, target_repo_id, permission_mode=permission_mode)
     connection.execute(
         text("""
@@ -131,7 +129,7 @@ def create_command_task(
     target_repo_id: int | None,
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
 ) -> str:
-    """명령, 대기 작업, 최초 상태 이력을 한 트랜잭션에 저장한다."""
+    """역할 명령·대기 작업·최초 상태 이력을 단일 트랜잭션으로 저장"""
     with engine.begin() as connection:
         return insert_command_task(
             connection,
@@ -154,7 +152,7 @@ def insert_command_task(
     parent_task_id: str | None = None,
     status: InitialTaskStatus = "queued",
 ) -> str:
-    """호출자가 연 트랜잭션에 독립 명령이나 계획의 하위 작업을 추가한다."""
+    """호출자 트랜잭션에 독립 역할 명령 또는 PM 계획 하위 작업 행 삽입"""
     task_id = _insert_task(
         connection,
         target_repo_id,
@@ -181,8 +179,9 @@ def update_queued_task_priority(
     task_id: str,
     priority: int,
 ) -> Literal["updated", "not_found", "not_queued"]:
-    """대기 중인 작업의 우선순위만 바꾸고 변경 결과를 반환한다."""
+    """대기(`queued`) 상태인 작업에 한해 우선순위 갱신 및 결과 상태 반환"""
     with engine.begin() as connection:
+        # UPDATE 조건에 status = 'queued'를 포함해 실행 전환 경합 시 오갱신 방지
         updated_task_id = connection.execute(
             text("""
                 UPDATE tasks

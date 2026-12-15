@@ -1,3 +1,5 @@
+"""GitHub PR 리뷰 대기열 단건·병렬 상시 처리 CLI 워커 모듈"""
+
 import argparse
 
 from app.agent_settings import AgentSettingsError
@@ -15,9 +17,7 @@ from app.tasks.worker_loop import watch_parallel_tasks
 
 
 def main() -> int:
-    """
-    대기 중인 PR 리뷰를 한 번 또는 계속 처리
-    """
+    """PR 리뷰 워커 CLI 인자 파싱 및 단건 또는 병렬 감시 실행"""
     parser = argparse.ArgumentParser(description="대기 중인 PR 리뷰 실행")
     parser.add_argument("--model", help="Developer 역할 설정 대신 사용할 NVIDIA 모델 ID")
     parser.add_argument("--watch", action="store_true", help="종료 요청까지 대기열을 계속 확인")

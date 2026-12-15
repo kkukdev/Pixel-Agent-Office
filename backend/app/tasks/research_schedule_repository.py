@@ -1,3 +1,5 @@
+"""정기 리서치 예약 정의·조회·활성 전환·보관 및 회차/시도 이력 저장소 모듈"""
+
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from typing import Literal
@@ -15,6 +17,8 @@ DEFAULT_LEAD_MINUTES = 30
 
 
 class ResearchScheduleDefinition(BaseModel):
+    """정기 리서치 예약 공통 설정 필드 스키마"""
+
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     instruction: str = Field(min_length=1, description="Researcher에게 전달할 조사 지시")
@@ -34,11 +38,13 @@ class ResearchScheduleDefinition(BaseModel):
 
 
 class ResearchScheduleRequest(ResearchScheduleDefinition):
+    """정기 리서치 예약 신규 등록 요청 스키마"""
+
     confirm_autonomous: bool = Field(default=False, strict=True, description="반복 실행에 권한 모드 C 사용을 확인")
 
     @model_validator(mode="after")
     def validate_schedule(self) -> "ResearchScheduleRequest":
-        """시간 의미에 맞는 사전 시작 시간과 자율 실행 확인을 검증한다."""
+        """시간 모드별 사전 시작 분 검증, 권한 모드 C 확인 및 기본 리드 타임 보정"""
         if self.time_mode == "start_at" and self.lead_minutes is not None:
             raise ValueError("사전 시작 시간은 전달 목표 시각 예약에서만 지정할 수 있습니다.")
         if self.permission_mode == "C" and not self.confirm_autonomous:
@@ -49,23 +55,29 @@ class ResearchScheduleRequest(ResearchScheduleDefinition):
 
 
 class ResearchSchedule(ResearchScheduleDefinition):
+    """저장된 정기 리서치 예약 응답 스키마"""
+
     schedule_id: UUID
     created_at: datetime
 
     @field_validator("created_at")
     @classmethod
     def use_utc_created_at(cls, value: datetime) -> datetime:
-        """SQLite의 CURRENT_TIMESTAMP로 저장된 시각을 UTC로 반환한다."""
+        """SQLite `CURRENT_TIMESTAMP` 기반 naive 시각을 UTC aware datetime으로 정규화"""
         return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 class ResearchScheduleActivity(BaseModel):
+    """정기 리서치 예약 활성·일시 중지 변경 요청 스키마"""
+
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = Field(strict=True)
 
 
 class ResearchRunAttempt(BaseModel):
+    """정기 리서치 단일 회차 내 개별 실행 시도 이력 응답 스키마"""
+
     model_config = ConfigDict(val_temporal_unit="seconds")
 
     attempt_number: int
@@ -75,6 +87,8 @@ class ResearchRunAttempt(BaseModel):
 
 
 class ResearchScheduleRun(BaseModel):
+    """정기 리서치 회차별 작업 상태·전달 판정·재시도 이력 응답 스키마"""
+
     model_config = ConfigDict(val_temporal_unit="seconds")
 
     local_date: date
@@ -97,11 +111,12 @@ _SCHEDULE_COLUMNS = """
 
 
 def _read_schedule(row: Mapping[str, object]) -> ResearchSchedule:
+    """SQLite 정수 `enabled` 컬럼을 불리언으로 변환해 `ResearchSchedule` 모델 생성"""
     return ResearchSchedule.model_validate({**row, "enabled": bool(row["enabled"])})
 
 
 def create_research_schedule(request: ResearchScheduleRequest) -> ResearchSchedule:
-    """검증한 예약을 저장한 뒤 클라이언트가 조회할 예약 ID를 반환한다."""
+    """검증된 정기 리서치 예약 저장 및 생성된 예약 레코드 반환"""
     with engine.begin() as connection:
         row = connection.execute(
             text(f"""
@@ -121,7 +136,7 @@ def create_research_schedule(request: ResearchScheduleRequest) -> ResearchSchedu
 
 
 def list_research_schedules(limit: int, offset: int) -> list[ResearchSchedule]:
-    """등록 시간이 최근인 예약부터 지정된 범위를 반환한다."""
+    """삭제되지 않은 정기 리서치 예약을 최신 등록순으로 범위 조회"""
     with engine.connect() as connection:
         rows = connection.execute(
             text(f"""
@@ -137,7 +152,7 @@ def list_research_schedules(limit: int, offset: int) -> list[ResearchSchedule]:
 
 
 def set_research_schedule_enabled(schedule_id: str, enabled: bool) -> ResearchSchedule | None:
-    """새 회차 생성 여부를 변경하고 저장된 예약을 반환한다."""
+    """정기 리서치 예약의 신규 회차 생성 활성 여부 변경 및 갱신된 예약 반환"""
     with engine.begin() as connection:
         row = connection.execute(
             text(f"""
@@ -152,7 +167,7 @@ def set_research_schedule_enabled(schedule_id: str, enabled: bool) -> ResearchSc
 
 
 def archive_research_schedule(schedule_id: str) -> bool:
-    """예약을 목록에서 제외하고 새 회차 생성을 중단한다."""
+    """예약을 소프트 삭제(`deleted_at`) 처리해 목록 제외 및 신규 회차 생성 중단"""
     with engine.begin() as connection:
         return connection.execute(
             text("""
@@ -166,7 +181,7 @@ def archive_research_schedule(schedule_id: str) -> bool:
 
 
 def list_enabled_research_schedules() -> list[tuple[ResearchSchedule, str | None]]:
-    """활성 예약과 각 예약에서 마지막으로 생성한 회차의 현지 날짜를 읽는다."""
+    """활성 정기 리서치 예약과 각 예약의 마지막 생성 회차 현지 날짜 조회"""
     with engine.connect() as connection:
         rows = connection.execute(text(f"""
             SELECT {_SCHEDULE_COLUMNS},
@@ -188,7 +203,8 @@ def _fetch_schedule_runs(
     limit: int,
     offset: int,
 ) -> dict[str, ResearchScheduleRun]:
-    """예약에 속한 최근 회차와 전달 상태 계산 결과를 작업 ID 기준으로 조회한다."""
+    """예약 소속 최근 회차의 완료 시각과 전달 목표 대비 상태(`delivery_status`) 산출 조회"""
+    # recent_runs -> runs_with_completion CTE로 완료 시각을 1회 산출한 뒤 목표 시각 대비 전달 상태 분류
     rows = connection.execute(
         text("""
             WITH recent_runs AS (
@@ -231,7 +247,7 @@ def _attach_run_attempts(
     connection: Connection,
     runs: dict[str, ResearchScheduleRun],
 ) -> None:
-    """조회한 회차 목록에 재시도 이력을 시도 순서대로 연결한다."""
+    """조회된 회차 사전에 각 작업의 재시도 이력을 시도 번호순으로 병합"""
     attempts = connection.execute(
         text("""
             SELECT task_id, attempt_number, finished_at, error_code, retry_at
@@ -248,7 +264,7 @@ def _attach_run_attempts(
 def list_research_schedule_runs(
     schedule_id: str, limit: int, offset: int,
 ) -> list[ResearchScheduleRun] | None:
-    """예약별 회차와 연결된 작업의 현재 상태를 반환한다."""
+    """예약 존재 여부 확인 후 최신 회차별 상태·시도 이력 목록 반환(보관된 예약 이력 포함)"""
     with engine.connect() as connection:
         exists = connection.execute(
             text("SELECT 1 FROM research_schedules WHERE schedule_id = :schedule_id"),

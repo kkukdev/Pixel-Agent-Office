@@ -1,3 +1,5 @@
+"""요구사항 변경 제안 생성·승인/거절 결정·후속 진행 방향 선택 저장소 모듈"""
+
 from typing import Literal
 from uuid import uuid4
 
@@ -23,7 +25,7 @@ def request_requirement_change(
     impact: str,
     alternatives: str | None = None,
 ) -> str | None:
-    """변경안을 저장하고 유효한 임대의 작업을 승인 대기로 전환한다."""
+    """요구사항 변경안 저장 및 유효 임대 작업의 승인 대기 전환"""
     proposal = {
         "original_requirement": original_requirement.strip(),
         "proposed_change": proposed_change.strip(),
@@ -35,6 +37,7 @@ def request_requirement_change(
 
     request_id = str(uuid4())
     with engine.begin() as connection:
+        # 미결정 변경안이 없는 유효 임대 작업만 중단해 중복 변경 제안 방지
         suspended_task_id = connection.execute(
             text("""
                 UPDATE tasks
@@ -81,7 +84,7 @@ def request_requirement_change(
 
 
 def decide_requirement_change(task_id: str, request_id: str, *, decision: ChangeDecision) -> bool:
-    """변경안을 한 번만 결정하고 계획 대기 또는 후속 방향 선택 대기로 전환한다."""
+    """대기 중인 변경안 1회 결정 및 계획 대기(`planning`) 또는 후속 선택 대기 전환"""
     next_status = "planning" if decision == "approved" else "waiting_change_decision"
     with engine.begin() as connection:
         decided_request_id = connection.execute(
@@ -109,7 +112,7 @@ def decide_requirement_change(task_id: str, request_id: str, *, decision: Change
 
 
 def choose_change_follow_up(task_id: str, request_id: str, *, follow_up: ChangeFollowUp) -> bool:
-    """거절된 변경안의 후속 방향을 한 번만 결정한다."""
+    """거절된 변경안의 후속 진행 방향 1회 확정 및 중단 선택 시 임시 권한 만료"""
     next_status = "cancelled" if follow_up == "stop" else "planning"
     with engine.begin() as connection:
         updated_request_id = connection.execute(
@@ -145,6 +148,7 @@ def _transition_waiting_task(
     previous_status: str,
     status: str,
 ) -> None:
+    """대기 중 작업 상태를 단일 조건 UPDATE로 전이하고 상태 변경 이력 기록"""
     connection.execute(
         text("""
             UPDATE tasks

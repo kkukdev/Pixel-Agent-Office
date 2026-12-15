@@ -1,3 +1,5 @@
+"""PR 리뷰 보고서 게시 정책 스냅샷·자동/수동 GitHub 게시·결과 저장 모듈"""
+
 import re
 from dataclasses import dataclass
 
@@ -24,6 +26,8 @@ _REPORT_HEAD_SHA_RE = re.compile(r"^- Head:\s*`([0-9a-fA-F]{40})`", re.MULTILINE
 
 @dataclass(frozen=True)
 class ManualReviewPublicationTarget:
+    """수동 PR 리뷰 게시 대상 작업 및 커밋 메타데이터 스냅샷"""
+
     task_id: str
     status: str
     target_repo_id: int
@@ -37,7 +41,7 @@ class ManualReviewPublicationTarget:
 
 
 def extract_report_commit_shas(result_markdown: str | None) -> tuple[str, str] | None:
-    """커밋 컬럼이 비어 있는 기존 리뷰 보고서 본문에서 Base/Head SHA를 보조 추출한다."""
+    """커밋 컬럼이 비어 있는 기존 리뷰 보고서 본문에서 Base/Head SHA 보조 추출"""
     if not result_markdown:
         return None
     base_match = _REPORT_BASE_SHA_RE.search(result_markdown)
@@ -48,7 +52,7 @@ def extract_report_commit_shas(result_markdown: str | None) -> tuple[str, str] |
 
 
 def snapshot_review_publication(task: ClaimedReviewTask, repository: AllowedRepository) -> RowMapping:
-    """실행 시작 시 사용한 게시 모드와 App 설치를 복구 시에도 재사용한다."""
+    """실행 시작 시점의 게시 모드·설치 ID를 기록하고 복구 재시도 시 동일 스냅샷 반환"""
     with engine.begin() as connection:
         connection.execute(text("""
             INSERT INTO github_review_publications (task_id, mode, installation_id)
@@ -76,7 +80,7 @@ def snapshot_review_publication(task: ClaimedReviewTask, repository: AllowedRepo
 
 
 def save_review_publication_commits(task: ClaimedReviewTask, *, base_sha: str, head_sha: str) -> None:
-    """내부 전용 리뷰에서도 후속 수동 게시 검증에 사용할 base/head 커밋 SHA를 보존한다."""
+    """내부 전용 리뷰에서도 후속 수동 게시 검증용 base/head 커밋 SHA 보존"""
     with engine.begin() as connection:
         updated = connection.execute(text("""
             UPDATE github_review_publications
@@ -98,7 +102,7 @@ def save_review_publication_commits(task: ClaimedReviewTask, *, base_sha: str, h
 
 
 def prepare_review_publication(task: ClaimedReviewTask, *, base_sha: str, head_sha: str, report: str) -> None:
-    """외부 요청 전에 보고서와 검토한 커밋을 저장해 중단 후 같은 결과를 복구한다."""
+    """외부 게시 요청 전 보고서 본문과 커밋 SHA를 사전 저장해 중단 시 동일 결과 복구 보장"""
     with engine.begin() as connection:
         prepared = connection.execute(text("""
             UPDATE github_review_publications
@@ -132,8 +136,13 @@ def publish_review_report(
     execution: ExternalExecution,
     allow_public: bool = False,
 ) -> str:
-    """예약된 외부 실행 토큰을 사용해 GitHub PR 리뷰를 게시하거나 기존 게시 결과를 복구한다."""
+    """예약된 외부 실행 토큰으로 GitHub PR 리뷰 게시 또는 기존 게시 결과 복구
+
+    Raises:
+        GitHubReviewPublicationError: 권한 부족, PR 변경, 공개 범위 위반, 미확정·통신 오류 시 발생
+    """
     def sync(*, body: str | None = None) -> tuple[str, str]:
+        """외부 요청 추적과 함께 GitHub 리뷰 생성 또는 기존 게시 조회 호출"""
         operation = "publish_pull_request_review" if body is not None else "lookup_published_review"
         with trace_external_request(task_id, "github", operation):
             return sync_pull_request_review(
@@ -150,6 +159,7 @@ def publish_review_report(
             )
 
     def reconcile() -> tuple[str, str]:
+        """전송 결과가 불확실한 경우 기존 리뷰 조회로 실제 게시 여부 확인"""
         try:
             return sync()
         except (httpx2.HTTPError, OSError, ValueError, KeyError) as error:
@@ -160,6 +170,7 @@ def publish_review_report(
             try:
                 external_id, url = sync(body=report_markdown)
             except httpx2.HTTPStatusError as error:
+                # 4xx 응답은 서버 거부 확정으로 미확정 예약 폐기, 5xx는 실제 생성 여부 재조회
                 if error.response.status_code < 500:
                     discard_unsubmitted_external_execution(
                         execution.execution_id, target_repo_id=target_repo_id
@@ -173,6 +184,7 @@ def publish_review_report(
         else:
             external_id, url = sync()
     except GitHubReviewPublicationError as error:
+        # POST 전송 전 사전 검사 실패 시 미확정 예약 정리
         if execution.state == "reserved" and error.code in {
             "github_publish_visibility",
             "github_publish_pr_changed",
@@ -195,7 +207,7 @@ def publish_review_report(
 
 
 def read_manual_publication_target(task_id: str) -> ManualReviewPublicationTarget | None:
-    """수동으로 GitHub PR에 게시할 리뷰 작업의 대상과 커밋 정보를 조회한다."""
+    """수동 GitHub PR 게시 대상 작업의 상태·보고서·커밋 정보 조회"""
     with engine.connect() as connection:
         row = connection.execute(text("""
             SELECT t.task_id, t.status, t.target_repo_id, t.result_markdown,
@@ -236,7 +248,7 @@ def save_manual_review_publication_result(
     github_url: str | None = None,
     error_code: str | None = None,
 ) -> RowMapping:
-    """관리자 수동 게시 결과를 github_review_publications에 저장하고 SSE 변경 이벤트를 남긴다."""
+    """관리자 수동 게시 결과를 `github_review_publications`에 기록하고 성공 시 SSE 이벤트 생성"""
     if (github_url is None) == (error_code is None):
         raise ValueError("게시 URL과 오류 코드 중 하나만 지정해야 합니다.")
 
@@ -270,6 +282,7 @@ def save_manual_review_publication_result(
             "github_url": github_url,
             "error_code": error_code,
         })
+        # 이미 완료된 작업이라도 수동 게시 URL 갱신을 SSE 구독 클라이언트에 통지
         if github_url is not None:
             record_task_status_change(connection, task_id, "completed", "completed")
         return connection.execute(text("""

@@ -1,3 +1,5 @@
+"""작업 단건·목록·SSE 스냅샷·상태 변경 이력 및 리뷰 집계 조회 저장소 모듈"""
+
 from collections.abc import Sequence
 
 from sqlalchemy import text
@@ -7,12 +9,16 @@ from app import database as app_database
 
 
 def get_task(task_id: str) -> RowMapping | None:
-    """
-    작업 ID로 현재 상태와 결과를 조회
+    """작업 ID로 작업 본체·리뷰·명령·대기 권한 요청·최신 변경 요청 통합 조회
 
-    - 해당 ID의 작업이 없으면 None을 반환
+    Args:
+        task_id: 조회할 작업 ID
+
+    Returns:
+        통합 조회 행 매핑(미존재 시 None)
     """
     with app_database.engine.connect() as connection:
+        # 권한 요청은 승인 대기 중인 최초 1건, 변경 요청은 미처리 항목을 우선 선택
         return connection.execute(
             text("""
                 SELECT t.task_id, t.parent_task_id, t.target_repo_id, t.status, t.priority, t.permission_mode,
@@ -69,6 +75,7 @@ def get_task(task_id: str) -> RowMapping | None:
 
 
 def _list_tasks(connection: Connection, limit: int, offset: int) -> Sequence[RowMapping]:
+    """주어진 연결에서 최신 등록순 작업 요약 행 조회"""
     return connection.execute(
         text("""
             SELECT t.task_id,
@@ -95,20 +102,13 @@ def _list_tasks(connection: Connection, limit: int, offset: int) -> Sequence[Row
 
 
 def list_tasks(limit: int, offset: int) -> Sequence[RowMapping]:
-    """
-    등록 시간이 최근인 작업부터 지정된 범위만 조회
-
-    - 등록 시간이 같으면 작업 ID를 기준으로 순서 결정
-    - offset만큼 건너뛴 뒤 최대 limit개를 반환
-    """
+    """최신 등록순으로 지정된 offset·limit 범위의 작업 목록 조회"""
     with app_database.engine.connect() as connection:
         return _list_tasks(connection, limit, offset)
 
 
 def read_task_snapshot() -> tuple[int, int, Sequence[RowMapping]]:
-    """
-    보관 중인 이벤트 ID 범위와 최근 작업을 같은 읽기 트랜잭션에서 조회
-    """
+    """보관 중인 상태 이벤트 ID 범위와 최근 작업 20건을 동일 읽기 스냅샷에서 조회"""
     with app_database.engine.connect() as connection:
         oldest_id, newest_id = connection.execute(
             text("""
@@ -121,9 +121,7 @@ def read_task_snapshot() -> tuple[int, int, Sequence[RowMapping]]:
 
 
 def list_task_status_events(after_id: int) -> Sequence[RowMapping]:
-    """
-    마지막으로 전송한 ID 이후의 상태 변경을 오래된 순서부터 조회
-    """
+    """마지막 전송 이벤트 ID 이후의 상태 변경 이력을 오래된 순으로 최대 100건 조회"""
     with app_database.engine.connect() as connection:
         return connection.execute(
             text("""
@@ -138,9 +136,7 @@ def list_task_status_events(after_id: int) -> Sequence[RowMapping]:
 
 
 def count_active_reviews() -> tuple[int, int]:
-    """
-    대기 중과 실행 중인 GitHub PR 리뷰 수를 반환
-    """
+    """대기 중(`queued`) 및 실행 중(`running`) GitHub PR 리뷰 건수 반환"""
     with app_database.engine.connect() as connection:
         queued, running = connection.execute(
             text("""

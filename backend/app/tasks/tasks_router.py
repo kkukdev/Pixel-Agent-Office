@@ -1,3 +1,5 @@
+"""작업 조회·명령 등록·PM 계획·권한/변경안 결정·PR 리뷰 수동 게시 API 라우터 모듈"""
+
 from typing import Annotated
 from uuid import UUID
 
@@ -65,10 +67,9 @@ def read_tasks(
     limit: Annotated[int, Query(ge=1, le=100, description="최대 반환 작업 수")] = 20,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1, description="목록 앞에서 건너뛸 작업 수")] = 0,
 ) -> list[TaskSummary]:
-    """
-    등록 시간이 최근인 작업부터 요약 정보를 반환
+    """등록 시간이 최근인 작업부터 요약 목록 반환
 
-    - 지정된 범위에 작업이 없으면 빈 배열을 반환
+    - 지정된 범위에 작업이 없으면 빈 배열 반환
     - 결과 마크다운은 작업 상세 조회에서 확인 가능
     """
     return [
@@ -83,8 +84,7 @@ def read_tasks(
     responses={404: {"description": "해당 ID의 작업을 찾을 수 없음"}},
 )
 def read_task(task_id: UUID) -> TaskDetail:
-    """
-    작업 ID로 현재 상태와 결과를 조회
+    """작업 ID로 현재 상태·결과·승인/변경 요청 상세 정보 조회
 
     - 작업 결과가 아직 저장되지 않았다면 `result_markdown`은 `null`
     - 승인 대기 중이면 현재 권한 요청의 범위와 사유를 함께 반환
@@ -138,7 +138,7 @@ def read_task(task_id: UUID) -> TaskDetail:
     responses={404: {"description": "PM 작업을 찾을 수 없음"}},
 )
 def read_command_plan(task_id: UUID) -> list[PlannedTask]:
-    """부모 PM 작업 아래의 담당 역할, 초기 또는 현재 상태, 선행 작업을 반환한다."""
+    """부모 PM 작업 하위 단계의 담당 역할·상태·선행 작업 목록 조회"""
     plan = read_task_plan(str(task_id))
     if plan is None:
         raise HTTPException(status_code=404, detail="PM 작업을 찾을 수 없습니다.")
@@ -161,7 +161,7 @@ def register_command_plan(
     request: TaskPlanRequest,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> list[PlannedTask]:
-    """검증된 계획을 하위 작업으로 저장하고 부모를 하위 작업 대기로 전환한다."""
+    """검증된 계획을 하위 작업으로 저장하고 부모 작업을 하위 작업 대기로 전환"""
     if action != "task-plan-create":
         raise HTTPException(status_code=403, detail="계획 등록 요청을 확인할 수 없습니다.")
 
@@ -194,7 +194,7 @@ def decide_task_permission(
     request: TaskPermissionDecision,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
-    """현재 작업에 속한 대기 요청을 승인 또는 거절한다."""
+    """작업에 속한 대기 중인 임시 권한 요청 승인 또는 거절 처리"""
     if action != "task-permission-decision":
         raise HTTPException(status_code=403, detail="권한 결정 요청을 확인할 수 없습니다.")
 
@@ -219,7 +219,7 @@ def decide_task_change(
     request: TaskChangeDecision,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
-    """이 작업의 대기 중인 변경안을 승인 또는 거절한다."""
+    """작업에 속한 대기 중인 요구사항 변경안 승인 또는 거절 처리"""
     if action != "task-change-decision":
         raise HTTPException(status_code=403, detail="변경안 결정 요청을 확인할 수 없습니다.")
 
@@ -244,7 +244,7 @@ def select_task_change_follow_up(
     request: TaskChangeFollowUp,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
-    """거절된 변경안의 다음 방향을 저장한다."""
+    """거절된 요구사항 변경안의 후속 진행 방향 저장"""
     if action != "task-change-follow-up":
         raise HTTPException(status_code=403, detail="후속 방향 선택 요청을 확인할 수 없습니다.")
 
@@ -269,7 +269,7 @@ def change_task_priority(
     request: TaskPriorityUpdate,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
-    """작업이 대기 상태인 동안 우선순위를 변경한다."""
+    """대기 상태인 작업의 실행 우선순위 갱신"""
     if action != "task-priority-update":
         raise HTTPException(status_code=403, detail="우선순위 변경 요청을 확인할 수 없습니다.")
 
@@ -299,11 +299,12 @@ def register_command(
     session: Annotated[GitHubSession, Depends(require_github_session)],
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> TaskSummary:
-    """지정한 역할에 전달할 명령이나 PM이 계획할 목표를 대기 작업으로 저장한다."""
+    """지정 역할 명령 또는 PM 자동 계획 목표를 대기 작업으로 등록"""
     if action != "task-command-create":
         raise HTTPException(status_code=403, detail="명령 등록 요청을 확인할 수 없습니다.")
 
     instruction = request.instruction
+    # `@dev` 별칭은 내부 역할 ID `developer`로 정규화
     role_id = "developer" if request.role_id == "dev" else request.role_id
     first_word, *remainder = instruction.split(maxsplit=1)
     if first_word.startswith("@"):
@@ -365,7 +366,7 @@ async def publish_task_review(
     repositories: ReviewableRepositories,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> ReviewPublication:
-    """관리자가 검토한 완료 PR 리뷰 보고서를 해당 GitHub PR 댓글로 게시한다."""
+    """완료된 내부 PR 리뷰 보고서를 해당 GitHub PR 댓글로 수동 게시"""
     if action != "task-review-publish":
         raise HTTPException(status_code=403, detail="리뷰 게시 요청을 확인할 수 없습니다.")
 
@@ -386,6 +387,7 @@ async def publish_task_review(
     if target.installation_id is not None and target.installation_id != repository.installation_id:
         raise HTTPException(status_code=409, detail="리뷰에 저장된 App 설치가 현재 프로젝트 설정과 일치하지 않습니다.")
 
+    # 마이그레이션 이전 보고서는 DB에 커밋 SHA가 없어 본문 메타데이터에서 추출
     if target.base_sha and target.head_sha:
         base_sha, head_sha = target.base_sha, target.head_sha
     else:

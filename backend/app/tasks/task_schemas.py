@@ -1,3 +1,5 @@
+"""작업 API 요청·응답 스키마 및 요약 필드 정규화 모듈"""
+
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -16,6 +18,8 @@ SUMMARY_MAX_LENGTH = 120
 
 
 class CommandRequest(BaseModel):
+    """에이전트 명령 또는 PM 자동 계획 등록 요청 스키마"""
+
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     instruction: str = Field(min_length=1, description="에이전트에게 전달할 명령")
@@ -33,6 +37,7 @@ class CommandRequest(BaseModel):
 
 
 def _format_utc_iso(value: Any) -> str | None:
+    """SQLite 타임스탬프 또는 datetime 객체를 UTC ISO-8601 문자열로 변환"""
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -49,6 +54,7 @@ def _format_utc_iso(value: Any) -> str | None:
 
 
 def _summarize_instruction(instruction: str | None) -> str | None:
+    """명령 본문의 첫 유효 줄을 최대 요약 길이 이내의 한 줄 문자열로 축약"""
     if not instruction:
         return None
     first_line = next((line.strip() for line in instruction.splitlines() if line.strip()), "")
@@ -61,11 +67,13 @@ def _summarize_instruction(instruction: str | None) -> str | None:
 
 
 def _extract_task_summary_fields(row: Mapping[str, Any]) -> dict[str, Any]:
+    """작업 조회 행에서 작업 유형·역할·한 줄 요약·생성 시각 등 공통 요약 필드 추출"""
     pull_number = row.get("review_pull_number")
     schedule_id = row.get("research_schedule_id")
     command_role_id = row.get("command_role_id")
     command_instruction = row.get("command_instruction")
 
+    # 조인된 메타데이터 존재 여부에 따라 review -> research -> command -> task 순으로 유형 판별
     if pull_number is not None:
         task_kind: TaskKind = "review"
         role_id = command_role_id or "developer"
@@ -94,6 +102,8 @@ def _extract_task_summary_fields(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class TaskSummary(BaseModel):
+    """작업 목록 조회 응답 항목 스키마"""
+
     task_id: UUID
     target_repo_id: int | None
     status: str
@@ -106,10 +116,13 @@ class TaskSummary(BaseModel):
 
 
 def _task_summary_from_row(row: Mapping[str, Any]) -> TaskSummary:
+    """작업 DB 행을 `TaskSummary` 응답 모델로 변환"""
     return TaskSummary.model_validate({**row, **_extract_task_summary_fields(row)})
 
 
 class PendingPermissionRequest(BaseModel):
+    """승인 대기 중인 임시 도구 권한 요청 응답 스키마"""
+
     request_id: UUID
     tool_action: str
     resource_repo_id: str
@@ -117,6 +130,8 @@ class PendingPermissionRequest(BaseModel):
 
 
 class RequirementChangeRequest(BaseModel):
+    """요구사항 변경 제안 및 사용자 결정 상태 응답 스키마"""
+
     request_id: UUID
     original_requirement: str
     proposed_change: str
@@ -128,18 +143,24 @@ class RequirementChangeRequest(BaseModel):
 
 
 class TaskCommand(BaseModel):
+    """역할 명령 작업의 라우팅 및 지시 본문 응답 스키마"""
+
     role_id: str
     routing_mode: CommandRoutingMode
     instruction: str
 
 
 class ReviewPublication(BaseModel):
+    """PR 리뷰 보고서의 GitHub 게시 정책 및 결과 응답 스키마"""
+
     mode: ReviewPublishMode
     github_url: str | None
     error_code: str | None
 
 
 class TaskDetail(TaskSummary):
+    """작업 상세 조회 응답 스키마"""
+
     parent_task_id: UUID | None = Field(default=None, description="계획에서 생성된 하위 작업의 부모 작업 ID")
     priority: int
     permission_mode: PermissionMode
@@ -154,24 +175,32 @@ class TaskDetail(TaskSummary):
 
 
 class TaskPermissionDecision(BaseModel):
+    """임시 도구 권한 요청 승인·거절 요청 스키마"""
+
     model_config = ConfigDict(extra="forbid")
 
     decision: Literal["approved", "denied"]
 
 
 class TaskChangeDecision(BaseModel):
+    """요구사항 변경안 승인·거절 요청 스키마"""
+
     model_config = ConfigDict(extra="forbid")
 
     decision: ChangeDecision
 
 
 class TaskChangeFollowUp(BaseModel):
+    """거절된 요구사항 변경안의 후속 진행 방향 선택 스키마"""
+
     model_config = ConfigDict(extra="forbid")
 
     follow_up: ChangeFollowUp
 
 
 class TaskPriorityUpdate(BaseModel):
+    """대기 중인 작업의 우선순위 변경 요청 스키마"""
+
     model_config = ConfigDict(extra="forbid")
 
     priority: int = Field(

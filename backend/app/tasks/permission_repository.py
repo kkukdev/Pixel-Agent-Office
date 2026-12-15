@@ -1,3 +1,5 @@
+"""리뷰 작업의 임시 도구 권한 요청·승인/거절 결정·권한 만료 저장소 모듈"""
+
 from typing import Literal
 from uuid import uuid4
 
@@ -17,7 +19,7 @@ def request_review_permission(
     resource_repo_id: int,
     reason: str,
 ) -> str | None:
-    """점유한 리뷰를 승인 대기로 전환하고 실행 슬롯을 반환한다."""
+    """점유한 리뷰 작업을 승인 대기로 전환하고 실행 슬롯 반환 및 권한 요청 생성"""
     reason = reason.strip()
     if not reason:
         raise ValueError("권한 요청 사유를 입력해 주세요.")
@@ -47,7 +49,7 @@ def request_review_permission(
         if task is None:
             return None
 
-        # 등록된 행동과 작업 범위만 요청할 수 있다. 실패하면 보류 전환도 롤백된다.
+        # 등록된 행동과 작업 저장소 범위만 요청 허용(검증 실패 시 보류 전환 포함 롤백)
         require_review_tool_permission(
             tool_action,
             permission_mode=task["permission_mode"],
@@ -80,11 +82,12 @@ def decide_review_permission(
     *,
     decision: Literal["approved", "denied"],
 ) -> bool:
-    """대기 중인 요청을 한 번만 결정하고 작업 상태를 함께 변경한다."""
+    """대기 중인 권한 요청을 1회만 승인 또는 거절하고 작업 상태 동시 전이"""
     approved = decision == "approved"
     next_status = "queued" if approved else "blocked"
 
     with engine.begin() as connection:
+        # status = 'pending' 및 waiting_approval 조건으로 중복 결정 경합 차단
         decided_request_id = connection.execute(
             text("""
                 UPDATE permission_requests
@@ -131,7 +134,7 @@ def decide_review_permission(
 
 
 def expire_task_grants(connection: Connection, task_id: str) -> None:
-    """작업이 끝나는 트랜잭션에서 아직 유효한 임시 권한을 만료시킨다."""
+    """작업 종료·취소 트랜잭션에서 해당 작업의 유효한 임시 권한 일괄 만료"""
     connection.execute(
         text("""
             UPDATE task_grants
