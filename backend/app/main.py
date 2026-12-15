@@ -1,28 +1,24 @@
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 from uuid import UUID
-from asyncio import sleep
 
-import httpx2
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field
-from ruamel.yaml.error import YAMLError
 
-from app.agent_settings import AgentSettings, AgentSettingsError, load_agent_settings
+from app.agent_settings import AgentSettingsError, load_agent_settings
 from app.auth.github_auth import GitHubSession, github_auth_router, require_github_session
-from app.integrations.github_app import (
-    GitHubReviewPublicationError,
-    PullRequestSummary,
-    list_user_repository_pairs,
-    list_open_pull_requests,
-    pull_request_exists,
-)
+from app.integrations.github_app import GitHubReviewPublicationError
 from app.integrations.github_webhook import github_webhook_router
+from app.office_router import create_events_router, office_router
 from app.operations_router import operations_router
-from app.projects.repository_settings import AllowedRepository, ReviewPublishMode, load_allowed_repositories
+from app.projects.projects_router import (
+    ReviewableRepositories,
+    get_reviewable_repositories,
+    projects_router,
+)
+from app.projects.repository_settings import ReviewPublishMode
 from app.provider_settings_router import provider_settings_router
 from app.tasks.change_request_repository import (
     ChangeDecision,
@@ -40,16 +36,11 @@ from app.tasks.review_publication_repository import (
     read_manual_publication_target,
     save_manual_review_publication_result,
 )
-from app.tasks.task_leases import LeasedOfficeSeat, read_leased_office_seats
 from app.tasks.task_repository import (
     CommandRoutingMode,
     create_command_task,
-    create_review_task,
     get_task,
-    list_task_status_events,
     list_tasks,
-    read_task_snapshot,
-    count_active_reviews,
     update_queued_task_priority,
 )
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
@@ -64,33 +55,6 @@ tasks_router = APIRouter(
         401: {"description": "GitHub 세션이 없거나 유효하지 않음"},
     },
 )
-
-projects_router = APIRouter(
-    prefix="/api/projects",
-)
-
-
-class ProjectSummary(BaseModel):
-    project_id: str
-
-
-class ReviewRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    pull_number: int = Field(
-        strict=True,
-        gt=0,
-        le=2**63 - 1,
-        description="리뷰할 GitHub PR 번호",
-    )
-    permission_mode: PermissionMode = Field(
-        default=DEFAULT_PERMISSION_MODE,
-        description="리뷰 작업에 저장할 권한 모드",
-    )
-
-
-class ReviewAccepted(BaseModel):
-    task_id: UUID
 
 
 class CommandRequest(BaseModel):
@@ -262,112 +226,6 @@ class TaskPriorityUpdate(BaseModel):
         le=2**53 - 1,
         description="높은 값부터 실행하며, 같은 값이면 먼저 등록한 작업을 실행한다.",
     )
-
-
-class DeveloperReviewStatus(BaseModel):
-    queued: int
-    running: int
-
-
-class OfficeAgentSettings(AgentSettings):
-    leased_seats: list[LeasedOfficeSeat] = Field(
-        description="유효한 실행 임대가 점유한 좌석과 점유 당시의 역할·외형",
-    )
-
-
-@app.get("/api/health", summary="API 서버 상태 확인")
-def health_check() -> dict[str, str]:
-    """
-    API 서버가 HTTP 요청에 응답하는지 확인
-    """
-    return {"status": "ok"}
-
-
-@app.get(
-    "/api/office/developer-status",
-    dependencies=[Depends(require_github_session)],
-    summary="Developer 리뷰 상태 조회",
-)
-def read_developer_status() -> DeveloperReviewStatus:
-    queued, running = count_active_reviews()
-    return DeveloperReviewStatus(queued=queued, running=running)
-
-
-@app.get(
-    "/api/office/agents",
-    dependencies=[Depends(require_github_session)],
-    summary="에이전트 역할과 좌석 설정 조회",
-    responses={
-        401: {"description": "GitHub 세션이 없거나 유효하지 않음"},
-        503: {"description": "에이전트 설정을 읽거나 검증할 수 없음"},
-    },
-)
-def read_office_agents() -> OfficeAgentSettings:
-    """설정의 좌석 배치와 실행 중인 작업의 좌석을 함께 반환한다."""
-    try:
-        settings = load_agent_settings()
-    except AgentSettingsError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
-    return OfficeAgentSettings(roles=settings.roles, leased_seats=read_leased_office_seats())
-
-
-@app.get(
-    "/api/events",
-    response_class=EventSourceResponse,
-    dependencies=[Depends(require_github_session)],
-    summary="작업 상태 이벤트 구독",
-    responses={401: {"description": "GitHub 세션이 없거나 유효하지 않음"}},
-)
-async def stream_task_events(
-    request: Request,
-    last_event_id: Annotated[
-        int | None,
-        Header(alias="Last-Event-ID", ge=0, le=2**63 - 1),
-    ] = None,
-) -> AsyncIterator[ServerSentEvent]:
-    """
-    최초 목록을 보내고 이후 상태 변경을 이벤트 ID 순서로 전송
-    """
-    try:
-        oldest_id, newest_id, tasks = await run_in_threadpool(read_task_snapshot)
-        require_github_session(request)
-
-        if last_event_id is None or not oldest_id - 1 <= last_event_id <= newest_id:
-            cursor = newest_id
-            yield ServerSentEvent(
-                event="task_snapshot",
-                id=str(cursor),
-                data={
-                    "tasks": [
-                        _task_summary_from_row(task).model_dump(mode="json")
-                        for task in tasks
-                    ],
-                },
-            )
-        else:
-            cursor = last_event_id
-
-        while True:
-            events = await run_in_threadpool(list_task_status_events, cursor)
-            require_github_session(request)
-
-            for row in events:
-                cursor = row["id"]
-                yield ServerSentEvent(
-                    event="task_status_changed",
-                    id=str(cursor),
-                    data={
-                        "task_id": row["task_id"],
-                        "previous_status": row["previous_status"],
-                        "status": row["status"],
-                    },
-                )
-
-            if not events:
-                await sleep(1)
-    except HTTPException:
-        # 연결을 연 뒤 로그아웃하거나 세션이 만료되면 전송을 종료
-        return
 
 
 @tasks_router.get("", summary="작업 목록 조회")
@@ -592,52 +450,6 @@ def change_task_priority(
     return Response(status_code=204)
 
 
-def get_reviewable_repositories(
-    session: Annotated[GitHubSession, Depends(require_github_session)],
-) -> dict[str, AllowedRepository]:
-    """
-    GitHub에서 접근 가능하고 오피스에도 등록된 저장소를 반환
-    """
-    try:
-        repositories = load_allowed_repositories()
-    except (OSError, ValueError, YAMLError):
-        raise HTTPException(status_code=503, detail="등록된 프로젝트 설정을 확인해 주세요.") from None
-
-
-    try:
-        accessible_pairs = list_user_repository_pairs(
-            session.access_token,
-            {repo.installation_id for repo in repositories.values()},
-        )
-    except httpx2.HTTPStatusError as exc:
-        if exc.response.status_code == 401:
-            raise HTTPException(
-                status_code=401,
-                detail="GitHub 계정을 다시 연결해 주세요.",
-            ) from None
-        raise HTTPException(
-            status_code=502,
-            detail="GitHub 저장소 권한을 확인할 수 없습니다.",
-        ) from None
-    except (httpx2.RequestError, ValueError):
-        raise HTTPException(
-            status_code=502,
-            detail="GitHub 저장소 권한을 확인할 수 없습니다.",
-        ) from None
-
-    return {
-        project_id: repo
-        for project_id, repo in repositories.items()
-        if (repo.installation_id, repo.repo_id) in accessible_pairs
-    }
-
-
-ReviewableRepositories = Annotated[
-    dict[str, AllowedRepository],
-    Depends(get_reviewable_repositories),
-]
-
-
 @tasks_router.post(
     "/commands",
     status_code=202,
@@ -704,91 +516,6 @@ def register_command(
         permission_mode=request.permission_mode,
     )
     return TaskSummary(task_id=UUID(task_id), target_repo_id=target_repo_id, status="queued")
-
-
-@projects_router.get("", summary="리뷰 대상 프로젝트 목록 조회")
-def read_projects(repositories: ReviewableRepositories) -> list[ProjectSummary]:
-    """
-    허용 목록의 프로젝트 ID를 이름순으로 반환
-    """
-    return [
-        ProjectSummary(project_id=project_id)
-        for project_id in sorted(repositories)
-    ]
-
-
-@projects_router.get(
-    "/{project_id}/pulls",
-    summary="프로젝트의 열린 PR 목록 조회",
-    responses={
-        404: {"description": "등록된 프로젝트를 찾을 수 없음"},
-        502: {"description": "GitHub에서 PR 목록을 확인할 수 없음"},
-    },
-)
-def read_project_pulls(
-    project_id: str,
-    repositories: ReviewableRepositories,
-) -> list[PullRequestSummary]:
-    """
-    선택한 프로젝트의 열린 PR 번호와 제목을 최대 20개 반환
-    """
-    repository = repositories.get(project_id)
-    if repository is None:
-        raise HTTPException(status_code=404, detail="리뷰 가능한 프로젝트를 찾을 수 없습니다.")
-    
-    try:
-        return list_open_pull_requests(repository)
-    except httpx2.HTTPError:
-        raise HTTPException(
-            status_code=502,
-            detail="GitHub에서 PR 목록을 확인할 수 없습니다.",
-        ) from None
-
-
-@projects_router.post(
-    "/{project_id}/reviews",
-    status_code=202,
-    summary="PR 리뷰 요청 등록",
-    responses={
-        401: {"description": "GitHub 세션이 없거나 유효하지 않음"},
-        403: {"description": "관리자 권한이 없음"},
-        404: {"description": "프로젝트 또는 PR을 찾을 수 없음"},
-        502: {"description": "GitHub에서 PR을 확인할 수 없음"},
-        503: {"description": "Access 인증을 처리할 수 없음"},
-    },
-)
-def register_review(
-    project_id: str,
-    request: ReviewRequest,
-    repositories: ReviewableRepositories,
-    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
-) -> ReviewAccepted:
-    """
-    허용된 프로젝트의 PR을 확인하고 대기 작업으로 등록
-    """
-    if action != "review-create":
-        raise HTTPException(status_code=403, detail="리뷰 등록 요청을 확인할 수 없습니다.")
-
-    repository = repositories.get(project_id)
-    if repository is None:
-        raise HTTPException(status_code=404, detail="리뷰 가능한 프로젝트를 찾을 수 없습니다.")
-
-    try:
-        exists = pull_request_exists(repository, request.pull_number)
-    except httpx2.HTTPError:
-        raise HTTPException(
-            status_code=502,
-            detail="GitHub에서 PR을 확인할 수 없습니다.",
-        ) from None
-
-    if not exists:
-        raise HTTPException(status_code=404, detail="해당 PR을 찾을 수 없습니다.")
-
-    task_id = create_review_task(
-        repository.repo_id, request.pull_number, permission_mode=request.permission_mode
-    )
-
-    return ReviewAccepted(task_id=UUID(task_id))
 
 
 _MANUAL_PUBLISH_ERRORS: dict[str, tuple[int, str]] = {
@@ -898,6 +625,8 @@ async def publish_task_review(
     )
 
 
+app.include_router(office_router)
+app.include_router(create_events_router(lambda row: _task_summary_from_row(row).model_dump(mode="json")))
 app.include_router(tasks_router)
 app.include_router(research_schedules_router)
 app.include_router(projects_router)
