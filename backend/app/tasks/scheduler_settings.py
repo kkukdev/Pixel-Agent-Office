@@ -1,4 +1,6 @@
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Lock
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -13,6 +15,7 @@ SCHEDULER_SETTINGS_PATH = PROJECT_ROOT / "config" / "scheduler.yaml"
 DEFAULT_MAX_CONCURRENT_TASKS = 2
 ModelId = Annotated[str, Field(pattern=r"^\S+$")]
 ModelRunLimit = Annotated[int, Field(ge=0, le=2**63 - 1)]
+_write_lock = Lock()
 
 
 class SchedulerSettingsError(ValueError):
@@ -36,10 +39,11 @@ class SchedulerSettings(BaseModel):
         return self.model_limits_for(model.provider).get(model.model_id)
 
 
-def load_scheduler_settings(path: Path = SCHEDULER_SETTINGS_PATH) -> SchedulerSettings:
+def load_scheduler_settings(path: Path | None = None) -> SchedulerSettings:
     """스케줄러 설정을 읽고, 설정 파일이 없으면 기본값을 반환한다."""
+    target_path = SCHEDULER_SETTINGS_PATH if path is None else path
     try:
-        with path.open(encoding="utf-8") as config_file:
+        with target_path.open(encoding="utf-8") as config_file:
             data = YAML(typ="safe", pure=True).load(config_file)
     except FileNotFoundError:
         return SchedulerSettings()
@@ -52,3 +56,36 @@ def load_scheduler_settings(path: Path = SCHEDULER_SETTINGS_PATH) -> SchedulerSe
         raise SchedulerSettingsError(
             "config/scheduler.yaml의 전역 한도와 모델별 한도를 확인해 주세요."
         ) from None
+
+
+def save_scheduler_settings(
+    settings: SchedulerSettings,
+    path: Path | None = None,
+) -> None:
+    """스케줄러 설정을 검증하고 워커가 쓰기 도중 파일을 읽지 않도록 원자적으로 교체한다."""
+    target_path = SCHEDULER_SETTINGS_PATH if path is None else path
+    try:
+        validated = SchedulerSettings.model_validate(settings.model_dump(mode="python"))
+    except ValidationError:
+        raise SchedulerSettingsError(
+            "config/scheduler.yaml의 전역 한도와 모델별 한도를 확인해 주세요."
+        ) from None
+
+    with _write_lock:
+        temporary_path: Path | None = None
+        try:
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=target_path.parent,
+                delete=False,
+            ) as temporary:
+                temporary_path = Path(temporary.name)
+                YAML(typ="safe", pure=True).dump(validated.model_dump(mode="json"), temporary)
+            temporary_path.replace(target_path)
+        except (OSError, YAMLError):
+            raise SchedulerSettingsError("스케줄러 설정을 저장할 수 없습니다.") from None
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)

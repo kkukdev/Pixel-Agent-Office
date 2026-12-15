@@ -1,11 +1,18 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, SecretStr, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from app.agent_settings import AgentSettingsError, load_agent_settings
+from app.agent_settings import (
+    AgentRoleLimitError,
+    AgentRoleNotFoundError,
+    AgentSettingsError,
+    load_agent_settings,
+    save_role_parallel_limit,
+)
 from app.auth.github_auth import require_github_session
+from app.integrations.gemini import normalize_gemini_model_id
 from app.integrations.llm import LLMProviderError
 from app.integrations.llm_providers import (
     LLM_PROVIDERS,
@@ -19,12 +26,19 @@ from app.integrations.provider_secrets import save_provider_key
 from app.provider_settings import (
     ModelId,
     ModelMaxTokens,
+    ProviderId,
     ProviderSettingsError,
     RoleModels,
     load_provider_settings,
     save_role_models,
 )
-from app.tasks.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
+from app.tasks.scheduler_settings import (
+    ModelRunLimit,
+    SchedulerSettings,
+    SchedulerSettingsError,
+    load_scheduler_settings,
+    save_scheduler_settings,
+)
 
 
 provider_settings_router = APIRouter(prefix="/api/model-settings", dependencies=[Depends(require_github_session)])
@@ -35,6 +49,7 @@ class RoleModelView(BaseModel):
     role_id: str
     label: str
     max_parallel_runs: int
+    seat_count: int
     models: RoleModels
 
 
@@ -66,6 +81,41 @@ class ProviderKeyUpdate(BaseModel):
     api_key: SecretStr
 
 
+class SchedulerSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    max_concurrent_tasks: int = Field(ge=1, le=2**63 - 1)
+    provider_model_max_parallel_runs: dict[ProviderId, dict[ModelId, ModelRunLimit]] = Field(
+        default_factory=dict
+    )
+
+    @field_validator("provider_model_max_parallel_runs")
+    @classmethod
+    def validate_provider_model_limits(
+        cls,
+        value: dict[str, dict[str, int]],
+    ) -> dict[str, dict[str, int]]:
+        normalized: dict[str, dict[str, int]] = {}
+        for provider_id, limits in value.items():
+            if provider_id not in LLM_PROVIDERS:
+                raise ValueError("지원하는 LLM 공급자를 지정해 주세요.")
+            provider_limits: dict[str, int] = {}
+            for model_id, limit in limits.items():
+                canonical_id = normalize_gemini_model_id(model_id) if provider_id == "gemini" else model_id
+                if canonical_id in provider_limits:
+                    raise ValueError(f"중복된 모델 ID가 있습니다: {canonical_id}")
+                provider_limits[canonical_id] = limit
+            if provider_limits:
+                normalized[provider_id] = provider_limits
+        return normalized
+
+
+class RoleParallelLimitUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    max_parallel_runs: int = Field(ge=0, le=2**63 - 1)
+
+
 @provider_settings_router.get("", summary="역할별 공급자와 모델 설정 조회")
 def read_model_settings() -> ModelSettingsView:
     try:
@@ -89,7 +139,10 @@ def read_model_settings() -> ModelSettingsView:
         ],
         roles=[
             RoleModelView(
-                role_id=role.role_id, label=role.label, max_parallel_runs=role.max_parallel_runs,
+                role_id=role.role_id,
+                label=role.label,
+                max_parallel_runs=role.max_parallel_runs,
+                seat_count=len(role.seats),
                 models=settings.for_role(role.role_id),
             )
             for role in agents.roles
@@ -201,6 +254,26 @@ def test_provider_model(
     return Response(status_code=204)
 
 
+@provider_settings_router.put("/scheduler", status_code=204, summary="전역 및 모델별 동시 실행 한도 저장")
+def update_scheduler_settings(
+    update: SchedulerSettingsUpdate,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> Response:
+    if action != "scheduler-settings-update":
+        raise HTTPException(status_code=403, detail="스케줄러 설정 변경 요청을 확인할 수 없습니다.")
+    try:
+        save_scheduler_settings(
+            SchedulerSettings(
+                max_concurrent_tasks=update.max_concurrent_tasks,
+                model_max_parallel_runs={},
+                provider_model_max_parallel_runs=update.provider_model_max_parallel_runs,
+            )
+        )
+    except SchedulerSettingsError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from None
+    return Response(status_code=204)
+
+
 @provider_settings_router.put("/roles/{role_id}", status_code=204, summary="역할별 주 모델과 예비 모델 저장")
 def update_role_models(
     role_id: str,
@@ -214,5 +287,28 @@ def update_role_models(
             raise HTTPException(status_code=404, detail="오피스에 설정된 역할을 찾을 수 없습니다.")
         save_role_models(role_id, models)
     except (ProviderSettingsError, AgentSettingsError) as error:
+        raise HTTPException(status_code=503, detail=str(error)) from None
+    return Response(status_code=204)
+
+
+@provider_settings_router.put(
+    "/roles/{role_id}/parallel-limit",
+    status_code=204,
+    summary="역할별 동시 실행 한도 저장",
+)
+def update_role_parallel_limit(
+    role_id: str,
+    update: RoleParallelLimitUpdate,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> Response:
+    if action != "role-parallel-limit-update":
+        raise HTTPException(status_code=403, detail="역할 동시 실행 한도 변경 요청을 확인할 수 없습니다.")
+    try:
+        save_role_parallel_limit(role_id, update.max_parallel_runs)
+    except AgentRoleNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
+    except AgentRoleLimitError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    except AgentSettingsError as error:
         raise HTTPException(status_code=503, detail=str(error)) from None
     return Response(status_code=204)
