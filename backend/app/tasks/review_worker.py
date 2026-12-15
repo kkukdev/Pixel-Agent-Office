@@ -5,9 +5,13 @@ from app.integrations.llm import LLMProviderError
 from app.integrations.llm_providers import require_provider_key
 from app.operational_log import configure_worker_logging, log_event
 from app.provider_settings import ProviderSettingsError, resolve_role_models
-from app.tasks.review_runner import run_next_review_task
+from app.tasks.review_runner import (
+    claim_next_review_execution,
+    execute_claimed_review_task,
+    run_next_review_task,
+)
 from app.tasks.scheduler_settings import SchedulerSettingsError
-from app.tasks.worker_loop import watch_tasks
+from app.tasks.worker_loop import watch_parallel_tasks
 
 
 def main() -> int:
@@ -25,7 +29,11 @@ def main() -> int:
     try:
         require_provider_key(resolve_role_models("developer", args.model).primary.provider)
         if args.watch:
-            return watch_tasks("review", lambda: run_next_review_task(model=args.model))
+            return watch_parallel_tasks(
+                "review",
+                lambda: claim_next_review_execution(model=args.model),
+                execute_claimed_review_task,
+            )
         result = run_next_review_task(model=args.model)
     except (AgentSettingsError, LLMProviderError, ProviderSettingsError, SchedulerSettingsError) as error:
         log_event("worker_failed", worker="review", error_code="configuration", error_type=type(error).__name__)
