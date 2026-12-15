@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from ruamel.yaml import YAML
 
@@ -20,8 +22,18 @@ REPO_ROOT = BACKEND_DIR.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.agent_settings import AgentRole, AgentSeat  # noqa: E402
+from app import agent_settings  # noqa: E402
+from app.agent_settings import (  # noqa: E402
+    AgentRole,
+    AgentRoleLimitError,
+    AgentRoleNotFoundError,
+    AgentSeat,
+    load_agent_settings,
+    save_role_parallel_limit,
+)
+from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.integrations.llm_providers import LLM_PROVIDERS, resolve_model_max_tokens  # noqa: E402
+from app.main import app  # noqa: E402
 from app.provider_settings import (  # noqa: E402
     MAX_MODEL_MAX_TOKENS,
     MIN_MODEL_MAX_TOKENS,
@@ -30,7 +42,13 @@ from app.provider_settings import (  # noqa: E402
     RoleModels,
 )
 from app.provider_settings_router import ModelTestRequest, test_provider_model  # noqa: E402
+from app.tasks import scheduler_settings  # noqa: E402
 from app.tasks.command_runner import PM_PLAN_DEFAULT_MAX_TOKENS, _generate_plan  # noqa: E402
+from app.tasks.scheduler_settings import (  # noqa: E402
+    SchedulerSettings,
+    load_scheduler_settings,
+    save_scheduler_settings,
+)
 
 
 class ModelSettingsMaxTokensTests(unittest.TestCase):
@@ -147,6 +165,181 @@ class ModelSettingsMaxTokensTests(unittest.TestCase):
                 lease_token="lease-2",
             )
             self.assertEqual(mocked.call_args.kwargs["max_tokens"], PM_PLAN_DEFAULT_MAX_TOKENS)
+
+
+class ParallelLimitSettingsApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._sched_path = pathlib.Path(self._tmpdir.name) / "scheduler.yaml"
+        self._agents_path = pathlib.Path(self._tmpdir.name) / "agents.yaml"
+        self._original_overrides = dict(app.dependency_overrides)
+        app.dependency_overrides[require_github_session] = lambda: GitHubSession(
+            session_id="sess-parallel-settings",
+            access_token="gho_test",
+            login="tester",
+            expires_at=9999999999.0,
+        )
+
+    def tearDown(self) -> None:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(self._original_overrides)
+        self._tmpdir.cleanup()
+
+    def test_save_scheduler_settings_writes_atomically_and_reloads(self) -> None:
+        """save_scheduler_settings는 임시 파일 교체로 저장하고 잔여 파일 없이 재로드되어야 한다."""
+        target = SchedulerSettings(
+            max_concurrent_tasks=6,
+            model_max_parallel_runs={},
+            provider_model_max_parallel_runs={
+                "nvidia": {"moonshotai/kimi-k3.1-pro": 2},
+                "openai": {"gpt-5.4": 0},
+            },
+        )
+        save_scheduler_settings(target, self._sched_path)
+
+        loaded = load_scheduler_settings(self._sched_path)
+        self.assertEqual(loaded, target)
+        self.assertEqual([item.name for item in pathlib.Path(self._tmpdir.name).iterdir()], ["scheduler.yaml"])
+
+    def test_save_role_parallel_limit_validates_seat_bounds_and_persists(self) -> None:
+        """save_role_parallel_limit는 좌석 수 상한·역할 존재를 검증하고 agents.yaml에 저장해야 한다."""
+        with self.assertRaises(AgentRoleNotFoundError):
+            save_role_parallel_limit("unknown-role", 1, self._agents_path)
+
+        with self.assertRaises(AgentRoleLimitError):
+            save_role_parallel_limit("developer", 7, self._agents_path)
+
+        with self.assertRaises(AgentRoleLimitError):
+            save_role_parallel_limit("pm", -1, self._agents_path)
+
+        updated = save_role_parallel_limit("developer", 4, self._agents_path)
+        self.assertEqual(updated.max_parallel_runs, 4)
+        self.assertEqual(len(updated.seats), 6)
+
+        reloaded = load_agent_settings(self._agents_path)
+        developer = next(role for role in reloaded.roles if role.role_id == "developer")
+        self.assertEqual(developer.max_parallel_runs, 4)
+
+    def test_scheduler_and_role_parallel_limit_endpoints(self) -> None:
+        """전역·모델·역할별 한도 API는 헤더·범위 검증과 seat_count 응답을 정확히 처리해야 한다."""
+        with (
+            patch.object(scheduler_settings, "SCHEDULER_SETTINGS_PATH", self._sched_path),
+            patch.object(agent_settings, "AGENT_SETTINGS_PATH", self._agents_path),
+        ):
+            client = TestClient(app)
+
+            initial = client.get("/api/model-settings")
+            self.assertEqual(initial.status_code, 200)
+            initial_roles = {role["role_id"]: role for role in initial.json()["roles"]}
+            self.assertEqual(initial_roles["developer"]["seat_count"], 6)
+            self.assertEqual(initial_roles["pm"]["seat_count"], 1)
+
+            # 전역·모델 한도 저장 검증
+            self.assertEqual(
+                client.put("/api/model-settings/scheduler", json={"max_concurrent_tasks": 4}).status_code,
+                403,
+            )
+            sched_headers = {"X-Office-Action": "scheduler-settings-update"}
+            self.assertEqual(
+                client.put(
+                    "/api/model-settings/scheduler",
+                    headers=sched_headers,
+                    json={"max_concurrent_tasks": 0, "provider_model_max_parallel_runs": {}},
+                ).status_code,
+                422,
+            )
+            self.assertEqual(
+                client.put(
+                    "/api/model-settings/scheduler",
+                    headers=sched_headers,
+                    json={
+                        "max_concurrent_tasks": 4,
+                        "provider_model_max_parallel_runs": {"unknown": {"test/model": 1}},
+                    },
+                ).status_code,
+                422,
+            )
+            self.assertEqual(
+                client.put(
+                    "/api/model-settings/scheduler",
+                    headers=sched_headers,
+                    json={
+                        "max_concurrent_tasks": 4,
+                        "provider_model_max_parallel_runs": {
+                            "gemini": {
+                                "gemini-2.5-flash": 2,
+                                "models/gemini-2.5-flash": 1,
+                            }
+                        },
+                    },
+                ).status_code,
+                422,
+            )
+
+            saved_sched = client.put(
+                "/api/model-settings/scheduler",
+                headers=sched_headers,
+                json={
+                    "max_concurrent_tasks": 5,
+                    "provider_model_max_parallel_runs": {
+                        "nvidia": {"moonshotai/kimi-k3.1-pro": 2},
+                        "gemini": {"models/gemini-2.5-flash": 3},
+                    },
+                },
+            )
+            self.assertEqual(saved_sched.status_code, 204)
+
+            # 역할 한도 저장 검증
+            self.assertEqual(
+                client.put(
+                    "/api/model-settings/roles/developer/parallel-limit",
+                    json={"max_parallel_runs": 3},
+                ).status_code,
+                403,
+            )
+            role_headers = {"X-Office-Action": "role-parallel-limit-update"}
+            self.assertEqual(
+                client.put(
+                    "/api/model-settings/roles/missing/parallel-limit",
+                    headers=role_headers,
+                    json={"max_parallel_runs": 1},
+                ).status_code,
+                404,
+            )
+            self.assertEqual(
+                client.put(
+                    "/api/model-settings/roles/developer/parallel-limit",
+                    headers=role_headers,
+                    json={"max_parallel_runs": 7},
+                ).status_code,
+                422,
+            )
+            self.assertEqual(
+                client.put(
+                    "/api/model-settings/roles/developer/parallel-limit",
+                    headers=role_headers,
+                    json={"max_parallel_runs": 3},
+                ).status_code,
+                204,
+            )
+            self.assertEqual(
+                client.put(
+                    "/api/model-settings/roles/pm/parallel-limit",
+                    headers=role_headers,
+                    json={"max_parallel_runs": 0},
+                ).status_code,
+                204,
+            )
+
+            after = client.get("/api/model-settings").json()
+            self.assertEqual(after["max_concurrent_tasks"], 5)
+            providers = {p["provider_id"]: p for p in after["providers"]}
+            self.assertEqual(providers["nvidia"]["model_max_parallel_runs"], {"moonshotai/kimi-k3.1-pro": 2})
+            self.assertEqual(providers["gemini"]["model_max_parallel_runs"], {"gemini-2.5-flash": 3})
+            roles = {r["role_id"]: r for r in after["roles"]}
+            self.assertEqual(roles["developer"]["max_parallel_runs"], 3)
+            self.assertEqual(roles["developer"]["seat_count"], 6)
+            self.assertEqual(roles["pm"]["max_parallel_runs"], 0)
 
 
 if __name__ == "__main__":
