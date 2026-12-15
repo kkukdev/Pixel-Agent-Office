@@ -15,7 +15,7 @@ from app.tasks.external_execution_repository import (
     discard_unsubmitted_external_execution,
 )
 from app.tasks.task_history import record_task_status_change
-from app.tasks.task_repository import ClaimedReviewTask, ReviewLeaseLostError
+from app.tasks.review_task_repository import ClaimedReviewTask, ReviewLeaseLostError
 
 
 _REPORT_BASE_SHA_RE = re.compile(r"^- Base:\s*`([0-9a-fA-F]{40})`", re.MULTILINE)

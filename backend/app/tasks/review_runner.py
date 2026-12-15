@@ -30,7 +30,7 @@ from app.tasks.review_publication_repository import (
 )
 from app.tasks.scheduler_settings import SchedulerSettings, load_scheduler_settings
 from app.tasks.task_leases import TASK_LEASE_SECONDS, TaskLeaseLostError, extend_task_lease
-from app.tasks.task_repository import (
+from app.tasks.review_task_repository import (
     ClaimedReviewTask,
     ReviewLeaseLostError,
     claim_next_review_task,

@@ -21,10 +21,9 @@ from app.tasks.review_publication_repository import (
     read_manual_publication_target,
     save_manual_review_publication_result,
 )
+from app.tasks.task_query_repository import get_task, list_tasks
 from app.tasks.task_repository import (
     create_command_task,
-    get_task,
-    list_tasks,
     update_queued_task_priority,
 )
 from app.tasks.task_schemas import (
