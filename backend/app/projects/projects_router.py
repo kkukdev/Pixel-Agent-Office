@@ -7,10 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from ruamel.yaml.error import YAMLError
 
 from app.auth.github_auth import GitHubSession, require_github_session
-from app.integrations.github_app import (
+from app.integrations.github_app import list_user_repository_pairs
+from app.integrations.github_pull_requests import (
     PullRequestSummary,
     list_open_pull_requests,
-    list_user_repository_pairs,
     pull_request_exists,
 )
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories

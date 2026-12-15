@@ -1,14 +1,12 @@
 import os
-import re
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from time import time
 from urllib.parse import quote
 
 import httpx2
 import jwt
-from pydantic import BaseModel, TypeAdapter, Field
+from pydantic import BaseModel, Field, TypeAdapter
 
 from app.paths import PROJECT_ROOT
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
@@ -83,14 +81,6 @@ def _get_repository_access(
     name = quote(repositories[0]["name"], safe="")
 
     return f"/repos/{owner}/{name}", auth_headers
-
-
-class PullRequestSummary(BaseModel):
-    number: int
-    title: str
-
-
-_pull_request_list = TypeAdapter(list[PullRequestSummary])
 
 
 def _github_client() -> httpx2.Client:
@@ -197,299 +187,40 @@ def _open_project(
         yield client, repository_path, auth_headers
 
 
-def list_open_pull_requests(repository: AllowedRepository) -> list[PullRequestSummary]:
-    """
-    허용된 프로젝트의 열린 PR 번호와 제목을 조회
-    """
-    with _github_client() as client:
-        repository_path, auth_headers = _get_repository_access(client, repository)
+# 기존 import 호환을 위해 분리된 PR 조회·리뷰 게시 심볼을 재노출한다.
+from app.integrations.github_pull_requests import (  # noqa: E402
+    PullRequestDiff,
+    PullRequestFile,
+    PullRequestFiles,
+    PullRequestHeadChangedError,
+    PullRequestSummary,
+    list_open_pull_requests,
+    pull_request_exists,
+    read_pull_request_diff,
+    read_pull_request_files,
+)
+from app.integrations.github_review_publisher import (  # noqa: E402
+    GitHubReviewPublicationError,
+    sanitize_review_markdown,
+    sync_pull_request_review,
+)
 
-        response = client.get(
-            f"{repository_path}/pulls",
-            headers=auth_headers,
-            params={
-                "state": "open",
-                "per_page": 20,
-            },
-        )
-        response.raise_for_status()
-
-        return _pull_request_list.validate_python(response.json())
-
-
-def pull_request_exists(
-    repository: AllowedRepository,
-    pull_number: int,
-) -> bool:
-    """
-    허용된 저장소에서 지정한 PR을 읽을 수 있는지 확인
-    """
-    with _github_client() as client:
-        repository_path, auth_headers = _get_repository_access(client, repository)
-        response = client.get(
-            f"{repository_path}/pulls/{pull_number}",
-            headers=auth_headers,
-        )
-
-        if response.status_code == 404:
-            return False
-
-        response.raise_for_status()
-
-        return True
-
-
-@dataclass(frozen=True)
-class PullRequestDiff:
-    base_sha: str
-    head_sha: str
-    diff: str
-
-
-class PullRequestHeadChangedError(RuntimeError):
-    """자동 리뷰가 등록된 HEAD와 GitHub의 현재 HEAD가 다르다."""
-
-
-class GitHubReviewPublicationError(RuntimeError):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
-
-
-def _check_expected_head(head_sha: str, expected_head_sha: str | None) -> None:
-    if expected_head_sha is not None and head_sha != expected_head_sha:
-        raise PullRequestHeadChangedError("자동 리뷰 등록 이후 PR HEAD가 변경됐습니다.")
-
-
-def _get_pull_request_shas(
-        client: httpx2.Client,
-        pull_path: str,
-        auth_headers: dict[str, str],
-) -> tuple[str, str]:
-    """
-    PR 상세 JSON에서 대상과 변경 브랜치의 커밋 SHA를 읽기
-    """
-    response = client.get(pull_path, headers=auth_headers)
-    response.raise_for_status()
-
-    pull_request = response.json()
-
-    return pull_request["base"]["sha"], pull_request["head"]["sha"]
-
-
-def read_pull_request_diff(
-    project_id: str,
-    pull_number: int,
-    *,
-    expected_repo_id: int | None = None,
-    expected_installation_id: int | None = None,
-    expected_head_sha: str | None = None,
-) -> PullRequestDiff:
-    """
-    현재 PR의 diff와 조회 전후에 확인한 커밋 SHA를 반환
-    """
-    if pull_number < 1:
-        raise ValueError("PR 번호는 1 이상이어야 합니다.")
-
-    with _open_project(
-        project_id,
-        read_contents=True,
-        expected_repo_id=expected_repo_id,
-        expected_installation_id=expected_installation_id,
-    ) as (client, repository_path, auth_headers):
-        pull_path = f"{repository_path}/pulls/{pull_number}"
-        before = _get_pull_request_shas(client, pull_path, auth_headers)
-        _check_expected_head(before[1], expected_head_sha)
-
-        response = client.get(
-            pull_path,
-            headers={**auth_headers, "Accept": "application/vnd.github.diff"}
-        )
-        response.raise_for_status()
-
-        after = _get_pull_request_shas(client, pull_path, auth_headers)
-        _check_expected_head(after[1], expected_head_sha)
-        if before != after:
-            raise RuntimeError("diff 조회 중 PR의 커밋이 변경됐습니다. 다시 조회해 주세요.")
-
-        base_sha, head_sha = before
-
-        return PullRequestDiff(
-            base_sha=base_sha,
-            head_sha=head_sha,
-            diff=response.text
-        )
-
-
-class PullRequestFile(BaseModel):
-    filename: str
-    previous_filename: str | None = None
-    status: str
-    additions: int = Field(ge=0)
-    deletions: int = Field(ge=0)
-    patch: str | None = None
-
-
-_pull_request_files = TypeAdapter(list[PullRequestFile])
-
-
-@dataclass(frozen=True)
-class PullRequestFiles:
-    base_sha: str
-    head_sha: str
-    files: tuple[PullRequestFile, ...]
-
-
-def read_pull_request_files(
-    project_id: str,
-    pull_number: int,
-    *,
-    expected_repo_id: int | None = None,
-    expected_installation_id: int | None = None,
-    expected_head_sha: str | None = None,
-) -> PullRequestFiles:
-    """파일별 변경을 모두 조회하고 조회 중 PR의 커밋이 바뀌었는지 확인한다."""
-    if pull_number < 1:
-        raise ValueError("PR 번호는 1 이상이어야 합니다.")
-
-    with _open_project(
-        project_id,
-        expected_repo_id=expected_repo_id,
-        expected_installation_id=expected_installation_id,
-    ) as (client, repository_path, auth_headers):
-        pull_path = f"{repository_path}/pulls/{pull_number}"
-
-        response = client.get(pull_path, headers=auth_headers)
-        response.raise_for_status()
-        metadata = response.json()
-        base_sha = metadata["base"]["sha"]
-        head_sha = metadata["head"]["sha"]
-        _check_expected_head(head_sha, expected_head_sha)
-        changed_files = metadata["changed_files"]
-
-        if changed_files > 3000:
-            raise RuntimeError("PR 변경 파일 수가 GitHub 파일 조회 한도를 초과했습니다.")
-
-        files: list[PullRequestFile] = []
-        page = 1
-
-        while True:
-            response = client.get(
-                f"{pull_path}/files",
-                headers=auth_headers,
-                params={"per_page": 100, "page": page},
-            )
-            response.raise_for_status()
-            files.extend(_pull_request_files.validate_python(response.json()))
-
-            if "next" not in response.links:
-                break
-
-            page += 1
-
-        after = _get_pull_request_shas(client, pull_path, auth_headers)
-        _check_expected_head(after[1], expected_head_sha)
-        if after != (base_sha, head_sha):
-            raise RuntimeError("파일 조회 중 PR의 커밋이 변경됐습니다. 다시 조회해 주세요.")
-
-        if len(files) != changed_files or len({file.filename for file in files}) != changed_files:
-            raise RuntimeError("GitHub에서 PR 변경 파일 전체를 조회하지 못했습니다.")
-
-        return PullRequestFiles(base_sha, head_sha, tuple(files))
-
-
-def sync_pull_request_review(
-    project_id: str,
-    pull_number: int,
-    *,
-    repo_id: int,
-    installation_id: int,
-    base_sha: str,
-    head_sha: str,
-    execution_id: str,
-    report: str | None = None,
-    confirmed_id: str | None = None,
-    allow_public: bool = False,
-) -> tuple[str, str]:
-    """첫 예약의 보고서를 게시하거나 같은 App이 작성한 기존 리뷰를 찾아 반환한다."""
-    marker = f"<!-- pixel-agent-office-review:{execution_id} -->"
-    with _open_project(
-        project_id,
-        write_pull_requests=report is not None,
-        expected_repo_id=repo_id,
-        expected_installation_id=installation_id,
-    ) as (client, repository_path, auth_headers):
-        pull_path = f"{repository_path}/pulls/{pull_number}"
-        reviews_path = f"{pull_path}/reviews"
-        if confirmed_id is not None:
-            review_id = confirmed_id
-        elif report is not None:
-            response = client.get(repository_path, headers=auth_headers)
-            response.raise_for_status()
-            repository = response.json()
-            visibility = repository.get("visibility")
-            if repository["id"] != repo_id or (
-                visibility != "private" and not (allow_public and visibility == "public")
-            ):
-                raise GitHubReviewPublicationError("github_publish_visibility")
-
-            response = client.get(pull_path, headers=auth_headers)
-            response.raise_for_status()
-            pull_request = response.json()
-            base = pull_request["base"]
-            if (
-                base["repo"]["id"] != repo_id or pull_request["state"] != "open"
-                or (base["sha"], pull_request["head"]["sha"]) != (base_sha, head_sha)
-            ):
-                raise GitHubReviewPublicationError("github_publish_pr_changed")
-
-            # 마크다운 서식을 유지하면서 모델이 작성한 멘션과 미디어 삽입 문법을 무력화한다.
-            body = re.sub(r"(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", "＠", report)
-            body = body.replace("![", "！[")
-            body = re.sub(
-                r"<(?=/?(?:img|picture|source|video|audio|iframe|object|embed|svg)\b)",
-                "&lt;", body, flags=re.IGNORECASE,
-            )
-            encoded = body.encode("utf-8")
-            if len(encoded) > 60_000:
-                body = encoded[:60_000].decode("utf-8", errors="ignore") + "\n\n(게시 분량 제한으로 일부 생략)"
-            response = client.post(
-                reviews_path,
-                headers=auth_headers,
-                json={"body": f"{marker}\n\n{body}", "commit_id": head_sha, "event": "COMMENT"},
-            )
-            response.raise_for_status()
-            review_id = str(GitHubResourceId.model_validate(response.json()).id)
-        else:
-            response = client.get("/app", headers={"Authorization": f"Bearer {create_app_jwt()}"})
-            response.raise_for_status()
-            bot_login = f"{response.json()['slug']}[bot]"
-            review_id = _find_published_review(client, reviews_path, auth_headers, marker, bot_login, head_sha)
-
-        repo_web_path = repository_path.removeprefix("/repos/")
-        return review_id, f"https://github.com/{repo_web_path}/pull/{pull_number}#pullrequestreview-{review_id}"
-
-
-def _find_published_review(
-    client: httpx2.Client,
-    reviews_path: str,
-    auth_headers: dict[str, str],
-    marker: str,
-    bot_login: str,
-    head_sha: str,
-) -> str:
-    page = 1
-    while True:
-        response = client.get(reviews_path, headers=auth_headers, params={"per_page": 100, "page": page})
-        response.raise_for_status()
-        for review in response.json():
-            user = review.get("user") or {}
-            if (
-                user.get("login") == bot_login and user.get("type") == "Bot"
-                and review.get("state") == "COMMENTED" and review.get("commit_id") == head_sha
-                and (review.get("body") or "").startswith(f"{marker}\n\n")
-            ):
-                return str(GitHubResourceId.model_validate(review).id)
-        if "next" not in response.links:
-            raise GitHubReviewPublicationError("github_publish_unconfirmed")
-        page += 1
+__all__ = [
+    "GitHubResourceId",
+    "GitHubReviewPublicationError",
+    "PRIVATE_KEY_PATH",
+    "PullRequestDiff",
+    "PullRequestFile",
+    "PullRequestFiles",
+    "PullRequestHeadChangedError",
+    "PullRequestSummary",
+    "UnknownProjectError",
+    "create_app_jwt",
+    "list_open_pull_requests",
+    "list_user_repository_pairs",
+    "pull_request_exists",
+    "read_pull_request_diff",
+    "read_pull_request_files",
+    "sanitize_review_markdown",
+    "sync_pull_request_review",
+]

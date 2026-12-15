@@ -8,12 +8,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent_settings import AgentRole, load_agent_settings
 from app.database import engine
-from app.integrations.github_app import (
-    GitHubReviewPublicationError,
+from app.integrations.github_pull_requests import (
     PullRequestHeadChangedError,
     read_pull_request_diff,
     read_pull_request_files,
 )
+from app.integrations.github_review_publisher import GitHubReviewPublicationError
 from app.integrations.llm import ChatMessage, LLMProviderError
 from app.integrations.llm_providers import LLM_PROVIDERS, complete_model_text, resolve_model_max_tokens
 from app.operational_log import log_event, trace_external_request
