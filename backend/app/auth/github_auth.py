@@ -1,3 +1,5 @@
+"""GitHub OAuth PKCE 로그인·콜백·세션 쿠키 검증 및 로그아웃 라우터 모듈"""
+
 import logging
 import os
 from base64 import urlsafe_b64encode
@@ -24,6 +26,8 @@ GITHUB_API_VERSION = "2026-03-10"
 
 @dataclass(frozen=True)
 class GitHubSession:
+    """서버 메모리에 보관하는 단일 관리자 GitHub 세션 모델"""
+
     session_id: str = field(repr=False)
     access_token: str = field(repr=False)
     login: str
@@ -31,19 +35,37 @@ class GitHubSession:
 
 
 def _is_local_auth() -> bool:
-    """
-    로컬 콜백 주소와 쿠키 옵션을 사용할지 확인
+    """로컬 개발용 콜백 주소 및 비HTTPS 쿠키 옵션 사용 여부 확인
+
+    Returns:
+        `GITHUB_AUTH_LOCAL_DEV == "1"` 여부
     """
     return os.getenv("GITHUB_AUTH_LOCAL_DEV") == "1"
 
 
 def _cookie_security_kwargs(local_dev: bool) -> dict[str, object]:
+    """실행 환경에 맞는 공통 쿠키 보안 옵션 반환
+
+    Args:
+        local_dev: 로컬 개발 모드 여부
+
+    Returns:
+        `httponly`, `secure`, `samesite` 옵션 딕셔너리
+    """
     return {"httponly": True, "secure": not local_dev, "samesite": "lax"}
 
 
 def _load_oauth_config(local_dev: bool) -> tuple[str, str]:
-    """
-    로그인 시작과 코드 교환에서 사용할 Client ID와 콜백 주소를 반환
+    """OAuth 시작·콜백 교환에 사용할 Client ID와 콜백 URL 검증 및 반환
+
+    Args:
+        local_dev: 로컬 개발 모드 여부
+
+    Returns:
+        `(client_id, redirect_uri)` 튜플
+
+    Raises:
+        HTTPException: 설정 누락 또는 환경별 콜백 스킴·주소 불일치 시 `503`
     """
     client_id = os.getenv("GITHUB_APP_CLIENT_ID", "").strip()
     redirect_uri = os.getenv("GITHUB_AUTH_REDIRECT_URI", "").strip()
@@ -68,7 +90,21 @@ def _exchange_code_and_fetch_user(
     redirect_uri: str,
     verifier: str,
 ) -> tuple[str, object]:
-    """OAuth 인가 코드를 액세스 토큰으로 교환하고 연결된 GitHub 사용자 정보를 조회한다."""
+    """OAuth 인가 코드를 액세스 토큰으로 교환하고 연결된 GitHub 사용자 정보 조회
+
+    Args:
+        client_id: GitHub App OAuth Client ID
+        client_secret: GitHub App OAuth Client Secret
+        code: GitHub 콜백 인가 코드
+        redirect_uri: 등록된 콜백 URL
+        verifier: PKCE code_verifier 원문
+
+    Returns:
+        `(access_token, user_payload)` 튜플
+
+    Raises:
+        HTTPException: 토큰 누락(`400`), GitHub 통신·JSON 파싱 실패(`502`)
+    """
     stage = "token_exchange"
     try:
         with httpx2.Client(timeout=10) as client:
@@ -118,8 +154,10 @@ def _exchange_code_and_fetch_user(
 
 @github_auth_router.get("/login", summary="GitHub 로그인 시작")
 def start_github_login() -> RedirectResponse:
-    """
-    콜백 검증에 필요한 값을 저장하고 GitHub 인증 화면으로 이동
+    """PKCE 검증용 상태·검증자 쿠키 설정 후 GitHub OAuth 인가 화면으로 리다이렉트
+
+    Returns:
+        GitHub OAuth authorize URL로 이동하는 `302 RedirectResponse`
     """
     local_dev = _is_local_auth()
     client_id, redirect_uri = _load_oauth_config(local_dev)
@@ -164,8 +202,19 @@ def github_callback(
     code: str = "",
     state: str = "",
 ) -> RedirectResponse:
-    """
-    GitHub 계정을 검증하고 등록된 관리자에게 세션을 발급
+    """OAuth 콜백 상태·관리자 계정 ID 검증 후 세션 쿠키 발급
+
+    Args:
+        request: OAuth 임시 쿠키와 앱 상태를 참조할 요청 객체
+        code: GitHub에서 전달한 인가 코드
+        state: CSRF 검증용 상태 문자열
+
+    Returns:
+        메인 페이지(`/`)로 이동하는 `303 RedirectResponse`
+
+    Raises:
+        HTTPException: 파라미터·상태 불일치(`400`), 관리자 계정 불일치(`403`),
+            외부 응답 형식 오류(`502`), 인증 환경변수 누락(`503`)
     """
     local_dev = _is_local_auth()
     client_id, redirect_uri = _load_oauth_config(local_dev)
@@ -227,8 +276,13 @@ def github_callback(
 
 
 def _find_github_session(request: Request) -> GitHubSession | None:
-    """
-    브라우저의 쿠키가 만료되지 않은 서버 세션과 일치하는지 확인
+    """요청 쿠키와 서버 메모리 세션의 일치 여부 및 만료 시각 확인
+
+    Args:
+        request: 세션 쿠키와 앱 상태를 보유한 요청 객체
+
+    Returns:
+        유효한 `GitHubSession` 또는 `None`
     """
     session = getattr(request.app.state, "github_session", None)
     session_id = request.cookies.get(SESSION_COOKIE, "")
@@ -244,8 +298,16 @@ def _find_github_session(request: Request) -> GitHubSession | None:
 
 
 def require_github_session(request: Request) -> GitHubSession:
-    """
-    환경에 맞는 관리자 인증과 유효한 GitHub 세션을 확인
+    """유효한 관리자 GitHub 세션 필수 검증 의존성
+
+    Args:
+        request: 현재 HTTP 요청 객체
+
+    Returns:
+        인증된 `GitHubSession` 객체
+
+    Raises:
+        HTTPException: 세션이 없거나 만료된 경우 `401`
     """
     session = _find_github_session(request)
 
@@ -257,8 +319,13 @@ def require_github_session(request: Request) -> GitHubSession:
 
 @github_auth_router.get("/session", summary="연결된 GitHub 계정 조회")
 def read_github_session(request: Request) -> JSONResponse:
-    """
-    세션 쿠키를 확인하고 연결된 GitHub 사용자명을 반환
+    """현재 세션 쿠키 검증 후 연결된 GitHub 로그인명 반환
+
+    Args:
+        request: 세션 쿠키를 포함한 요청 객체
+
+    Returns:
+        `{"login": ...}` JSON 응답(`Cache-Control: no-store`)
     """
     session = require_github_session(request)
 
@@ -267,12 +334,20 @@ def read_github_session(request: Request) -> JSONResponse:
 
 @github_auth_router.post("/logout", status_code=204, summary="GitHub 로그아웃")
 def logout_github(request: Request) -> Response:
-    """
-    현재 오피스 세션을 지우고 브라우저의 세션 쿠키를 만료
+    """서버 세션 제거 및 브라우저 세션 쿠키 삭제 처리
+
+    Args:
+        request: CSRF 헤더와 세션 쿠키를 포함한 요청 객체
+
+    Returns:
+        로그아웃 완료 시 `204 No Content`
+
+    Raises:
+        HTTPException: `X-Office-Action: github-logout` 헤더 불일치 시 `403`
     """
     local_dev = _is_local_auth()
 
-    # 외부 사이트의 단순 폼 제출로 로그아웃이 실행되지 않도록 검증
+    # 외부 사이트 단순 폼 제출을 통한 강제 로그아웃 차단
     if request.headers.get("X-Office-Action") != "github-logout":
         raise HTTPException(status_code=403, detail="로그아웃 요청을 확인할 수 없습니다.")
 

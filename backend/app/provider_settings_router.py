@@ -1,3 +1,5 @@
+"""공급자 API 키, 모델 카탈로그, 역할 모델 및 동시 실행 한도 관리 라우터 모듈"""
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -46,6 +48,8 @@ _model_id = TypeAdapter(ModelId)
 
 
 class RoleModelView(BaseModel):
+    """역할별 동시 실행 한도·좌석 수·모델 설정 응답 모델"""
+
     role_id: str
     label: str
     max_parallel_runs: int
@@ -54,6 +58,8 @@ class RoleModelView(BaseModel):
 
 
 class ProviderView(BaseModel):
+    """공급자 키 등록 여부와 모델별 동시 실행 한도 응답 모델"""
+
     provider_id: str
     label: str
     key_configured: bool
@@ -61,6 +67,8 @@ class ProviderView(BaseModel):
 
 
 class ModelSettingsView(BaseModel):
+    """모델 설정 화면 전체 조회 응답 모델"""
+
     nvidia_key_configured: bool
     max_concurrent_tasks: int
     model_max_parallel_runs: dict[str, int]
@@ -69,6 +77,8 @@ class ModelSettingsView(BaseModel):
 
 
 class ModelTestRequest(BaseModel):
+    """공급자 모델 텍스트 응답 확인 요청 모델"""
+
     model_config = ConfigDict(extra="forbid", strict=True)
 
     model_id: ModelId
@@ -76,12 +86,16 @@ class ModelTestRequest(BaseModel):
 
 
 class ProviderKeyUpdate(BaseModel):
+    """공급자 API 키 등록·교체 요청 모델"""
+
     model_config = ConfigDict(extra="forbid", strict=True)
 
     api_key: SecretStr
 
 
 class SchedulerSettingsUpdate(BaseModel):
+    """전역 및 공급자별 모델 동시 실행 한도 저장 요청 모델"""
+
     model_config = ConfigDict(extra="forbid", strict=True)
 
     max_concurrent_tasks: int = Field(ge=1, le=2**63 - 1)
@@ -95,6 +109,17 @@ class SchedulerSettingsUpdate(BaseModel):
         cls,
         value: dict[str, dict[str, int]],
     ) -> dict[str, dict[str, int]]:
+        """등록된 공급자 여부와 Gemini 모델 ID 정규화·중복 검증
+
+        Args:
+            value: 공급자별 모델 한도 중첩 딕셔너리
+
+        Returns:
+            정규화 및 빈 공급자 항목이 제거된 한도 매핑
+
+        Raises:
+            ValueError: 미등록 공급자 또는 정규화 후 중복 모델 ID 발견 시 발생
+        """
         normalized: dict[str, dict[str, int]] = {}
         for provider_id, limits in value.items():
             if provider_id not in LLM_PROVIDERS:
@@ -111,6 +136,8 @@ class SchedulerSettingsUpdate(BaseModel):
 
 
 class RoleParallelLimitUpdate(BaseModel):
+    """역할별 동시 실행 한도 저장 요청 모델"""
+
     model_config = ConfigDict(extra="forbid", strict=True)
 
     max_parallel_runs: int = Field(ge=0, le=2**63 - 1)
@@ -118,6 +145,14 @@ class RoleParallelLimitUpdate(BaseModel):
 
 @provider_settings_router.get("", summary="역할별 공급자와 모델 설정 조회")
 def read_model_settings() -> ModelSettingsView:
+    """공급자 키 상태, 전역·모델 한도, 역할별 모델·좌석 수 통합 조회
+
+    Returns:
+        전체 모델·스케줄러 설정을 담은 `ModelSettingsView`
+
+    Raises:
+        HTTPException: 설정 파일 또는 키 저장소 읽기 실패 시 `503`
+    """
     try:
         settings = load_provider_settings()
         agents = load_agent_settings()
@@ -162,13 +197,27 @@ async def update_provider_key(
     request: Request,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
+    """공급자 인증으로 유효성을 확인한 API 키 저장
+
+    Args:
+        provider_id: 대상 LLM 공급자 ID
+        request: JSON 본문에서 API 키를 수동 검증할 요청 객체
+        action: CSRF 방어용 `X-Office-Action` 헤더 값
+
+    Returns:
+        저장 완료 시 `204 No Content`
+
+    Raises:
+        HTTPException: 헤더 불일치(`403`), 미지원 공급자(`404`), 형식·인증 오류(`422`),
+            요청 한도 초과(`429`), 업스트림 오류(`502`), 저장 오류(`503`)
+    """
     if action != "provider-key-update":
         raise HTTPException(status_code=403, detail="API 키 변경 요청을 확인할 수 없습니다.")
     provider = LLM_PROVIDERS.get(provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail="지원하는 LLM 공급자를 찾을 수 없습니다.")
 
-    # 자동 검증 오류 응답에 요청 원문이 포함되지 않도록 이 경로에서 입력을 검증한다.
+    # 자동 검증 오류 응답에 API 키 원문이 포함되지 않도록 직접 파싱·검증
     try:
         update = ProviderKeyUpdate.model_validate(await request.json())
         api_key = update.api_key.get_secret_value().strip()
@@ -196,6 +245,18 @@ def delete_provider_key(
     provider_id: str,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
+    """저장된 공급자 API 키 비우기 처리
+
+    Args:
+        provider_id: 대상 LLM 공급자 ID
+        action: CSRF 방어용 `X-Office-Action` 헤더 값
+
+    Returns:
+        삭제 완료 시 `204 No Content`
+
+    Raises:
+        HTTPException: 헤더 불일치(`403`), 미지원 공급자(`404`), 저장 실패(`503`)
+    """
     if action != "provider-key-delete":
         raise HTTPException(status_code=403, detail="API 키 삭제 요청을 확인할 수 없습니다.")
     provider = LLM_PROVIDERS.get(provider_id)
@@ -210,6 +271,17 @@ def delete_provider_key(
 
 @provider_settings_router.get("/{provider_id}/models", summary="공급자의 모델 목록 조회")
 def read_provider_models(provider_id: str) -> list[ModelId]:
+    """공급자 카탈로그에서 유효한 모델 ID 목록만 필터링해 반환
+
+    Args:
+        provider_id: 조회 대상 LLM 공급자 ID
+
+    Returns:
+        `ModelId` 형식 검증을 통과한 모델 ID 목록
+
+    Raises:
+        HTTPException: 미지원 공급자(`404`), 키 미설정(`503`), 외부 조회 실패(`502`)
+    """
     if provider_id not in LLM_PROVIDERS:
         raise HTTPException(status_code=404, detail="지원하는 LLM 공급자를 찾을 수 없습니다.")
     try:
@@ -231,6 +303,20 @@ def test_provider_model(
     request: ModelTestRequest,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
+    """단문 프롬프트 호출로 공급자 모델의 텍스트 응답 정상 여부 확인
+
+    Args:
+        provider_id: 테스트 대상 LLM 공급자 ID
+        request: 모델 ID 및 선택적 `max_tokens` 설정
+        action: CSRF 방어용 `X-Office-Action` 헤더 값
+
+    Returns:
+        응답 확인 성공 시 `204 No Content`
+
+    Raises:
+        HTTPException: 미지원 공급자(`404`), 헤더 불일치(`403`), 키 미설정(`503`),
+            요청 한도 초과(`429`), 업스트림 실패(`502`)
+    """
     if provider_id not in LLM_PROVIDERS:
         raise HTTPException(status_code=404, detail="지원하는 LLM 공급자를 찾을 수 없습니다.")
     if action != f"{provider_id}-model-test":
@@ -259,6 +345,20 @@ def update_scheduler_settings(
     update: SchedulerSettingsUpdate,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
+    """전역 한도와 공급자별 모델 동시 실행 한도를 `config/scheduler.yaml`에 저장
+
+    구버전 NVIDIA 전용 `model_max_parallel_runs`는 `provider_model_max_parallel_runs`로 일원화
+
+    Args:
+        update: 검증된 전역·모델 한도 요청 객체
+        action: CSRF 방어용 `X-Office-Action` 헤더 값
+
+    Returns:
+        저장 완료 시 `204 No Content`
+
+    Raises:
+        HTTPException: 헤더 불일치(`403`), 파일 저장 실패(`503`)
+    """
     if action != "scheduler-settings-update":
         raise HTTPException(status_code=403, detail="스케줄러 설정 변경 요청을 확인할 수 없습니다.")
     try:
@@ -280,6 +380,19 @@ def update_role_models(
     models: RoleModels,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
+    """지정 역할의 주·예비 모델 설정을 `config/providers.yaml`에 저장
+
+    Args:
+        role_id: 설정을 변경할 역할 ID
+        models: 검증된 주·예비 모델 조합
+        action: CSRF 방어용 `X-Office-Action` 헤더 값
+
+    Returns:
+        저장 완료 시 `204 No Content`
+
+    Raises:
+        HTTPException: 헤더 불일치(`403`), 역할 미존재(`404`), 설정 파일 오류(`503`)
+    """
     if action != "role-models-update":
         raise HTTPException(status_code=403, detail="모델 설정 변경 요청을 확인할 수 없습니다.")
     try:
@@ -301,6 +414,19 @@ def update_role_parallel_limit(
     update: RoleParallelLimitUpdate,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
+    """지정 역할의 동시 실행 한도를 배정 좌석 수 범위에서 검증 후 저장
+
+    Args:
+        role_id: 한도를 변경할 역할 ID
+        update: 새 역할 동시 실행 한도 요청 객체
+        action: CSRF 방어용 `X-Office-Action` 헤더 값
+
+    Returns:
+        저장 완료 시 `204 No Content`
+
+    Raises:
+        HTTPException: 헤더 불일치(`403`), 역할 미존재(`404`), 좌석 수 초과·음수(`422`), 저장 오류(`503`)
+    """
     if action != "role-parallel-limit-update":
         raise HTTPException(status_code=403, detail="역할 동시 실행 한도 변경 요청을 확인할 수 없습니다.")
     try:

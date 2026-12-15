@@ -1,3 +1,5 @@
+"""리뷰 대상 프로젝트·열린 PR 조회 및 수동 PR 리뷰 등록 라우터 모듈"""
+
 from typing import Annotated
 from uuid import UUID
 
@@ -24,10 +26,14 @@ projects_router = APIRouter(
 
 
 class ProjectSummary(BaseModel):
+    """리뷰 가능한 프로젝트 식별자 요약 모델"""
+
     project_id: str
 
 
 class ReviewRequest(BaseModel):
+    """수동 PR 리뷰 등록 요청 본문 모델"""
+
     model_config = ConfigDict(extra="forbid")
 
     pull_number: int = Field(
@@ -43,14 +49,25 @@ class ReviewRequest(BaseModel):
 
 
 class ReviewAccepted(BaseModel):
+    """접수 완료된 PR 리뷰 작업 ID 응답 모델"""
+
     task_id: UUID
 
 
 def get_reviewable_repositories(
     session: Annotated[GitHubSession, Depends(require_github_session)],
 ) -> dict[str, AllowedRepository]:
-    """
-    GitHub에서 접근 가능하고 오피스에도 등록된 저장소를 반환
+    """로그인 사용자가 접근 가능하고 서버 허용 목록에도 등록된 저장소 교집합 조회
+
+    Args:
+        session: 인증된 관리자 GitHub 세션
+
+    Returns:
+        접근 권한이 확인된 `project_id -> AllowedRepository` 매핑
+
+    Raises:
+        HTTPException: GitHub 토큰 만료(`401`), GitHub 권한 조회 실패(`502`),
+            저장소 설정 파일 오류(`503`)
     """
     try:
         repositories = load_allowed_repositories()
@@ -93,8 +110,13 @@ ReviewableRepositories = Annotated[
 
 @projects_router.get("", summary="리뷰 대상 프로젝트 목록 조회")
 def read_projects(repositories: ReviewableRepositories) -> list[ProjectSummary]:
-    """
-    허용 목록의 프로젝트 ID를 이름순으로 반환
+    """접근 가능한 허용 프로젝트 ID 목록의 이름순 정렬 반환
+
+    Args:
+        repositories: 접근 권한이 검증된 프로젝트 매핑
+
+    Returns:
+        이름순으로 정렬된 `ProjectSummary` 목록
     """
     return [
         ProjectSummary(project_id=project_id)
@@ -114,8 +136,17 @@ def read_project_pulls(
     project_id: str,
     repositories: ReviewableRepositories,
 ) -> list[PullRequestSummary]:
-    """
-    선택한 프로젝트의 열린 PR 번호와 제목을 최대 20개 반환
+    """지정 프로젝트의 열린 PR 번호와 제목 목록 최대 20건 조회
+
+    Args:
+        project_id: 조회할 프로젝트 ID
+        repositories: 접근 권한이 검증된 프로젝트 매핑
+
+    Returns:
+        열린 `PullRequestSummary` 목록
+
+    Raises:
+        HTTPException: 프로젝트 미존재(`404`), GitHub API 조회 실패(`502`)
     """
     repository = repositories.get(project_id)
     if repository is None:
@@ -148,8 +179,19 @@ def register_review(
     repositories: ReviewableRepositories,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> ReviewAccepted:
-    """
-    허용된 프로젝트의 PR을 확인하고 대기 작업으로 등록
+    """허용 프로젝트의 PR 존재 확인 후 대기 리뷰 작업 등록
+
+    Args:
+        project_id: 리뷰 대상 프로젝트 ID
+        request: PR 번호와 권한 모드 요청 본문
+        repositories: 접근 권한이 검증된 프로젝트 매핑
+        action: CSRF 방어용 `X-Office-Action` 헤더 값
+
+    Returns:
+        생성된 작업 ID를 담은 `ReviewAccepted`
+
+    Raises:
+        HTTPException: 헤더 불일치(`403`), 프로젝트·PR 미존재(`404`), GitHub 조회 실패(`502`)
     """
     if action != "review-create":
         raise HTTPException(status_code=403, detail="리뷰 등록 요청을 확인할 수 없습니다.")

@@ -1,3 +1,5 @@
+"""Pixel Agent Office FastAPI 애플리케이션 조립 진입점"""
+
 from fastapi import FastAPI
 
 from app.auth.github_auth import github_auth_router

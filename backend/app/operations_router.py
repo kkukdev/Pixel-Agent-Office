@@ -1,3 +1,5 @@
+"""작업 큐별 대기·실행 건수 및 실행 임대 상태 조회 라우터 모듈"""
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -12,6 +14,8 @@ operations_router = APIRouter(prefix="/api/operations", dependencies=[Depends(re
 
 
 class QueueStatus(BaseModel):
+    """큐별 상태 집계 및 실행 임대 현황 응답 모델"""
+
     queue: str
     counts: dict[str, int] = Field(default_factory=dict)
     active_leases: int = 0
@@ -19,13 +23,25 @@ class QueueStatus(BaseModel):
 
 
 class OperationsStatus(BaseModel):
+    """전역 동시 실행 한도와 전체 큐 운영 상태 응답 모델"""
+
     max_concurrent_tasks: int
     queues: list[QueueStatus]
 
 
 @operations_router.get("/status", summary="작업 큐와 실행 임대 상태 조회")
 def read_operations_status(response: Response) -> OperationsStatus:
-    """공유 DB에서 큐별 작업 수와 실행 임대를 조회한다."""
+    """공유 DB에서 큐별 작업 상태 집계와 유효·만료 임대 수 조회
+
+    Args:
+        response: 캐시 금지 헤더를 설정할 FastAPI 응답 객체
+
+    Returns:
+        전역 한도와 큐별 집계 목록을 담은 `OperationsStatus`
+
+    Raises:
+        HTTPException: DB 조회 오류 또는 스케줄러 설정 오류 시 `503`
+    """
     try:
         scheduler = load_scheduler_settings()
         with engine.connect() as connection:
