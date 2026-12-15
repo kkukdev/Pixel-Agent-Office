@@ -83,7 +83,8 @@
   min-width: 0;
 }
 
-.settings-field label {
+.settings-field label,
+.settings-field-label {
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -206,9 +207,54 @@
 .scheduler-model-limits-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.scheduler-model-limits-heading {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.scheduler-model-empty {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.limit-inline-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: 0.125rem;
+}
+
+.limit-number-input-group {
+  display: inline-flex;
+  align-items: center;
   gap: var(--space-2);
+}
+
+.settings-field .limit-number-input {
+  width: 5.5rem;
+  height: 2rem;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  text-align: center;
+}
+
+.limit-number-unit {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 .scheduler-model-rows {
@@ -242,21 +288,14 @@
   min-inline-size: 0;
 }
 
-.role-parallel-limit-controls {
+.role-parallel-limit-footer {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-}
-
-.role-parallel-limit-field {
-  flex: 1 1 16rem;
-}
-
-.role-parallel-limit-action {
-  display: flex;
-  align-items: center;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
 }
 
 /* 3. 역할별 모델 & 동시 실행 한도 */
@@ -509,7 +548,8 @@
     justify-content: flex-end;
   }
 
-  .settings-field :is(input, select) {
+  .settings-field :is(input, select),
+  .settings-field .limit-number-input {
     height: auto;
     min-height: 44px;
   }

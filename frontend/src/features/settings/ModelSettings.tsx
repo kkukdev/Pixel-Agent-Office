@@ -752,39 +752,45 @@ function SchedulerLimitsPanel({
                 </Badge>
               </div>
 
-              <div className="model-max-tokens-presets" role="group" aria-label="전역 동시 실행 한도 빠른 프리셋">
-                {globalPresets.map((preset) => {
-                  const pressed = parsedGlobal.valid && parsedGlobal.value === preset
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      className="model-preset-chip"
-                      aria-pressed={pressed}
-                      onClick={() => {
-                        setMaxConcurrentInput(String(preset))
-                        setFeedback(null)
-                      }}
-                    >
-                      {preset}건{preset === totalSeatCount ? ' (전체)' : ''}
-                    </button>
-                  )
-                })}
-              </div>
+              <div className="limit-inline-controls">
+                <div className="model-max-tokens-presets" role="group" aria-label="전역 동시 실행 한도 빠른 프리셋">
+                  {globalPresets.map((preset) => {
+                    const pressed = parsedGlobal.valid && parsedGlobal.value === preset
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        className="model-preset-chip"
+                        aria-pressed={pressed}
+                        onClick={() => {
+                          setMaxConcurrentInput(String(preset))
+                          setFeedback(null)
+                        }}
+                      >
+                        {preset}건{preset === totalSeatCount ? ' (전체)' : ''}
+                      </button>
+                    )
+                  })}
+                </div>
 
-              <input
-                id={globalLimitInputId}
-                type="number"
-                min={1}
-                step={1}
-                value={maxConcurrentInput}
-                aria-invalid={!parsedGlobal.valid || undefined}
-                aria-describedby={globalLimitHintId}
-                onChange={(event) => {
-                  setMaxConcurrentInput(event.target.value)
-                  setFeedback(null)
-                }}
-              />
+                <div className="limit-number-input-group">
+                  <input
+                    id={globalLimitInputId}
+                    className="limit-number-input"
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={maxConcurrentInput}
+                    aria-invalid={!parsedGlobal.valid || undefined}
+                    aria-describedby={globalLimitHintId}
+                    onChange={(event) => {
+                      setMaxConcurrentInput(event.target.value)
+                      setFeedback(null)
+                    }}
+                  />
+                  <span className="limit-number-unit">건</span>
+                </div>
+              </div>
 
               {!parsedGlobal.valid ? (
                 <p id={globalLimitHintId} className="settings-field-error" role="alert">
@@ -800,7 +806,7 @@ function SchedulerLimitsPanel({
 
           <div className="scheduler-model-limits-card">
             <header className="scheduler-model-limits-header">
-              <div>
+              <div className="scheduler-model-limits-heading">
                 <h3 className="concurrency-summary-title">모델별 동시 실행 한도</h3>
                 <p className="settings-field-hint">
                   목록에 없는 모델은 전역 한도를 따릅니다. 한도를 0으로 지정하면 해당 모델의 새 작업 점유를 일시 중지합니다.
@@ -812,7 +818,7 @@ function SchedulerLimitsPanel({
             </header>
 
             {rows.length === 0 ? (
-              <p className="model-slot-empty">
+              <p className="scheduler-model-empty">
                 지정된 모델별 한도가 없습니다. 필요한 경우 모델 한도를 추가해 특정 모델의 동시 호출 수를 제한할 수 있습니다.
               </p>
             ) : (
@@ -930,18 +936,17 @@ function RoleParallelLimitCard({
   onSaving: (saving: boolean) => void
   onSaved: (maxParallelRuns: number) => void
 }) {
-  const inputId = useId()
+  const labelId = useId()
   const hintId = useId()
-  const [limitInput, setLimitInput] = useState(() => String(role.max_parallel_runs))
+  const [selectedLimit, setSelectedLimit] = useState(role.max_parallel_runs)
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
 
-  const parsedLimit = parseIntegerInput(limitInput, 0, role.seat_count)
   const seatPresets = Array.from({ length: role.seat_count + 1 }, (_, index) => index)
-  const isDirty = parsedLimit.valid && parsedLimit.value !== role.max_parallel_runs
+  const isDirty = selectedLimit !== role.max_parallel_runs
 
   async function saveRoleLimit() {
-    if (!parsedLimit.valid || disabled || pending) return
+    if (disabled || pending) return
     setPending(true)
     onSaving(true)
     setFeedback(null)
@@ -954,15 +959,14 @@ function RoleParallelLimitCard({
             'Content-Type': 'application/json',
             'X-Office-Action': 'role-parallel-limit-update',
           },
-          body: JSON.stringify({ max_parallel_runs: parsedLimit.value }),
+          body: JSON.stringify({ max_parallel_runs: selectedLimit }),
         },
       )
       if (!response.ok) throw await requestError(response, '역할 동시 실행 한도를 저장하지 못했습니다.')
-      setLimitInput(String(parsedLimit.value))
-      onSaved(parsedLimit.value)
+      onSaved(selectedLimit)
       setFeedback({
         error: false,
-        text: `${role.label} 역할의 동시 실행 한도를 ${parsedLimit.value}건으로 저장했습니다.`,
+        text: `${role.label} 역할의 동시 실행 한도를 ${selectedLimit}건으로 저장했습니다.`,
       })
     } catch (error) {
       setFeedback({
@@ -994,66 +998,51 @@ function RoleParallelLimitCard({
           </Badge>
         </div>
 
-        <div className="role-parallel-limit-controls">
-          <div className="settings-field role-parallel-limit-field">
-            <label htmlFor={inputId}>동시 실행 한도 (0 ~ {role.seat_count})</label>
-            <div className="model-max-tokens-presets" role="group" aria-label={`${role.label} 동시 실행 한도 선택`}>
-              {seatPresets.map((value) => {
-                const pressed = parsedLimit.valid && parsedLimit.value === value
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    className="model-preset-chip"
-                    aria-pressed={pressed}
-                    onClick={() => {
-                      setLimitInput(String(value))
-                      setFeedback(null)
-                    }}
-                  >
-                    {value === 0 ? '0 (중지)' : `${value}건`}
-                  </button>
-                )
-              })}
-            </div>
-            <input
-              id={inputId}
-              type="number"
-              min={0}
-              max={role.seat_count}
-              step={1}
-              value={limitInput}
-              aria-invalid={!parsedLimit.valid || undefined}
-              aria-describedby={hintId}
-              onChange={(event) => {
-                setLimitInput(event.target.value)
-                setFeedback(null)
-              }}
-            />
-          </div>
-
-          <div className="role-parallel-limit-action">
-            <Button
-              type="submit"
-              variant={isDirty ? 'primary' : 'secondary'}
-              size="sm"
-              disabled={!parsedLimit.valid || disabled}
-              isLoading={pending}
-            >
-              {pending ? '저장 중…' : `${role.label} 한도 저장`}
-            </Button>
+        <div className="settings-field">
+          <span id={labelId} className="settings-field-label">
+            동시 실행 한도 (0 ~ {role.seat_count})
+          </span>
+          <div
+            className="model-max-tokens-presets"
+            role="group"
+            aria-labelledby={labelId}
+            aria-describedby={hintId}
+          >
+            {seatPresets.map((value) => {
+              const pressed = selectedLimit === value
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  className="model-preset-chip"
+                  aria-pressed={pressed}
+                  onClick={() => {
+                    setSelectedLimit(value)
+                    setFeedback(null)
+                  }}
+                >
+                  {value === 0 ? '0 (중지)' : `${value}건`}
+                </button>
+              )
+            })}
           </div>
         </div>
 
-        {!parsedLimit.valid ? (
-          <p id={hintId} className="settings-field-error" role="alert">
-            {parsedLimit.message}
-          </p>
-        ) : (
+        <div className="role-parallel-limit-footer">
           <p id={hintId} className="settings-field-hint">
             0으로 지정하면 새 작업 점유를 일시 중지합니다. 배정된 좌석 수({role.seat_count}석) 이하로 설정할 수 있습니다.
           </p>
-        )}
+
+          <Button
+            type="submit"
+            variant={isDirty ? 'primary' : 'secondary'}
+            size="sm"
+            disabled={disabled}
+            isLoading={pending}
+          >
+            {pending ? '저장 중…' : `${role.label} 한도 저장`}
+          </Button>
+        </div>
       </fieldset>
 
       {feedback && (
