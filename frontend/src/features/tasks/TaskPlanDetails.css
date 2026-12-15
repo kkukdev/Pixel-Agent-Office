@@ -1,212 +1,212 @@
 .task-plan {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: var(--border-width) solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface-recessed);
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: var(--border-width) solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface-recessed);
 }
 
 .task-plan-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
 }
 
 .task-plan-title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 700;
-  color: var(--text-primary);
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: 700;
+    color: var(--text-primary);
 }
 
 .task-plan-progress {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
 }
 
 .task-plan-timeline {
-  display: grid;
-  gap: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+    display: grid;
+    gap: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
 }
 
 .task-plan-step {
-  display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr);
-  gap: var(--space-3);
-  position: relative;
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr);
+    gap: var(--space-3);
+    position: relative;
 }
 
 .task-plan-step + .task-plan-step {
-  padding-top: var(--space-2);
+    padding-top: var(--space-2);
 }
 
 .task-plan-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
 }
 
 .task-plan-node {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  flex-shrink: 0;
-  border: var(--border-width-pixel) solid var(--border-default);
-  border-radius: var(--radius-pixel);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 700;
-  box-shadow: var(--shadow-pixel-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    flex-shrink: 0;
+    border: var(--border-width-pixel) solid var(--border-default);
+    border-radius: var(--radius-pixel);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-weight: 700;
+    box-shadow: var(--shadow-pixel-sm);
 }
 
 .task-plan-node--success {
-  border-color: var(--status-success-border);
-  background: var(--status-success-bg);
-  color: var(--status-success);
+    border-color: var(--status-success-border);
+    background: var(--status-success-bg);
+    color: var(--status-success);
 }
 
 .task-plan-node--warning {
-  border-color: var(--status-warning-border);
-  background: var(--status-warning-bg);
-  color: var(--status-warning);
+    border-color: var(--status-warning-border);
+    background: var(--status-warning-bg);
+    color: var(--status-warning);
 }
 
 .task-plan-node--danger {
-  border-color: var(--status-danger-border);
-  background: var(--status-danger-bg);
-  color: var(--status-danger);
+    border-color: var(--status-danger-border);
+    background: var(--status-danger-bg);
+    color: var(--status-danger);
 }
 
 .task-plan-node--creative {
-  border-color: var(--accent-creative);
-  background: var(--accent-creative-soft);
-  color: var(--brand-100);
+    border-color: var(--accent-creative);
+    background: var(--accent-creative-soft);
+    color: var(--brand-100);
 }
 
 .task-plan-connector {
-  width: 2px;
-  flex: 1;
-  min-height: var(--space-3);
-  margin-top: var(--space-1);
-  background: var(--border-subtle);
+    width: 2px;
+    flex: 1;
+    min-height: var(--space-3);
+    margin-top: var(--space-1);
+    background: var(--border-subtle);
 }
 
 .task-plan-step:last-child .task-plan-connector {
-  display: none;
+    display: none;
 }
 
 .task-plan-step-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-content: stretch;
-  justify-items: stretch;
-  align-items: start;
-  align-content: start;
-  gap: var(--space-2);
-  width: 100%;
-  min-height: 0;
-  padding: var(--space-3);
-  border: var(--border-width) solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  box-shadow: none;
-  font-weight: 400;
-  text-align: start;
-  cursor: pointer;
-  transition:
-    border-color var(--transition-fast),
-    background-color var(--transition-fast),
-    transform var(--transition-fast);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+    justify-items: stretch;
+    align-items: start;
+    align-content: start;
+    gap: var(--space-2);
+    width: 100%;
+    min-height: 0;
+    padding: var(--space-3);
+    border: var(--border-width) solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    box-shadow: none;
+    font-weight: 400;
+    text-align: start;
+    cursor: pointer;
+    transition:
+        border-color var(--transition-fast),
+        background-color var(--transition-fast),
+        transform var(--transition-fast);
 }
 
 .task-plan-step-card:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--bg-elevated);
+    border-color: var(--border-strong);
+    background: var(--bg-elevated);
 }
 
 .task-plan-step-card:active:not(:disabled) {
-  transform: translateY(1px);
+    transform: translateY(1px);
 }
 
 .task-plan-step-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    width: 100%;
 }
 
 .task-plan-step-badges {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.375rem;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
 }
 
 .task-plan-step-link {
-  color: var(--accent-primary);
-  font-size: var(--text-xs);
-  font-weight: 600;
+    color: var(--accent-primary);
+    font-size: var(--text-xs);
+    font-weight: 600;
 }
 
 .task-plan-step-instruction {
-  margin: 0;
-  width: 100%;
-  color: var(--text-primary);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+    margin: 0;
+    width: 100%;
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 .task-plan-step-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    width: 100%;
 }
 
 .task-plan-deps {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.375rem;
-  font-size: var(--text-xs);
-  color: var(--text-muted);
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
 }
 
 .task-plan-dep-chip {
-  padding: 0.0625rem 0.375rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pixel);
-  background: var(--bg-input);
-  color: var(--brand-200);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+    padding: 0.0625rem 0.375rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pixel);
+    background: var(--bg-input);
+    color: var(--brand-200);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
 }
 
 .task-plan-step-id {
-  color: var(--text-subtle);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+    color: var(--text-subtle);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
 }
 
 .task-plan-status-text {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
 }
