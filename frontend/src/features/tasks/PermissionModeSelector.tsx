@@ -68,7 +68,7 @@ export function PermissionModeSelector({
   }
 
   return (
-    <div className="permission-mode-selector">
+    <div className={`permission-mode-selector${disabled ? ' permission-mode-selector--disabled' : ''}`}>
       <span id={labelId} className="permission-mode-label">
         {label}
       </span>
@@ -78,6 +78,7 @@ export function PermissionModeSelector({
         role="radiogroup"
         aria-labelledby={labelId}
         aria-describedby={captionId}
+        aria-disabled={disabled || undefined}
       >
         {PERMISSION_OPTIONS.map((option, index) => {
           const checked = option.value === value

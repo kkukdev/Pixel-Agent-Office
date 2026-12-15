@@ -7,10 +7,14 @@ from app.integrations.llm import LLMProviderError
 from app.integrations.llm_providers import require_provider_key
 from app.operational_log import configure_worker_logging, log_event
 from app.provider_settings import ProviderSettingsError, resolve_role_models
-from app.tasks.command_runner import run_next_command_task
+from app.tasks.command_runner import (
+    claim_next_command_execution,
+    execute_claimed_command_task,
+    run_next_command_task,
+)
 from app.tasks.scheduler_settings import SchedulerSettingsError
 from app.tasks.task_leases import TaskLeaseLostError
-from app.tasks.worker_loop import watch_tasks
+from app.tasks.worker_loop import watch_parallel_tasks
 
 
 def main() -> int:
@@ -24,13 +28,13 @@ def main() -> int:
     if args.watch:
         configure_worker_logging()
 
-    run_next = partial(run_next_command_task, role_id=args.role, model=args.model)
+    claim_next = partial(claim_next_command_execution, role_id=args.role, model=args.model)
     worker = f"command:{args.role}"
     try:
         require_provider_key(resolve_role_models(args.role, args.model).primary.provider)
         if args.watch:
-            return watch_tasks(worker, run_next)
-        result = run_next()
+            return watch_parallel_tasks(worker, claim_next, execute_claimed_command_task)
+        result = run_next_command_task(role_id=args.role, model=args.model)
     except (AgentSettingsError, LLMProviderError, ProviderSettingsError, SchedulerSettingsError) as error:
         log_event("worker_failed", worker=worker, error_code="configuration", error_type=type(error).__name__)
         parser.error(str(error))

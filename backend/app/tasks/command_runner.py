@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+from dataclasses import dataclass
 from json import dumps
 from typing import Literal
 
@@ -14,6 +16,7 @@ from app.integrations.llm_providers import (
 from app.operational_log import log_event
 from app.provider_settings import ModelReference, resolve_role_models
 from app.tasks.command_repository import (
+    ClaimedCommandTask,
     claim_next_command_task,
     read_prerequisite_results,
     requeue_expired_command_tasks,
@@ -49,7 +52,7 @@ def _ensure_command_lease(task_id: str, lease_token: str, timeout_seconds: float
 
 def _generate_plan(
     instruction: str,
-    roles: list[AgentRole],
+    roles: Sequence[AgentRole],
     model: ModelReference,
     *,
     task_id: str,
@@ -107,15 +110,28 @@ def _generate_plan(
     return plan
 
 
-def run_next_command_task(
+CommandExecutionStatus = Literal["completed", "failed", "waiting_children", "waiting_retry"]
+
+
+@dataclass(frozen=True)
+class ClaimedCommandExecution:
+    role_id: str
+    role: AgentRole
+    roles: tuple[AgentRole, ...]
+    task: ClaimedCommandTask
+    prerequisites: tuple[str, ...]
+    model_runner: TaskModelRunner
+
+
+def claim_next_command_execution(
     *,
     role_id: str,
     model: str | None = None,
-) -> tuple[str, Literal["completed", "failed", "waiting_children", "waiting_retry"]] | None:
-    """대기 중인 명령 한 건에서 계획을 만들거나 답변을 저장한다."""
+) -> ClaimedCommandExecution | None:
+    """정기 리서치 등록과 만료 임대 복구 후 지정한 역할의 대기 명령 한 건을 점유한다."""
     scheduler = load_scheduler_settings()
     agents = load_agent_settings()
-    role = next((role for role in agents.roles if role.role_id == role_id), None)
+    role = next((item for item in agents.roles if item.role_id == role_id), None)
     if role is None:
         raise AgentSettingsError("오피스에 설정된 역할 ID를 지정해 주세요.")
     models = resolve_role_models(role_id, model)
@@ -137,7 +153,11 @@ def run_next_command_task(
             max_model_parallel_runs=scheduler.model_limit(primary_model),
             seat_role=role,
         )
-        prerequisites = read_prerequisite_results(connection, task.task_id) if task and task.parent_task_id else []
+        prerequisites = (
+            tuple(read_prerequisite_results(connection, task.task_id))
+            if task and task.parent_task_id
+            else ()
+        )
 
     for task_id in recovered_task_ids:
         log_event("task_requeued", worker=worker, task_id=task_id, status="queued", error_code="lease_expired")
@@ -145,24 +165,42 @@ def run_next_command_task(
     if task is None:
         return None
 
+    model_runner = TaskModelRunner(task.task_id, task.lease_token, models, scheduler)
+    return ClaimedCommandExecution(
+        role_id=role_id,
+        role=role,
+        roles=tuple(agents.roles),
+        task=task,
+        prerequisites=prerequisites,
+        model_runner=model_runner,
+    )
+
+
+def execute_claimed_command_task(
+    claimed: ClaimedCommandExecution,
+) -> tuple[str, CommandExecutionStatus]:
+    """이미 점유한 명령 한 건에서 계획을 만들거나 답변을 저장한다."""
+    task = claimed.task
+    role_id = claimed.role_id
+    role = claimed.role
+    worker = f"command:{role_id}"
     log_event("task_claimed", worker=worker, task_id=task.task_id, status="running")
 
     plan = None
     result = None
     error_code = None
     retryable = False
-    model_runner = TaskModelRunner(task.task_id, task.lease_token, models, scheduler)
     try:
         if task.routing_mode == "orchestrated":
-            plan = model_runner.run(lambda selected: _generate_plan(
-                task.instruction, agents.roles, selected,
+            plan = claimed.model_runner.run(lambda selected: _generate_plan(
+                task.instruction, claimed.roles, selected,
                 task_id=task.task_id, lease_token=task.lease_token,
             ))
         else:
             content = task.instruction
-            if prerequisites:
+            if claimed.prerequisites:
                 content = dumps(
-                    {"instruction": task.instruction, "prerequisite_results": prerequisites},
+                    {"instruction": task.instruction, "prerequisite_results": list(claimed.prerequisites)},
                     ensure_ascii=False,
                 )
             messages: list[ChatMessage] = [
@@ -191,7 +229,7 @@ def run_next_command_task(
                     max_tokens=max_tokens, timeout_seconds=timeout_seconds, task_id=task.task_id,
                 )
 
-            result = model_runner.run(run_direct_command)
+            result = claimed.model_runner.run(run_direct_command)
     except LLMProviderError as error:
         error_code = error.code
         retryable = error.retryable
@@ -199,9 +237,7 @@ def run_next_command_task(
         error_code = "command_execution_failed"
         log_event("task_error", worker=worker, task_id=task.task_id, error_code=error_code, error_type=type(error).__name__)
 
-    status: Literal["completed", "failed", "waiting_children", "waiting_retry"] = (
-        "completed" if error_code is None else "failed"
-    )
+    status: CommandExecutionStatus = "completed" if error_code is None else "failed"
     with engine.begin() as connection:
         if plan is not None:
             if not attach_task_plan(connection, task.task_id, plan, lease_token=task.lease_token):
@@ -225,3 +261,16 @@ def run_next_command_task(
 
     log_event("task_outcome", worker=worker, task_id=task.task_id, status=status, error_code=error_code)
     return task.task_id, status
+
+
+def run_next_command_task(
+    *,
+    role_id: str,
+    model: str | None = None,
+) -> tuple[str, CommandExecutionStatus] | None:
+    """대기 중인 명령 한 건에서 계획을 만들거나 답변을 저장한다."""
+    claimed = claim_next_command_execution(role_id=role_id, model=model)
+    if claimed is None:
+        return None
+
+    return execute_claimed_command_task(claimed)

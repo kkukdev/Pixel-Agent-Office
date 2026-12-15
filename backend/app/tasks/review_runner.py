@@ -364,12 +364,19 @@ def _publish_review(task: ClaimedReviewTask, repository: AllowedRepository, repo
     )
 
 
-def run_next_review_task(
+@dataclass(frozen=True)
+class ClaimedReviewExecution:
+    task: ClaimedReviewTask
+    project_id: str
+    model_runner: TaskModelRunner
+
+
+def claim_next_review_execution(
     *,
     model: str | None = None,
-) -> tuple[str, Literal["completed", "failed"]] | None:
+) -> ClaimedReviewExecution | None:
     """
-    허용된 저장소의 다음 리뷰를 실행하고 작업 ID와 결과를 반환
+    만료 임대를 복구하고 허용된 저장소의 다음 대기 리뷰를 한 건 점유
     """
     scheduler, developer = _load_review_limits()
     models = resolve_role_models("developer", model)
@@ -400,6 +407,36 @@ def run_next_review_task(
         return None
 
     model_runner = TaskModelRunner(task.task_id, task.lease_token, models, scheduler)
-    status = _run_claimed_review_task(task, project_ids_by_repo[task.target_repo_id], model_runner=model_runner)
+    return ClaimedReviewExecution(
+        task=task,
+        project_id=project_ids_by_repo[task.target_repo_id],
+        model_runner=model_runner,
+    )
 
-    return task.task_id, status
+
+def execute_claimed_review_task(
+    claimed: ClaimedReviewExecution,
+) -> tuple[str, Literal["completed", "failed"]]:
+    """
+    이미 점유한 리뷰 실행 단위를 수행하고 작업 ID와 결과를 반환
+    """
+    status = _run_claimed_review_task(
+        claimed.task,
+        claimed.project_id,
+        model_runner=claimed.model_runner,
+    )
+    return claimed.task.task_id, status
+
+
+def run_next_review_task(
+    *,
+    model: str | None = None,
+) -> tuple[str, Literal["completed", "failed"]] | None:
+    """
+    허용된 저장소의 다음 리뷰를 실행하고 작업 ID와 결과를 반환
+    """
+    claimed = claim_next_review_execution(model=model)
+    if claimed is None:
+        return None
+
+    return execute_claimed_review_task(claimed)
