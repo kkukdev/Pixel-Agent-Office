@@ -2,17 +2,17 @@ import { useEffect, useState } from 'react'
 
 
 export type ActiveListState<T> =
-  | { status: 'loading' }
-  | { status: 'ready'; items: T[] }
-  | { status: 'error'; message: string }
+    | { status: 'loading' }
+    | { status: 'ready'; items: T[] }
+    | { status: 'error'; message: string }
 
 export type ListState<T> =
-  | { status: 'idle' }
-  | ActiveListState<T>
+    | { status: 'idle' }
+    | ActiveListState<T>
 
 type TrackedListState<T> = {
-  url: string
-  state: ActiveListState<T>
+    url: string
+    state: ActiveListState<T>
 }
 
 

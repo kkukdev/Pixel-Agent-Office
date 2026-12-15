@@ -3,108 +3,108 @@
  * ========================================================================== */
 
 .app-shell {
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
 }
 
 .pixel-agent-office {
-  width: 100%;
-  max-width: 96rem;
-  margin-inline: auto;
-  padding: var(--space-4);
-  flex: 1;
+    width: 100%;
+    max-width: 96rem;
+    margin-inline: auto;
+    padding: var(--space-4);
+    flex: 1;
 }
 
 .office-panel {
-  padding: var(--space-4);
-  border: var(--border-width-pixel) solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  box-shadow: var(--bevel-inset), var(--shadow-pixel-md);
+    padding: var(--space-4);
+    border: var(--border-width-pixel) solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    box-shadow: var(--bevel-inset), var(--shadow-pixel-md);
 }
 
 .office-panel h2 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-md);
-  color: var(--text-primary);
+    margin: 0 0 var(--space-3);
+    font-size: var(--text-md);
+    color: var(--text-primary);
 }
 
 .office-panel p {
-  margin: 0;
-  color: var(--text-secondary);
+    margin: 0;
+    color: var(--text-secondary);
 }
 
 /* PixiJS에서 정한 내부 해상도의 비율을 유지하며 패널 너비에 맞춰 표시 */
 .office-canvas {
-  margin-block-start: var(--space-2);
-  border: var(--border-width) solid var(--border-subtle);
-  border-radius: var(--radius-pixel);
-  background: var(--bg-canvas);
-  overflow: hidden;
+    margin-block-start: var(--space-2);
+    border: var(--border-width) solid var(--border-subtle);
+    border-radius: var(--radius-pixel);
+    background: var(--bg-canvas);
+    overflow: hidden;
 }
 
 .office-canvas > canvas {
-  display: block;
-  width: 100%;
-  height: auto;
-  touch-action: none;
-  image-rendering: pixelated;
+    display: block;
+    width: 100%;
+    height: auto;
+    touch-action: none;
+    image-rendering: pixelated;
 }
 
 /* 작업 지시 및 리뷰 선택 폼 */
 label[for='office-seat'],
 .review-target-picker label,
 .task-command-form label {
-  display: block;
-  margin-bottom: var(--space-1);
+    display: block;
+    margin-bottom: var(--space-1);
 }
 
 .review-target-picker,
 .task-command-form {
-  display: grid;
-  gap: var(--space-3);
-  margin-top: var(--space-4);
+    display: grid;
+    gap: var(--space-3);
+    margin-top: var(--space-4);
 }
 
 .task-command-form textarea {
-  resize: vertical;
+    resize: vertical;
 }
 
 .task-instruction {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 /* 작업 목록 */
 .task-list-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-block: var(--space-3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-block: var(--space-3);
 }
 
 .task-list-items {
-  display: grid;
-  gap: var(--space-2);
-  margin: var(--space-3) 0 0;
-  padding: 0;
-  list-style: none;
+    display: grid;
+    gap: var(--space-2);
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    list-style: none;
 }
 
 .task-list-items button {
-  justify-content: flex-start;
-  width: 100%;
-  text-align: start;
+    justify-content: flex-start;
+    width: 100%;
+    text-align: start;
 }
 
 /* 모바일 공통 여백 */
 @media (width < 48rem) {
-  .pixel-agent-office {
-    padding: var(--space-3);
-  }
+    .pixel-agent-office {
+        padding: var(--space-3);
+    }
 
-  .app-shell--with-bottom-nav .pixel-agent-office {
-    padding-bottom: calc(5.25rem + env(safe-area-inset-bottom));
-  }
+    .app-shell--with-bottom-nav .pixel-agent-office {
+        padding-bottom: calc(5.25rem + env(safe-area-inset-bottom));
+    }
 }
