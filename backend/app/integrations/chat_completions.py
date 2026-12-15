@@ -1,3 +1,5 @@
+"""OpenAI 호환 Chat Completions 및 공급자 공통 HTTP 전송 유틸리티 모듈"""
+
 import httpx2
 
 from app.integrations.llm import LLMProviderError
@@ -11,7 +13,21 @@ def post_provider_json(
     payload: dict[str, object],
     timeout_seconds: float,
 ) -> httpx2.Response:
-    """공급자 엔드포인트로 JSON POST 요청을 보내고 네트워크 오류를 공통 예외로 변환한다."""
+    """공급자 엔드포인트로 JSON POST 요청 전송 및 네트워크 오류 공통 예외 변환
+
+    Args:
+        url: 공급자 API 엔드포인트 URL
+        provider: 오류 메시지에 표시할 공급자 이름
+        headers: 인증·요청 헤더 사전
+        payload: JSON 직렬화할 요청 본문
+        timeout_seconds: 요청 제한 시간(초)
+
+    Returns:
+        수신한 HTTP 응답 객체
+
+    Raises:
+        LLMProviderError: 타임아웃 또는 연결 오류 시 retryable=True 예외 발생
+    """
     try:
         return httpx2.post(url, headers=headers, json=payload, timeout=timeout_seconds)
     except httpx2.TimeoutException:
@@ -21,7 +37,7 @@ def post_provider_json(
 
 
 def extract_data_model_ids(payload: object) -> list[str]:
-    """OpenAI 호환 모델 목록 응답(`data[].id`)에서 정렬된 고유 모델 ID를 추출한다."""
+    """OpenAI 호환 모델 목록 응답(`data[].id`)에서 정렬된 고유 모델 ID 목록 추출"""
     if not isinstance(payload, dict):
         raise ValueError
     entries = payload["data"]
@@ -38,7 +54,21 @@ def complete_chat_text(
     payload: dict[str, object],
     timeout_seconds: float,
 ) -> str:
-    """호환 API에 요청하고 최종 답변만 사용해 추론 과정과 구분한다."""
+    """OpenAI 호환 Chat Completions 요청 실행 및 최종 답변 텍스트 추출
+
+    Args:
+        url: Chat Completions 엔드포인트 URL
+        provider: 오류 메시지에 표시할 공급자 이름
+        api_key: Bearer 인증용 API 키
+        payload: 모델·메시지·옵션이 포함된 요청 본문
+        timeout_seconds: 요청 제한 시간(초)
+
+    Returns:
+        추론 과정과 분리된 최종 메시지 본문 문자열
+
+    Raises:
+        LLMProviderError: 인증 실패, 한도 초과, 상류 오류, 토큰 잘림, 형식 불일치 시 발생
+    """
     response = post_provider_json(
         url,
         provider=provider,

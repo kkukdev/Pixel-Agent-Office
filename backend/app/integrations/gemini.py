@@ -1,3 +1,5 @@
+"""Google Gemini API 기반 LLM 공급자 연동 모듈"""
+
 import re
 
 import httpx2
@@ -19,7 +21,17 @@ _REFUSAL_FINISH_REASONS = frozenset({
 
 
 def normalize_gemini_model_id(model_id: str) -> str:
-    """Google의 models/ 리소스 이름과 모델 ID를 같은 모델로 취급한다."""
+    """`models/` 접두사를 제거하고 Gemini 모델 ID 형식 정규화
+
+    Args:
+        model_id: 리소스 이름 또는 원시 모델 ID
+
+    Returns:
+        정규화된 Gemini 모델 ID
+
+    Raises:
+        ValueError: 허용된 문자·길이 규칙에 맞지 않는 모델 ID인 경우 발생
+    """
     name = model_id.removeprefix("models/")
     if not _MODEL_ID.fullmatch(name):
         raise ValueError("유효한 Google Gemini 모델 ID를 입력해 주세요.")
@@ -27,6 +39,7 @@ def normalize_gemini_model_id(model_id: str) -> str:
 
 
 def _check_status(status: int) -> None:
+    """Gemini API HTTP 상태 코드 검증 및 공통 오류 변환"""
     if status == 200:
         return
     if status in {401, 403}:
@@ -41,6 +54,17 @@ def _check_status(status: int) -> None:
 
 
 def _extract_response_text(data: object) -> str:
+    """Gemini `generateContent` 응답 JSON에서 추론 파트를 제외한 최종 텍스트 추출
+
+    Args:
+        data: 파싱된 Gemini API 응답 객체
+
+    Returns:
+        결합 및 공백 정리된 최종 응답 문자열
+
+    Raises:
+        LLMProviderError: 차단·토큰 잘림·조기 종료·형식 불일치·빈 응답 시 발생
+    """
     try:
         if not isinstance(data, dict):
             raise ValueError
@@ -57,6 +81,7 @@ def _extract_response_text(data: object) -> str:
         parts = candidate["content"]["parts"]
         if not isinstance(parts, list):
             raise ValueError
+        # thought 플래그가 켜진 추론 파트는 제외하고 최종 출력 텍스트만 결합
         result = "".join(
             part["text"] for part in parts
             if isinstance(part, dict) and not part.get("thought") and isinstance(part.get("text"), str)
@@ -69,13 +94,15 @@ def _extract_response_text(data: object) -> str:
 
 
 class GeminiProvider:
+    """Google Gemini API 기반 LLM 공급자 구현체"""
+
     label = "Google Gemini"
     api_key_env = "GEMINI_API_KEY"
     review_tool_action = "gemini.generate_review"
     probe_max_tokens = 1024
 
     def list_models(self, *, api_key: str) -> list[str]:
-        """페이지를 순회하며 Gemini 텍스트 생성에 사용할 모델 후보를 조회한다."""
+        """페이지네이션을 순회하며 `generateContent` 지원 Gemini 모델 ID 목록 조회"""
         model_ids = set()
         seen_tokens = set()
         params: dict[str, str | int] = {"pageSize": 1000}
@@ -89,6 +116,7 @@ class GeminiProvider:
                 payload = response.json()
                 models = payload.get("models", [])
                 next_token = payload.get("nextPageToken", "")
+                # 동일 페이지 토큰 재수신 시 무한 루프 방지
                 if not isinstance(models, list) or not isinstance(next_token, str) or next_token in seen_tokens:
                     raise ValueError
             except (AttributeError, ValueError):
@@ -111,6 +139,7 @@ class GeminiProvider:
             params["pageToken"] = next_token
 
     def completion_options(self, model_id: str, *, direct: bool) -> dict[str, object]:
+        """Gemini 기본 생성 옵션 반환"""
         return {}
 
     def complete_text(
@@ -123,11 +152,13 @@ class GeminiProvider:
         timeout_seconds: float,
         options: dict[str, object],
     ) -> str:
+        """Gemini `generateContent` 호출 및 최종 응답 텍스트 반환"""
         try:
             model_id = normalize_gemini_model_id(model_id)
         except ValueError as error:
             raise LLMProviderError("invalid_request", str(error)) from None
 
+        # system 메시지는 systemInstruction으로 분리하고 대화 역할은 user/model로 매핑
         payload: dict[str, object] = {
             "contents": [
                 {"role": "model" if message["role"] == "assistant" else "user", "parts": [{"text": message["content"]}]}

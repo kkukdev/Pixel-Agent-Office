@@ -1,3 +1,5 @@
+"""OpenAI Responses API 기반 LLM 공급자 연동 모듈"""
+
 import httpx2
 
 from app.integrations.chat_completions import extract_data_model_ids, post_provider_json
@@ -9,6 +11,7 @@ RESPONSES_URL = "https://api.openai.com/v1/responses"
 
 
 def _check_status(status: int) -> None:
+    """OpenAI API HTTP 상태 코드 검증 및 공통 오류 변환"""
     if status == 200:
         return
     if status in {401, 403}:
@@ -21,6 +24,17 @@ def _check_status(status: int) -> None:
 
 
 def _extract_response_text(payload: object) -> str:
+    """OpenAI Responses JSON에서 최종 어시스턴트 출력 텍스트 추출
+
+    Args:
+        payload: 파싱된 Responses API 응답 객체
+
+    Returns:
+        결합 및 공백 정리된 최종 응답 문자열
+
+    Raises:
+        LLMProviderError: 중단·거절·형식 불일치·빈 응답 시 발생
+    """
     try:
         if not isinstance(payload, dict):
             raise ValueError
@@ -31,6 +45,7 @@ def _extract_response_text(payload: object) -> str:
             raise ValueError
         parts = []
         for item in payload["output"]:
+            # 어시스턴트 메시지 항목 외 추론·도구 항목 건너뜀
             if item["type"] != "message" or item["role"] != "assistant":
                 continue
             if not isinstance(item["content"], list):
@@ -50,13 +65,15 @@ def _extract_response_text(payload: object) -> str:
 
 
 class OpenAIProvider:
+    """OpenAI API 기반 LLM 공급자 구현체"""
+
     label = "OpenAI"
     api_key_env = "OPENAI_API_KEY"
     review_tool_action = "openai.generate_review"
     probe_max_tokens = 2048
 
     def list_models(self, *, api_key: str) -> list[str]:
-        """연결된 OpenAI 프로젝트에서 조회한 모델 ID를 반환한다."""
+        """연결된 OpenAI 프로젝트에서 사용 가능한 모델 ID 목록 조회"""
         try:
             response = httpx2.get(MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout=30)
         except httpx2.RequestError:
@@ -68,7 +85,8 @@ class OpenAIProvider:
             raise LLMProviderError("catalog_unavailable", "OpenAI 모델 목록을 확인할 수 없습니다.") from None
 
     def completion_options(self, model_id: str, *, direct: bool) -> dict[str, object]:
-        # 모든 요청에서 API로 다시 조회할 수 있는 응답 저장을 끈다.
+        """OpenAI 응답 저장 비활성화 기본 옵션 반환"""
+        # 모든 요청에서 API로 재조회 가능한 서버 측 응답 저장 비활성화
         return {"store": False}
 
     def complete_text(
@@ -81,6 +99,7 @@ class OpenAIProvider:
         timeout_seconds: float,
         options: dict[str, object],
     ) -> str:
+        """OpenAI Responses API 호출 및 최종 응답 텍스트 반환"""
         response = post_provider_json(
             RESPONSES_URL,
             provider="OpenAI",

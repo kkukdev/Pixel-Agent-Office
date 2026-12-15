@@ -1,3 +1,5 @@
+"""GitHub PR 목록, 존재 여부, 원본 diff 및 변경 파일 목록 조회 모듈"""
+
 from dataclasses import dataclass
 
 import httpx2
@@ -8,6 +10,8 @@ from app.projects.repository_settings import AllowedRepository
 
 
 class PullRequestSummary(BaseModel):
+    """열린 PR 번호와 제목 요약 모델"""
+
     number: int
     title: str
 
@@ -17,16 +21,20 @@ _pull_request_list = TypeAdapter(list[PullRequestSummary])
 
 @dataclass(frozen=True)
 class PullRequestDiff:
+    """커밋 SHA 일관성 검증을 마친 PR 통합 diff 모델"""
+
     base_sha: str
     head_sha: str
     diff: str
 
 
 class PullRequestHeadChangedError(RuntimeError):
-    """자동 리뷰가 등록된 HEAD와 GitHub의 현재 HEAD가 다르다."""
+    """등록 시점의 기대 HEAD SHA와 GitHub 현재 HEAD SHA 불일치 예외"""
 
 
 class PullRequestFile(BaseModel):
+    """GitHub PR 개별 변경 파일 메타데이터 및 패치 모델"""
+
     filename: str
     previous_filename: str | None = None
     status: str
@@ -40,14 +48,21 @@ _pull_request_files = TypeAdapter(list[PullRequestFile])
 
 @dataclass(frozen=True)
 class PullRequestFiles:
+    """커밋 SHA 일관성 검증을 마친 PR 변경 파일 전체 목록 모델"""
+
     base_sha: str
     head_sha: str
     files: tuple[PullRequestFile, ...]
 
 
 def list_open_pull_requests(repository: AllowedRepository) -> list[PullRequestSummary]:
-    """
-    허용된 프로젝트의 열린 PR 번호와 제목을 조회
+    """허용 저장소의 열린 PR 최대 20건 번호·제목 조회
+
+    Args:
+        repository: 대상 허용 저장소 설정
+
+    Returns:
+        열린 `PullRequestSummary` 목록
     """
     with github_app._github_client() as client:
         repository_path, auth_headers = github_app._get_repository_access(client, repository)
@@ -69,8 +84,14 @@ def pull_request_exists(
     repository: AllowedRepository,
     pull_number: int,
 ) -> bool:
-    """
-    허용된 저장소에서 지정한 PR을 읽을 수 있는지 확인
+    """허용 저장소에서 지정 번호 PR 접근 가능 여부 확인
+
+    Args:
+        repository: 대상 허용 저장소 설정
+        pull_number: 확인할 PR 번호
+
+    Returns:
+        PR 존재 여부(`404`일 때 `False`)
     """
     with github_app._github_client() as client:
         repository_path, auth_headers = github_app._get_repository_access(client, repository)
@@ -88,6 +109,15 @@ def pull_request_exists(
 
 
 def _check_expected_head(head_sha: str, expected_head_sha: str | None) -> None:
+    """웹훅 등록 시점의 기대 HEAD SHA와 현재 HEAD SHA 일치 확인
+
+    Args:
+        head_sha: GitHub에서 조회한 현재 HEAD 커밋 SHA
+        expected_head_sha: 자동 리뷰 등록 시 기록된 기대 HEAD SHA
+
+    Raises:
+        PullRequestHeadChangedError: 기대 HEAD SHA가 지정되었고 불일치할 때 발생
+    """
     if expected_head_sha is not None and head_sha != expected_head_sha:
         raise PullRequestHeadChangedError("자동 리뷰 등록 이후 PR HEAD가 변경됐습니다.")
 
@@ -97,8 +127,15 @@ def _get_pull_request_shas(
     pull_path: str,
     auth_headers: dict[str, str],
 ) -> tuple[str, str]:
-    """
-    PR 상세 JSON에서 대상과 변경 브랜치의 커밋 SHA를 읽기
+    """PR 상세 응답에서 `(base_sha, head_sha)` 추출
+
+    Args:
+        client: GitHub REST API 클라이언트
+        pull_path: `/repos/{owner}/{repo}/pulls/{number}` 경로
+        auth_headers: 설치 토큰 인증 헤더
+
+    Returns:
+        `(base_sha, head_sha)` 튜플
     """
     response = client.get(pull_path, headers=auth_headers)
     response.raise_for_status()
@@ -116,8 +153,22 @@ def read_pull_request_diff(
     expected_installation_id: int | None = None,
     expected_head_sha: str | None = None,
 ) -> PullRequestDiff:
-    """
-    현재 PR의 diff와 조회 전후에 확인한 커밋 SHA를 반환
+    """조회 전후 커밋 SHA 불변성을 검증하며 PR 통합 diff 조회
+
+    Args:
+        project_id: 대상 오피스 프로젝트 ID
+        pull_number: 조회할 PR 번호(1 이상)
+        expected_repo_id: 기대 저장소 ID
+        expected_installation_id: 기대 App 설치 ID
+        expected_head_sha: 기대 HEAD 커밋 SHA
+
+    Returns:
+        `base_sha`, `head_sha`, `diff`를 포함한 `PullRequestDiff`
+
+    Raises:
+        ValueError: PR 번호가 1 미만인 경우 발생
+        PullRequestHeadChangedError: 기대 HEAD SHA와 불일치할 때 발생
+        RuntimeError: diff 조회 도중 PR 커밋이 변경된 경우 발생
     """
     if pull_number < 1:
         raise ValueError("PR 번호는 1 이상이어야 합니다.")
@@ -138,6 +189,7 @@ def read_pull_request_diff(
         )
         response.raise_for_status()
 
+        # diff 수신 중 force-push 또는 새 커밋 푸시 여부 재검증
         after = _get_pull_request_shas(client, pull_path, auth_headers)
         _check_expected_head(after[1], expected_head_sha)
         if before != after:
@@ -160,7 +212,23 @@ def read_pull_request_files(
     expected_installation_id: int | None = None,
     expected_head_sha: str | None = None,
 ) -> PullRequestFiles:
-    """파일별 변경을 모두 조회하고 조회 중 PR의 커밋이 바뀌었는지 확인한다."""
+    """대용량 PR의 전체 변경 파일 패치 페이지 순회 조회 및 커밋 일관성 검증
+
+    Args:
+        project_id: 대상 오피스 프로젝트 ID
+        pull_number: 조회할 PR 번호(1 이상)
+        expected_repo_id: 기대 저장소 ID
+        expected_installation_id: 기대 App 설치 ID
+        expected_head_sha: 기대 HEAD 커밋 SHA
+
+    Returns:
+        커밋 SHA와 전체 `PullRequestFile` 튜플을 담은 `PullRequestFiles`
+
+    Raises:
+        ValueError: PR 번호가 1 미만인 경우 발생
+        PullRequestHeadChangedError: 기대 HEAD SHA와 불일치할 때 발생
+        RuntimeError: GitHub 3,000파일 한도 초과, 조회 중 커밋 변경, 파일 누락 시 발생
+    """
     if pull_number < 1:
         raise ValueError("PR 번호는 1 이상이어야 합니다.")
 
@@ -179,6 +247,7 @@ def read_pull_request_files(
         _check_expected_head(head_sha, expected_head_sha)
         changed_files = metadata["changed_files"]
 
+        # GitHub REST API는 단일 PR당 최대 3,000개 변경 파일까지만 반환
         if changed_files > 3000:
             raise RuntimeError("PR 변경 파일 수가 GitHub 파일 조회 한도를 초과했습니다.")
 
@@ -204,6 +273,7 @@ def read_pull_request_files(
         if after != (base_sha, head_sha):
             raise RuntimeError("파일 조회 중 PR의 커밋이 변경됐습니다. 다시 조회해 주세요.")
 
+        # 페이지 순회 중 중복·누락 없이 전체 변경 파일이 수집됐는지 확인
         if len(files) != changed_files or len({file.filename for file in files}) != changed_files:
             raise RuntimeError("GitHub에서 PR 변경 파일 전체를 조회하지 못했습니다.")
 

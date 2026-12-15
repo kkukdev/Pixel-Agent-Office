@@ -1,3 +1,5 @@
+"""GitHub 웹훅 HMAC-SHA256 서명 검증 및 자동 PR 리뷰 수신 라우터 모듈"""
+
 import hmac
 import os
 import re
@@ -22,26 +24,38 @@ GitHubId = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
 
 
 class _GitHubResource(BaseModel):
+    """웹훅 페이로드 내 GitHub 리소스 ID 모델"""
+
     id: GitHubId
 
 
 class _NamedReference(BaseModel):
+    """웹훅 페이로드 내 브랜치 참조명 모델"""
+
     ref: str
 
 
 class _HeadCommit(BaseModel):
+    """웹훅 페이로드 내 40자리 16진수 HEAD 커밋 SHA 모델"""
+
     sha: str = Field(pattern=r"^[0-9a-f]{40}$")
 
 
 class _Author(BaseModel):
+    """웹훅 페이로드 내 PR 작성자 로그인명 모델"""
+
     login: str
 
 
 class _Label(BaseModel):
+    """웹훅 페이로드 내 PR 라벨명 모델"""
+
     name: str
 
 
 class _PullRequest(BaseModel):
+    """웹훅 페이로드 내 PR 상태·브랜치·작성자·라벨 모델"""
+
     model_config = ConfigDict(strict=True)
 
     head: _HeadCommit
@@ -53,6 +67,8 @@ class _PullRequest(BaseModel):
 
 
 class _PullRequestDelivery(BaseModel):
+    """GitHub `pull_request` 웹훅 이벤트 검증 모델"""
+
     action: str
     number: GitHubId
     repository: _GitHubResource
@@ -61,12 +77,22 @@ class _PullRequestDelivery(BaseModel):
 
 
 def _register_pull_request_delivery(delivery_id: str, payload: _PullRequestDelivery) -> None:
+    """저장소별 자동 리뷰 정책 대조 후 웹훅 수신 이력 기록 및 리뷰 작업 등록
+
+    Args:
+        delivery_id: 정규화된 `X-GitHub-Delivery` UUID 문자열
+        payload: 검증된 PR 웹훅 이벤트 본문
+
+    Raises:
+        HTTPException: 허용 저장소 설정 파일 로드 실패 시 `503`
+    """
     try:
         repositories = load_allowed_repositories()
     except (OSError, ValueError, YAMLError):
         raise HTTPException(status_code=503, detail="저장소별 자동 리뷰 설정을 확인해 주세요.") from None
 
     repository = next((item for item in repositories.values() if item.repo_id == payload.repository.id), None)
+    # 미등록 저장소 또는 설치 ID 불일치 이벤트는 오류 없이 무시
     if repository is None or repository.installation_id != payload.installation.id:
         return
 
@@ -105,7 +131,18 @@ def _register_pull_request_delivery(delivery_id: str, payload: _PullRequestDeliv
     },
 )
 async def receive_github_webhook(request: Request) -> Response:
-    """원본 요청 본문의 서명을 검증하고 정책에 맞는 PR을 리뷰 대기열에 등록한다."""
+    """원본 바이트 스트림 서명 검증 후 정책 일치 PR을 자동 리뷰 대기열에 등록
+
+    Args:
+        request: GitHub 웹훅 헤더와 스트림 본문을 담은 요청 객체
+
+    Returns:
+        수신 처리 완료 시 `204 No Content`
+
+    Raises:
+        HTTPException: 헤더·본문 형식 오류(`400`), 서명 검증 실패(`401`),
+            본문 크기 초과(`413`), 미지원 이벤트(`501`), 시크릿·설정 오류(`503`)
+    """
     secret = os.getenv("GITHUB_WEBHOOK_SECRET", "")
     if not secret.strip():
         raise HTTPException(status_code=503, detail="GitHub 웹훅 시크릿을 설정해 주세요.")
@@ -114,7 +151,7 @@ async def receive_github_webhook(request: Request) -> Response:
     if len(signatures) != 1 or re.fullmatch(r"sha256=[0-9a-f]{64}", signatures[0]) is None:
         raise HTTPException(status_code=401, detail="GitHub 웹훅 서명을 확인할 수 없습니다.")
 
-    # 본문을 변환하기 전에 수신한 바이트 그대로 서명을 계산한다.
+    # 파싱 전 수신 바이트 원문 그대로 스트리밍하며 HMAC-SHA256 서명 계산
     signature = hmac.new(secret.encode("utf-8"), digestmod="sha256")
     events = request.headers.getlist("X-GitHub-Event")
     payload = bytearray() if events == ["pull_request"] else None

@@ -1,3 +1,5 @@
+"""GitHub App JWT 인증, 저장소 범위 제한 설치 토큰 발급 및 HTTP 클라이언트 관리 모듈"""
+
 import os
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -16,8 +18,13 @@ PRIVATE_KEY_PATH = PROJECT_ROOT / "secrets" / "github-app.pem"
 
 
 def create_app_jwt() -> str:
-    """
-    GitHub에 앱 자체로 인증할 때 사용할 짧은 수명의 JWT를 발급
+    """GitHub App 자체 인증에 사용할 단기 RS256 JWT 발급
+
+    Returns:
+        서명된 GitHub App JWT 문자열
+
+    Raises:
+        RuntimeError: `GITHUB_APP_ID`가 양의 정수 문자열이 아닌 경우 발생
     """
     app_id = os.getenv("GITHUB_APP_ID", "").strip()
 
@@ -26,7 +33,7 @@ def create_app_jwt() -> str:
 
     now = int(time())
     claims = {
-        # 서버와 GitHub의 시계 차이를 고려해 발급 시각을 60초 이전으로 설정
+        # 서버와 GitHub 간 시계 오차 보정을 위해 발급 시각을 60초 앞당김
         "iat": now - 60,
         "exp": now + 8 * 60,
         "iss": app_id,
@@ -42,12 +49,23 @@ def _get_repository_access(
     read_contents: bool = False,
     write_pull_requests: bool = False,
 ) -> tuple[str, dict[str, str]]:
-    """
-    저장소 한 곳으로 제한한 토큰을 발급하고 실제 접근 범위를 확인
+    """단일 저장소로 범위를 제한한 설치 토큰 발급 및 실제 접근 범위 교차 검증
+
+    Args:
+        client: GitHub REST API HTTP 클라이언트
+        repository: 대상 허용 저장소 설정
+        read_contents: 원본 diff 조회용 `contents: read` 권한 포함 여부
+        write_pull_requests: PR 리뷰 게시용 `pull_requests: write` 권한 요청 여부
+
+    Returns:
+        `(repository_api_path, auth_headers)` 튜플
+
+    Raises:
+        RuntimeError: 발급된 설치 토큰의 접근 저장소 범위가 설정과 불일치할 때 발생
     """
     permissions = {"pull_requests": "write" if write_pull_requests else "read"}
 
-    # 원본 diff를 조회할 때만 저장소 내용 읽기 권한을 요청
+    # 원본 diff 조회 시에만 저장소 내용 읽기 권한 추가
     if read_contents:
         permissions["contents"] = "read"
 
@@ -76,7 +94,7 @@ def _get_repository_access(
     ):
         raise RuntimeError("설치 토큰의 저장소 범위가 설정과 일치하지 않습니다.")
 
-    # GitHub가 반환한 현재 소유자와 저장소 이름으로 PR API 경로 생성
+    # GitHub 응답의 현재 소유자·저장소명 기준으로 안전한 URL 경로 생성
     owner = quote(repositories[0]["owner"]["login"], safe="")
     name = quote(repositories[0]["name"], safe="")
 
@@ -84,8 +102,10 @@ def _get_repository_access(
 
 
 def _github_client() -> httpx2.Client:
-    """
-    GitHub REST API에 공통 설정으로 연결할 클라이언트를 생성
+    """GitHub REST API 공통 헤더와 타임아웃이 적용된 HTTP 클라이언트 생성
+
+    Returns:
+        기본 URL·버전 헤더가 설정된 `httpx2.Client`
     """
     return httpx2.Client(
         base_url="https://api.github.com",
@@ -98,6 +118,8 @@ def _github_client() -> httpx2.Client:
 
 
 class GitHubResourceId(BaseModel):
+    """GitHub 리소스 양의 정수 ID 검증 모델"""
+
     id: int = Field(gt=0, strict=True)
 
 
@@ -108,8 +130,14 @@ def list_user_repository_pairs(
     access_token: str,
     configured_installation_ids: set[int],
 ) -> set[tuple[int, int]]:
-    """
-    사용자가 접근할 수 있는 (설치 ID, 저장소 ID) 쌍을 조회
+    """사용자 OAuth 토큰으로 접근 가능한 `(installation_id, repo_id)` 쌍 전체 조회
+
+    Args:
+        access_token: 로그인 관리자 GitHub OAuth 액세스 토큰
+        configured_installation_ids: 서버 허용 목록에 등록된 App 설치 ID 집합
+
+    Returns:
+        사용자와 서버 설정 모두에 해당하는 `(installation_id, repo_id)` 집합
     """
     if not configured_installation_ids:
         return set()
@@ -118,6 +146,7 @@ def list_user_repository_pairs(
 
     with _github_client() as client:
         def read_ids(path: str, key: str) -> set[int]:
+            """페이지네이션을 끝까지 순회하며 지정 키 배열의 리소스 ID 집합 수집"""
             ids: set[int] = set()
             page = 1
 
@@ -151,9 +180,7 @@ def list_user_repository_pairs(
 
 
 class UnknownProjectError(ValueError):
-    """
-    요청한 프로젝트가 서버의 허용 목록에 등록되지 않은 경우 발생
-    """
+    """요청한 프로젝트가 서버 허용 저장소 목록에 없을 때 발생하는 예외"""
 
 
 @contextmanager
@@ -165,8 +192,21 @@ def _open_project(
     expected_repo_id: int | None = None,
     expected_installation_id: int | None = None,
 ) -> Generator[tuple[httpx2.Client, str, dict[str, str]]]:
-    """
-    허용된 저장소의 API 경로와 작업에 필요한 최소 권한 인증 헤더를 제공
+    """허용 프로젝트 검증 후 최소 권한 설치 토큰과 API 클라이언트 제공
+
+    Args:
+        project_id: 대상 오피스 프로젝트 ID
+        read_contents: 저장소 내용 읽기 권한 요청 여부
+        write_pull_requests: PR 쓰기 권한 요청 여부
+        expected_repo_id: 작업에 기록된 기대 저장소 ID
+        expected_installation_id: 작업에 기록된 기대 App 설치 ID
+
+    Yields:
+        `(client, repository_path, auth_headers)` 튜플
+
+    Raises:
+        UnknownProjectError: 프로젝트가 허용 목록에 없는 경우 발생
+        ValueError: 저장소 ID 또는 App 설치 ID가 현재 설정과 불일치할 때 발생
     """
     repository = load_allowed_repositories().get(project_id)
     if repository is None:
@@ -187,7 +227,7 @@ def _open_project(
         yield client, repository_path, auth_headers
 
 
-# 기존 import 호환을 위해 분리된 PR 조회·리뷰 게시 심볼을 재노출한다.
+# 기존 import 호환을 위한 PR 조회·리뷰 게시 심볼 재노출
 from app.integrations.github_pull_requests import (  # noqa: E402
     PullRequestDiff,
     PullRequestFile,
