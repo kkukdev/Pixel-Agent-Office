@@ -1,3 +1,5 @@
+"""정기 리서치 예약 등록·목록·활성 전환·삭제·회차 이력 조회 API 라우터 모듈"""
+
 from typing import Annotated
 from uuid import UUID
 
@@ -34,7 +36,7 @@ def register_research_schedule(
     request: ResearchScheduleRequest,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> ResearchSchedule:
-    """시작 시각 또는 전달 목표 시각으로 매일 반복하는 리서치 예약을 저장한다."""
+    """시작 시각 또는 전달 목표 시각 기준 매일 반복 정기 리서치 예약 등록"""
     if action != "research-schedule-create":
         raise HTTPException(status_code=403, detail="리서치 예약 등록 요청을 확인할 수 없습니다.")
     return create_research_schedule(request)
@@ -45,7 +47,7 @@ def read_research_schedules(
     limit: Annotated[int, Query(ge=1, le=100, description="최대 반환 예약 수")] = 20,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1, description="목록 앞에서 건너뛸 예약 수")] = 0,
 ) -> list[ResearchSchedule]:
-    """서버에 저장된 리서치 예약을 최신 등록순으로 반환한다."""
+    """저장된 정기 리서치 예약 목록을 최신 등록순으로 조회"""
     return list_research_schedules(limit, offset)
 
 
@@ -62,7 +64,7 @@ def update_research_schedule_activity(
     request: ResearchScheduleActivity,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> ResearchSchedule:
-    """새 회차를 생성할지 변경한다. 이미 생성된 작업에는 현재 상태를 유지한다."""
+    """신규 회차 생성 활성 여부 변경(이미 생성된 작업 상태 유지)"""
     if action != "research-schedule-update":
         raise HTTPException(status_code=403, detail="리서치 예약 변경 요청을 확인할 수 없습니다.")
     schedule = set_research_schedule_enabled(str(schedule_id), request.enabled)
@@ -84,7 +86,7 @@ def delete_research_schedule(
     schedule_id: UUID,
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
-    """예약을 삭제해 새 회차 생성을 중단하고 기존 이력을 보존한다."""
+    """예약 보관 처리로 신규 회차 생성 중단 및 기존 실행 이력 보존"""
     if action != "research-schedule-delete":
         raise HTTPException(status_code=403, detail="리서치 예약 삭제 요청을 확인할 수 없습니다.")
     if not archive_research_schedule(str(schedule_id)):
@@ -102,7 +104,7 @@ def read_research_schedule_runs(
     limit: Annotated[int, Query(ge=1, le=100, description="최대 반환 회차 수")] = 20,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1, description="목록 앞에서 건너뛸 회차 수")] = 0,
 ) -> list[ResearchScheduleRun]:
-    """최신 회차의 작업과 전달 상태, 예정 시각과 실행 시도 이력을 조회한다."""
+    """최신 회차의 작업 상태·전달 상태·예정 시각·실행 시도 이력 조회"""
     runs = list_research_schedule_runs(str(schedule_id), limit, offset)
     if runs is None:
         raise HTTPException(status_code=404, detail="리서치 예약을 찾을 수 없습니다.")

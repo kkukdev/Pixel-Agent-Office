@@ -1,3 +1,5 @@
+"""역할 명령 점유·PM 계획 생성·직접 명령 실행 및 결과 반영 러너 모듈"""
+
 from collections.abc import Sequence
 from dataclasses import dataclass
 from json import dumps
@@ -40,8 +42,53 @@ COMMAND_LEASE_RESULT_BUFFER_SECONDS = 120
 PM_PLAN_DEFAULT_MAX_TOKENS = 4096
 DIRECT_COMMAND_DEFAULT_MAX_TOKENS = 4096
 
+_PM_PLAN_SYSTEM_PROMPT = (
+    "당신은 PM입니다. 사용자 목표를 필요한 단계만 포함하는 계획으로 나누세요. "
+    "각 단계는 문서 작성·제공 자료 분석 등 텍스트 답변으로 수행할 수 있어야 합니다. "
+    "단계의 role_id는 제공된 역할 ID 중에서 고르세요. "
+    "병렬로 실행 가능한 단계에는 선행 조건을 추가하지 마세요. "
+    "선행 결과를 사용하는 단계에는 필요한 모든 단계의 step_key를 depends_on에 넣으세요. "
+    "JSON 객체 하나로 답하고 각 단계에는 step_key, role_id, instruction, depends_on만 넣으세요. "
+    '형식은 {"steps":[{"step_key":"outline","role_id":"planner","instruction":"개요 작성","depends_on":[]}]}입니다.'
+)
+
+
+def _strip_markdown_code_fence(response: str) -> str:
+    """마크다운 코드 펜스(```json 등)로 감싼 JSON 응답에서 본문만 추출"""
+    opening, _, contents = response.partition("\n")
+    if opening.lower().strip() in {"```json", "```"} and contents.endswith("```"):
+        return contents.removesuffix("```").strip()
+    return response
+
+
+def _build_direct_command_messages(
+    role: AgentRole,
+    instruction: str,
+    prerequisites: Sequence[str],
+) -> list[ChatMessage]:
+    """직접 실행 역할 명령용 시스템·사용자 대화 메시지 목록 구성"""
+    content = instruction
+    if prerequisites:
+        content = dumps(
+            {"instruction": instruction, "prerequisite_results": list(prerequisites)},
+            ensure_ascii=False,
+        )
+    return [
+        {
+            "role": "system",
+            "content": (
+                f"당신의 역할은 {role.label}입니다. 명령 한 건에 한국어 마크다운으로 답하세요. "
+                "선행 작업 결과가 있다면 참고 자료로 취급하세요. "
+                "제공된 자료 범위에서 답하고 추가 자료가 필요하면 필요한 내용을 알려 주세요. "
+                "외부 시스템에 접근하거나 어떤 변경을 실행했다고 말하지 마세요."
+            ),
+        },
+        {"role": "user", "content": content},
+    ]
+
 
 def _ensure_command_lease(task_id: str, lease_token: str, timeout_seconds: float) -> None:
+    """모델 호출 제한 시간이 기본 임대 시간 이상일 때 결과 저장 여유분 포함 임대 연장"""
     if timeout_seconds >= TASK_LEASE_SECONDS:
         extend_task_lease(
             task_id,
@@ -58,7 +105,11 @@ def _generate_plan(
     task_id: str,
     lease_token: str,
 ) -> TaskPlanRequest:
-    """PM의 텍스트 응답을 검증된 하위 작업 계획으로 변환한다."""
+    """PM 모델 응답 JSON을 검증된 하위 작업 계획(`TaskPlanRequest`)으로 변환
+
+    Raises:
+        LLMProviderError: 위임 가능 역할 부재, JSON 스키마 위반 또는 미허용 역할 포함 시 발생
+    """
     available_roles = {
         role.role_id: role.label
         for role in roles
@@ -76,18 +127,7 @@ def _generate_plan(
     response = complete_model_text(
         model.provider, model.model_id,
         messages=[
-            {
-                "role": "system",
-                "content": (
-                    "당신은 PM입니다. 사용자 목표를 필요한 단계만 포함하는 계획으로 나누세요. "
-                    "각 단계는 문서 작성·제공 자료 분석 등 텍스트 답변으로 수행할 수 있어야 합니다. "
-                    "단계의 role_id는 제공된 역할 ID 중에서 고르세요. "
-                    "병렬로 실행 가능한 단계에는 선행 조건을 추가하지 마세요. "
-                    "선행 결과를 사용하는 단계에는 필요한 모든 단계의 step_key를 depends_on에 넣으세요. "
-                    "JSON 객체 하나로 답하고 각 단계에는 step_key, role_id, instruction, depends_on만 넣으세요. "
-                    '형식은 {"steps":[{"step_key":"outline","role_id":"planner","instruction":"개요 작성","depends_on":[]}]}입니다.'
-                ),
-            },
+            {"role": "system", "content": _PM_PLAN_SYSTEM_PROMPT},
             {
                 "role": "user",
                 "content": dumps({"instruction": instruction, "available_roles": available_roles}, ensure_ascii=False),
@@ -95,13 +135,10 @@ def _generate_plan(
         ],
         max_tokens=max_tokens, direct=True, timeout_seconds=timeout_seconds, task_id=task_id,
     )
-    # 코드 블록으로 감싼 JSON도 본문만 꺼내 동일한 계획 검증을 거친다.
-    opening, _, contents = response.partition("\n")
-    if opening.lower().strip() in {"```json", "```"} and contents.endswith("```"):
-        response = contents.removesuffix("```").strip()
+    cleaned_response = _strip_markdown_code_fence(response)
 
     try:
-        plan = TaskPlanRequest.model_validate_json(response)
+        plan = TaskPlanRequest.model_validate_json(cleaned_response)
     except ValidationError:
         raise LLMProviderError("invalid_plan", "PM 응답을 유효한 하위 작업 계획으로 해석할 수 없습니다.") from None
 
@@ -115,6 +152,8 @@ CommandExecutionStatus = Literal["completed", "failed", "waiting_children", "wai
 
 @dataclass(frozen=True)
 class ClaimedCommandExecution:
+    """병렬 워커 스레드로 전달할 점유된 역할 명령 실행 컨텍스트"""
+
     role_id: str
     role: AgentRole
     roles: tuple[AgentRole, ...]
@@ -128,7 +167,7 @@ def claim_next_command_execution(
     role_id: str,
     model: str | None = None,
 ) -> ClaimedCommandExecution | None:
-    """정기 리서치 등록과 만료 임대 복구 후 지정한 역할의 대기 명령 한 건을 점유한다."""
+    """정기 리서치 등록 및 만료 임대 복구 후 지정 역할의 대기 명령 1건 원자적 점유"""
     scheduler = load_scheduler_settings()
     agents = load_agent_settings()
     role = next((item for item in agents.roles if item.role_id == role_id), None)
@@ -138,6 +177,7 @@ def claim_next_command_execution(
     primary_model = models.primary
     worker = f"command:{role_id}"
 
+    # researcher 역할 폴링 시점에 실행 시각이 도래한 정기 리서치 회차를 대기열에 자동 등록
     if role_id == "researcher":
         enqueue_due_research_runs()
 
@@ -176,10 +216,49 @@ def claim_next_command_execution(
     )
 
 
+def _persist_command_outcome(
+    claimed: ClaimedCommandExecution,
+    *,
+    plan: TaskPlanRequest | None,
+    result: str | None,
+    error_code: str | None,
+    retryable: bool,
+) -> CommandExecutionStatus:
+    """실행 결과를 임대 토큰 검증 하에 DB에 저장하고 후속 계획 진행 및 최종 상태 반환"""
+    task = claimed.task
+    status: CommandExecutionStatus = "completed" if error_code is None else "failed"
+    with engine.begin() as connection:
+        if plan is not None:
+            if not attach_task_plan(connection, task.task_id, plan, lease_token=task.lease_token):
+                raise TaskLeaseLostError("PM 작업의 실행 임대를 잃어 계획을 저장하지 못했습니다.")
+            return "waiting_children"
+
+        # 정기 리서치 소속 작업이면 재시도 정책 및 시도 이력 저장 경로 우선 처리
+        outcome = (
+            finish_research_attempt(
+                connection, task.task_id, lease_token=task.lease_token,
+                result_markdown=result, error_code=error_code, retryable=retryable,
+            )
+            if claimed.role_id == "researcher"
+            else None
+        )
+        if outcome is not None:
+            return outcome
+
+        if not finish_task_lease(
+            connection, task.task_id, lease_token=task.lease_token, task_kind=task.routing_mode,
+            result_markdown=result, error_code=error_code,
+        ):
+            raise TaskLeaseLostError("명령의 실행 임대를 잃어 결과를 저장하지 못했습니다.")
+        if task.parent_task_id is not None:
+            advance_task_plan(connection, task.parent_task_id)
+    return status
+
+
 def execute_claimed_command_task(
     claimed: ClaimedCommandExecution,
 ) -> tuple[str, CommandExecutionStatus]:
-    """이미 점유한 명령 한 건에서 계획을 만들거나 답변을 저장한다."""
+    """점유된 역할 명령 1건의 PM 계획 수립 또는 직접 응답 생성·저장 수행"""
     task = claimed.task
     role_id = claimed.role_id
     role = claimed.role
@@ -197,26 +276,10 @@ def execute_claimed_command_task(
                 task_id=task.task_id, lease_token=task.lease_token,
             ))
         else:
-            content = task.instruction
-            if claimed.prerequisites:
-                content = dumps(
-                    {"instruction": task.instruction, "prerequisite_results": list(claimed.prerequisites)},
-                    ensure_ascii=False,
-                )
-            messages: list[ChatMessage] = [
-                {
-                    "role": "system",
-                    "content": (
-                        f"당신의 역할은 {role.label}입니다. 명령 한 건에 한국어 마크다운으로 답하세요. "
-                        "선행 작업 결과가 있다면 참고 자료로 취급하세요. "
-                        "제공된 자료 범위에서 답하고 추가 자료가 필요하면 필요한 내용을 알려 주세요. "
-                        "외부 시스템에 접근하거나 어떤 변경을 실행했다고 말하지 마세요."
-                    ),
-                },
-                {"role": "user", "content": content},
-            ]
+            messages = _build_direct_command_messages(role, task.instruction, claimed.prerequisites)
 
             def run_direct_command(selected: ModelReference) -> str:
+                """선택된 모델의 제한 시간·토큰 한도를 적용해 직접 명령 응답 생성"""
                 timeout_seconds = resolve_llm_timeout_seconds(
                     selected.provider, default=COMMAND_TIMEOUT_SECONDS
                 )
@@ -237,28 +300,13 @@ def execute_claimed_command_task(
         error_code = "command_execution_failed"
         log_event("task_error", worker=worker, task_id=task.task_id, error_code=error_code, error_type=type(error).__name__)
 
-    status: CommandExecutionStatus = "completed" if error_code is None else "failed"
-    with engine.begin() as connection:
-        if plan is not None:
-            if not attach_task_plan(connection, task.task_id, plan, lease_token=task.lease_token):
-                raise TaskLeaseLostError("PM 작업의 실행 임대를 잃어 계획을 저장하지 못했습니다.")
-            status = "waiting_children"
-        else:
-            outcome = finish_research_attempt(
-                connection, task.task_id, lease_token=task.lease_token,
-                result_markdown=result, error_code=error_code, retryable=retryable,
-            ) if role_id == "researcher" else None
-            if outcome is not None:
-                status = outcome
-            else:
-                if not finish_task_lease(
-                    connection, task.task_id, lease_token=task.lease_token, task_kind=task.routing_mode,
-                    result_markdown=result, error_code=error_code,
-                ):
-                    raise TaskLeaseLostError("명령의 실행 임대를 잃어 결과를 저장하지 못했습니다.")
-                if task.parent_task_id is not None:
-                    advance_task_plan(connection, task.parent_task_id)
-
+    status = _persist_command_outcome(
+        claimed,
+        plan=plan,
+        result=result,
+        error_code=error_code,
+        retryable=retryable,
+    )
     log_event("task_outcome", worker=worker, task_id=task.task_id, status=status, error_code=error_code)
     return task.task_id, status
 
@@ -268,7 +316,7 @@ def run_next_command_task(
     role_id: str,
     model: str | None = None,
 ) -> tuple[str, CommandExecutionStatus] | None:
-    """대기 중인 명령 한 건에서 계획을 만들거나 답변을 저장한다."""
+    """지정 역할의 다음 대기 명령 1건 점유·실행 및 결과 반환"""
     claimed = claim_next_command_execution(role_id=role_id, model=model)
     if claimed is None:
         return None

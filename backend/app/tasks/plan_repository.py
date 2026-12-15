@@ -1,3 +1,5 @@
+"""PM 하위 작업 계획 DAG 검증·등록·선행 의존성 전파 및 부모 완료 집계 저장소 모듈"""
+
 from graphlib import CycleError, TopologicalSorter
 from uuid import UUID
 
@@ -12,6 +14,8 @@ from app.tasks.task_repository import insert_command_task
 
 
 class TaskPlanStep(BaseModel):
+    """PM 계획의 단일 하위 단계 정의 스키마"""
+
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     step_key: str = Field(min_length=1, description="이 계획 안에서 단계에 붙이는 고유 이름")
@@ -21,13 +25,15 @@ class TaskPlanStep(BaseModel):
 
 
 class TaskPlanRequest(BaseModel):
+    """PM 하위 작업 계획 등록 요청 및 DAG 무결성 검증 스키마"""
+
     model_config = ConfigDict(extra="forbid")
 
     steps: list[TaskPlanStep] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_dependencies(self) -> "TaskPlanRequest":
-        """단계 키와 선행 관계가 순환 없는 하나의 계획을 구성하는지 확인한다."""
+        """단계 키 유일성·존재 여부 및 순환 없는 DAG 선행 관계 검증"""
         dependencies = {step.step_key: step.depends_on for step in self.steps}
         if len(dependencies) != len(self.steps):
             raise ValueError("계획에서 같은 단계 이름을 두 번 사용할 수 없습니다.")
@@ -48,6 +54,8 @@ class TaskPlanRequest(BaseModel):
 
 
 class PlannedTask(BaseModel):
+    """저장된 PM 계획 하위 작업 응답 스키마"""
+
     task_id: UUID
     role_id: str
     instruction: str
@@ -56,6 +64,7 @@ class PlannedTask(BaseModel):
 
 
 def _read_plan(connection: Connection, parent_task_id: str) -> list[PlannedTask]:
+    """부모 PM 작업 소속 하위 단계와 선행 작업 ID 목록 조회"""
     rows = connection.execute(
         text("""
             SELECT child.task_id, child.status, command.role_id, command.instruction,
@@ -86,7 +95,7 @@ def _read_plan(connection: Connection, parent_task_id: str) -> list[PlannedTask]
 
 
 def read_task_plan(parent_task_id: str) -> list[PlannedTask] | None:
-    """PM 작업의 하위 작업과 선행 관계를 조회한다."""
+    """`orchestrated` PM 부모 작업 확인 및 하위 작업·선행 관계 목록 조회"""
     with engine.connect() as connection:
         parent = connection.execute(
             text("""
@@ -101,7 +110,7 @@ def read_task_plan(parent_task_id: str) -> list[PlannedTask] | None:
 
 
 def save_task_plan(parent_task_id: str, plan: TaskPlanRequest) -> list[PlannedTask] | None:
-    """대기 중인 PM 작업의 계획을 한 번만 적용하고 초기 상태를 함께 기록한다."""
+    """대기 중인 PM 작업에 수동 계획을 1회 등록하고 생성된 하위 작업 목록 반환"""
     with engine.begin() as connection:
         if not attach_task_plan(connection, parent_task_id, plan):
             return None
@@ -115,8 +124,9 @@ def attach_task_plan(
     *,
     lease_token: str | None = None,
 ) -> bool:
-    """수동 등록이나 유효한 PM 임대에서 계획을 저장하고 부모의 슬롯을 반환한다."""
+    """수동 등록 또는 유효 PM 임대 트랜잭션에서 하위 작업·의존성 생성 및 부모 슬롯 반환"""
     previous_status = "queued" if lease_token is None else "running"
+    # NOT EXISTS(하위 작업) 조건으로 동일 PM 부모에 대한 중복 계획 부착 차단
     parent = connection.execute(
         text("""
             UPDATE tasks
@@ -177,15 +187,9 @@ def attach_task_plan(
     return True
 
 
-def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
-    """하위 작업 결과가 저장된 트랜잭션에서 후속 단계와 부모 상태를 갱신한다."""
-    params = {"parent_task_id": parent_task_id}
-    parent_status = connection.execute(
-        text("SELECT status FROM tasks WHERE task_id = :parent_task_id"), params
-    ).scalar()
-    if parent_status != "waiting_children":
-        return
-
+def _block_failed_dependents(connection: Connection, parent_task_id: str) -> None:
+    """실패·차단·취소된 선행 단계에 연쇄 의존하는 후속 하위 작업들을 차단(`blocked`) 전환"""
+    # WITH RECURSIVE CTE로 다단계 후속 의존 그래프 전체에 prerequisite_failed 전파
     blocked_ids = connection.execute(
         text("""
             WITH RECURSIVE blocked(task_id) AS (
@@ -203,11 +207,14 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
             WHERE status = 'waiting_dependencies' AND task_id IN (SELECT task_id FROM blocked)
             RETURNING task_id
         """),
-        params,
+        {"parent_task_id": parent_task_id},
     ).scalars().all()
     for task_id in blocked_ids:
         record_task_status_change(connection, task_id, "waiting_dependencies", "blocked")
 
+
+def _enqueue_ready_steps(connection: Connection, parent_task_id: str) -> None:
+    """모든 선행 단계가 완료(`completed`)된 의존 대기 하위 작업을 실행 대기열(`queued`)로 전환"""
     ready_ids = connection.execute(
         text("""
             UPDATE tasks
@@ -221,11 +228,14 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
                 )
             RETURNING task_id
         """),
-        params,
+        {"parent_task_id": parent_task_id},
     ).scalars().all()
     for task_id in ready_ids:
         record_task_status_change(connection, task_id, "waiting_dependencies", "queued")
 
+
+def _finalize_parent_if_complete(connection: Connection, parent_task_id: str) -> None:
+    """모든 하위 작업 종료 시 단계별 결과를 취합해 부모 PM 작업 완료 또는 실패 확정"""
     children = connection.execute(
         text("""
             SELECT child.status, child.result_markdown, child.error_code, command.role_id
@@ -234,7 +244,7 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
             WHERE child.parent_task_id = :parent_task_id
             ORDER BY child.rowid
         """),
-        params,
+        {"parent_task_id": parent_task_id},
     ).mappings().all()
     if not children or any(
         child["status"] not in {"completed", "failed", "blocked", "cancelled"} for child in children
@@ -242,10 +252,11 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
         return
 
     status = "completed" if all(child["status"] == "completed" for child in children) else "failed"
-    sections = []
-    for number, child in enumerate(children, start=1):
-        body = child["result_markdown"] or child["error_code"] or child["status"]
-        sections.append(f"## {number}. {child['role_id']} · {child['status']}\n\n{body}")
+    sections = [
+        f"## {number}. {child['role_id']} · {child['status']}\n\n"
+        f"{child['result_markdown'] or child['error_code'] or child['status']}"
+        for number, child in enumerate(children, start=1)
+    ]
 
     connection.execute(
         text("""
@@ -254,7 +265,7 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
             WHERE task_id = :parent_task_id AND status = 'waiting_children'
         """),
         {
-            **params,
+            "parent_task_id": parent_task_id,
             "status": status,
             "result_markdown": "\n\n".join(sections),
             "error_code": "pm_step_failed" if status == "failed" else None,
@@ -262,3 +273,17 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
     )
     expire_task_grants(connection, parent_task_id)
     record_task_status_change(connection, parent_task_id, "waiting_children", status)
+
+
+def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
+    """하위 작업 종료 트랜잭션 내에서 연쇄 차단·준비 단계 활성화·부모 완료 집계 순차 실행"""
+    parent_status = connection.execute(
+        text("SELECT status FROM tasks WHERE task_id = :parent_task_id"),
+        {"parent_task_id": parent_task_id},
+    ).scalar()
+    if parent_status != "waiting_children":
+        return
+
+    _block_failed_dependents(connection, parent_task_id)
+    _enqueue_ready_steps(connection, parent_task_id)
+    _finalize_parent_if_complete(connection, parent_task_id)

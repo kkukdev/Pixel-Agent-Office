@@ -1,3 +1,5 @@
+"""역할 명령 작업 점유·만료 임대 복구·선행 단계 결과 조회 저장소 모듈"""
+
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -12,6 +14,8 @@ from app.tasks.task_repository import CommandRoutingMode
 
 @dataclass(frozen=True)
 class ClaimedCommandTask:
+    """실행 임대를 획득한 역할 명령 작업 스냅샷"""
+
     task_id: str
     lease_token: str
     instruction: str
@@ -29,8 +33,9 @@ def claim_next_command_task(
     max_model_parallel_runs: int | None,
     seat_role: AgentRole | None = None,
 ) -> ClaimedCommandTask | None:
-    """지정한 역할의 실행 가능한 명령을 공통 실행 한도 안에서 한 건 점유한다."""
+    """지정 역할의 실행 가능 명령을 전역·역할·모델 한도 및 빈 좌석 조건 하에 1건 점유"""
     lease_token = str(uuid4())
+    # MATERIALIZED CTE로 빈 좌석과 실행 가능 1순위 후보(선행 완료·재시도 시각 도래)를 고정해 단일 UPDATE로 원자적 점유
     row = connection.execute(
         text(f"""
             WITH free_seat AS MATERIALIZED ({AVAILABLE_LEASE_SEAT}),
@@ -107,7 +112,7 @@ def requeue_expired_command_tasks(
     *,
     recovered_task_ids: list[str] | None = None,
 ) -> None:
-    """지정한 역할의 만료된 명령을 대기열로 되돌린다."""
+    """지정 역할의 임대 만료 명령 작업을 대기열(`queued`)로 복구 및 상태 이력 기록"""
     task_ids = connection.execute(
         text("""
             UPDATE tasks
@@ -133,7 +138,7 @@ def requeue_expired_command_tasks(
 
 
 def read_prerequisite_results(connection: Connection, task_id: str) -> list[str]:
-    """완료된 선행 단계의 결과를 후속 작업에 전달할 순서대로 읽는다."""
+    """완료된 선행 단계들의 결과 마크다운을 등록 순서(`rowid`)대로 조회"""
     return list(connection.execute(
         text("""
             SELECT prerequisite.result_markdown

@@ -1,3 +1,5 @@
+"""역할 명령 대기열 단건·병렬 상시 처리 CLI 워커 모듈"""
+
 import argparse
 import sys
 from functools import partial
@@ -18,7 +20,7 @@ from app.tasks.worker_loop import watch_parallel_tasks
 
 
 def main() -> int:
-    """지정한 역할의 명령을 한 번 또는 계속 실행한다."""
+    """역할 명령 워커 CLI 인자 파싱 및 단건 또는 병렬 감시 실행"""
     parser = argparse.ArgumentParser(description="대기 중인 역할 명령 실행")
     parser.add_argument("--role", required=True, help="실행할 역할 ID (예: researcher)")
     parser.add_argument("--model", help="역할 설정 대신 사용할 NVIDIA 모델 ID")

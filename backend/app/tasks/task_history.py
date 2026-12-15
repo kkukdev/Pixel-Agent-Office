@@ -1,3 +1,5 @@
+"""작업 상태 전이 이력 기록 헬퍼 모듈"""
+
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
@@ -8,7 +10,7 @@ def record_task_status_change(
     previous_status: str,
     status: str,
 ) -> None:
-    """작업 상태를 바꾼 트랜잭션에 상태 변경 이력을 기록한다."""
+    """작업 상태를 변경한 동일 트랜잭션에 상태 전이 이력 행 삽입"""
     connection.execute(
         text("""
             INSERT INTO task_status_history (task_id, previous_status, status)

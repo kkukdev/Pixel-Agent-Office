@@ -1,3 +1,5 @@
+"""민감 정보 비노출 원칙을 따르는 JSON 구조화 운영 로그 모듈"""
+
 import logging
 import sys
 from collections.abc import Generator
@@ -15,7 +17,7 @@ worker_run_id: ContextVar[str | None] = ContextVar("worker_run_id", default=None
 
 
 def configure_worker_logging() -> None:
-    """콘솔의 한 줄을 JSON 이벤트 하나로 출력한다."""
+    """워커 표준 출력에 한 줄당 하나의 JSON 이벤트를 출력하도록 로거 초기화"""
     logger.handlers[:] = [logging.StreamHandler(sys.stdout)]
     logger.setLevel(logging.INFO)
     logger.disabled = False
@@ -36,7 +38,23 @@ def log_event(
     http_status: int | None = None,
     elapsed_ms: int | None = None,
 ) -> None:
-    """식별자와 상태만 기록하고 요청 본문·헤더·예외 문자열은 받지 않는다."""
+    """식별자·상태·오류 코드만 포함한 구조화 JSON 이벤트 기록
+
+    요청 본문·헤더·자격 증명·예외 원문은 매개변수로 받지 않음
+
+    Args:
+        event: 기록할 이벤트 이름
+        worker: 워커 식별자
+        task_id: 관련 작업 ID
+        status: 작업 또는 처리 상태
+        error_code: 내부 오류 코드
+        publication_error: PR 리뷰 게시 오류 코드
+        service: 외부 연동 서비스 이름
+        operation: 외부 연동 세부 작업명
+        error_type: 예외 클래스명
+        http_status: 외부 응답 HTTP 상태 코드
+        elapsed_ms: 소요 시간(밀리초)
+    """
     if not logger.isEnabledFor(logging.INFO):
         return
 
@@ -62,7 +80,19 @@ def log_event(
 
 @contextmanager
 def trace_external_request(task_id: str, service: str, operation: str) -> Generator[None]:
-    """작업에 연결된 외부 호출의 결과와 경과 시간을 기록한다."""
+    """작업에 연결된 외부 API 호출의 시작·완료·실패와 경과 시간 추적
+
+    Args:
+        task_id: 외부 호출을 수행하는 작업 ID
+        service: 호출 대상 외부 서비스명
+        operation: 수행하는 세부 작업 이름
+
+    Yields:
+        외부 호출 실행 컨텍스트
+
+    Raises:
+        Exception: 내부 블록에서 발생한 원본 예외를 로깅 후 그대로 재발생
+    """
     started_at = monotonic()
     log_event("external_request_started", task_id=task_id, service=service, operation=operation)
     try:

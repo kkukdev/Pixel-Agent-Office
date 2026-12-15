@@ -1,3 +1,5 @@
+"""정기 리서치 회차 도래 시각 계산 및 Researcher 작업 멱등 등록 스케줄러 모듈"""
+
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, timezone
 
@@ -10,23 +12,26 @@ from app.tasks.task_repository import insert_command_task
 
 @dataclass(frozen=True)
 class ResearchOccurrence:
+    """특정 현지 날짜에 해당하는 정기 리서치 회차의 시작·전달 목표 시각"""
+
     local_date: date
     start: datetime
     delivery_due: datetime | None
 
 
 def _due_occurrence(schedule: ResearchSchedule, now: datetime) -> ResearchOccurrence | None:
-    """현재 시각 이전의 가장 최근 회차가 복구 가능하면 그 회차를 반환한다."""
+    """현재 시각 이전 가장 최근 회차의 복구 가능 여부 판별 및 해당 회차 정보 반환"""
     offset = timezone(timedelta(minutes=schedule.utc_offset_minutes))
     lead = timedelta(minutes=schedule.lead_minutes or 0)
     local_now = now.astimezone(offset)
-    # 자정 전 사전 시작도 전달 목표일의 회차로 기록한다.
+    # 자정 직전 사전 시작도 전달 목표일의 회차 날짜로 귀속
     local_target = datetime.combine((local_now + lead).date(), time.fromisoformat(schedule.local_time), offset)
     if local_target - lead > local_now:
         local_target -= timedelta(days=1)
 
     start = (local_target - lead).astimezone(UTC)
     recovery_window = timedelta(minutes=max(1, schedule.recovery_window_minutes))
+    # 예약 생성 시각 이전 회차이거나 복구 허용 창을 초과한 회차는 생성 제외
     if start < schedule.created_at or now - start >= recovery_window:
         return None
 
@@ -38,7 +43,7 @@ def _due_occurrence(schedule: ResearchSchedule, now: datetime) -> ResearchOccurr
 
 
 def enqueue_due_research_runs(now: datetime | None = None) -> int:
-    """기한이 된 회차와 Researcher 작업을 같은 트랜잭션에 저장한다."""
+    """실행 기한이 도래한 정기 리서치 회차와 Researcher 작업을 단일 트랜잭션으로 멱등 등록"""
     if now is None:
         now = datetime.now(UTC)
     if now.utcoffset() is None:
@@ -56,7 +61,7 @@ def enqueue_due_research_runs(now: datetime | None = None) -> int:
     with engine.begin() as connection:
         for schedule, occurrence in due:
             key = {"schedule_id": str(schedule.schedule_id), "local_date": occurrence.local_date.isoformat()}
-            # 쓰기 시점에 일시 중지와 중복 등록을 다시 확인한다.
+            # 쓰기 시점에 예약 활성 상태와 동일·이후 날짜 중복 등록을 재검증해 다중 워커 경합 차단
             chosen = connection.execute(
                 text("""
                     INSERT INTO research_schedule_runs

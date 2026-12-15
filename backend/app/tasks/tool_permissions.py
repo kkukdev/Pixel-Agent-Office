@@ -1,3 +1,5 @@
+"""작업 권한 모드(A/B/C)별 리뷰 도구 허용 정책 검증 모듈"""
+
 from typing import Final, Literal
 
 
@@ -6,10 +8,10 @@ DEFAULT_PERMISSION_MODE: Final[PermissionMode] = "B"
 
 
 class ReviewToolPermissionError(RuntimeError):
-    """작업에 지정된 권한이나 저장소 범위에서 도구를 실행할 수 없다."""
+    """지정된 권한 모드 또는 단일 저장소 범위 위반 시 발생하는 예외"""
 
 
-# Developer 리뷰에 허용된 도구 행동과 각 행동을 사용할 수 있는 모드
+# Developer 리뷰에 허용된 도구 행동과 각 행동을 사용할 수 있는 권한 모드 매핑
 _REVIEW_ACTION_MODES: dict[str, tuple[PermissionMode, ...]] = {
     "github.read_pull_request_diff": ("A", "B", "C"),
     "github.read_pull_request_files": ("A", "B", "C"),
@@ -28,7 +30,17 @@ def require_review_tool_permission(
     target_repo_id: int,
     requested_repo_id: int,
 ) -> None:
-    """리뷰 도구 행동이 저장된 모드와 작업의 단일 저장소 범위에 맞는지 검사한다."""
+    """리뷰 도구 행동이 작업의 권한 모드 및 단일 저장소 범위에 부합하는지 검증
+
+    Args:
+        action: 실행하려는 도구 액션 식별자
+        permission_mode: 작업에 지정된 권한 모드(`A`, `B`, `C`)
+        target_repo_id: 작업에 허용된 단일 대상 저장소 ID
+        requested_repo_id: 도구 호출이 대상으로 삼은 저장소 ID
+
+    Raises:
+        ReviewToolPermissionError: 저장소 범위 이탈 또는 모드 미허용 시 발생
+    """
     if requested_repo_id != target_repo_id:
         raise ReviewToolPermissionError("작업에 지정된 저장소 범위를 벗어났습니다.")
 

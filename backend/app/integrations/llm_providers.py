@@ -1,3 +1,5 @@
+"""LLM 공급자 레지스트리 및 공통 호출·키 검증 진입점 모듈"""
+
 from contextlib import nullcontext
 
 from app.integrations.exaone import K_EXAONE_MODEL_ID, ExaoneProvider
@@ -15,7 +17,7 @@ PROBE_LLM_TIMEOUT_SECONDS = 120.0
 PROVIDER_LLM_TIMEOUT_SECONDS: dict[str, float] = {
     "exaone": 3600.0,
 }
-# EXAONE은 추론과 최종 답변에 같은 생성 토큰 한도를 사용한다.
+# EXAONE은 추론과 최종 답변에 동일한 생성 토큰 한도 사용
 PROVIDER_DEFAULT_MAX_TOKENS: dict[str, int] = {
     "exaone": 8192,
 }
@@ -29,10 +31,22 @@ LLM_PROVIDERS: dict[str, LLMProvider] = {
 
 
 def provider_has_key(provider_id: str) -> bool:
+    """지정 공급자의 API 키 설정 여부 반환"""
     return bool(read_provider_key(LLM_PROVIDERS[provider_id].api_key_env))
 
 
 def require_provider_key(provider_id: str) -> str:
+    """지정 공급자의 API 키 조회 및 미설정 시 오류 발생
+
+    Args:
+        provider_id: 공급자 식별자
+
+    Returns:
+        공백이 제거된 API 키 문자열
+
+    Raises:
+        LLMProviderError: API 키 미설정 시 configuration 오류 발생
+    """
     key_env = LLM_PROVIDERS[provider_id].api_key_env
     key = read_provider_key(key_env)
     if not key:
@@ -41,6 +55,7 @@ def require_provider_key(provider_id: str) -> str:
 
 
 def list_provider_models(provider_id: str) -> list[str]:
+    """저장된 키를 사용해 지정 공급자의 사용 가능한 모델 목록 조회"""
     return LLM_PROVIDERS[provider_id].list_models(api_key=require_provider_key(provider_id))
 
 
@@ -48,7 +63,7 @@ def resolve_llm_timeout_seconds(
     provider_id: str,
     default: float = DEFAULT_LLM_TIMEOUT_SECONDS,
 ) -> float:
-    """공급자 특성에 맞는 기본 텍스트 생성 제한 시간(초)을 반환한다."""
+    """공급자 특성에 맞는 기본 텍스트 생성 제한 시간(초) 반환"""
     return PROVIDER_LLM_TIMEOUT_SECONDS.get(provider_id, default)
 
 
@@ -58,17 +73,25 @@ def resolve_model_max_tokens(
     *,
     default: int,
 ) -> int:
-    """역할 모델에 지정된 max_tokens를 우선 적용하고, 미설정 시 공급자·작업 기본값을 반환한다."""
+    """역할 모델의 max_tokens 우선 적용 및 미설정 시 공급자·작업 기본값 반환"""
     if configured_max_tokens is not None:
         return configured_max_tokens
     return PROVIDER_DEFAULT_MAX_TOKENS.get(provider_id, default)
 
 
 def validate_provider_key(provider_id: str, api_key: str) -> None:
-    """저장하기 전에 새 키로 해당 공급자에 인증한다."""
+    """저장 전 새 API 키의 공급자 인증 유효성 확인
+
+    Args:
+        provider_id: 검증할 공급자 식별자
+        api_key: 검증할 API 키 원문
+
+    Raises:
+        LLMProviderError: 인증 실패·네트워크 오류 등 검증 불가 시 발생
+    """
     provider = LLM_PROVIDERS[provider_id]
     if provider_id == "exaone":
-        # EXAONE 모델 목록은 고정 값이라 실제 텍스트 요청으로 인증을 확인한다.
+        # EXAONE 모델 목록은 고정값이라 실제 텍스트 요청으로 인증 확인
         try:
             provider.complete_text(
                 K_EXAONE_MODEL_ID, [{"role": "user", "content": "Reply briefly with OK."}],
@@ -77,7 +100,7 @@ def validate_provider_key(provider_id: str, api_key: str) -> None:
                 options=provider.completion_options(K_EXAONE_MODEL_ID, direct=True),
             )
         except LLMProviderError as error:
-            # 공급자가 요청을 받아 생성을 시작했다면 키의 유효성은 확인됐다.
+            # 공급자가 요청을 수락해 생성을 시작한 상태면 키 유효성 확인 완료
             if error.code != "incomplete_response":
                 raise
     else:
@@ -94,6 +117,20 @@ def complete_model_text(
     direct: bool = False,
     task_id: str | None = None,
 ) -> str:
+    """공급자 레지스트리를 통해 텍스트 생성 요청 실행 및 외부 요청 추적
+
+    Args:
+        provider_id: 공급자 식별자
+        model_id: 호출할 모델 ID
+        messages: 대화 메시지 목록
+        max_tokens: 최대 생성 토큰 수
+        timeout_seconds: 요청 제한 시간(초), None이면 공급자 기본값 사용
+        direct: 추론 최소화 등 직접 응답 옵션 적용 여부
+        task_id: 외부 요청 운영 로그에 연결할 작업 ID
+
+    Returns:
+        모델이 반환한 최종 텍스트 문자열
+    """
     provider = LLM_PROVIDERS[provider_id]
     api_key = require_provider_key(provider_id)
     effective_timeout = (

@@ -1,3 +1,5 @@
+"""정기 리서치 회차 시도 이력 기록 및 지수 백오프 재시도 예약 저장소 모듈"""
+
 from typing import Literal
 
 from sqlalchemy import text
@@ -19,8 +21,16 @@ def finish_research_attempt(
     error_code: str | None,
     retryable: bool,
 ) -> Literal["completed", "failed", "waiting_retry"] | None:
-    """예약 회차의 결과를 기록하고 같은 작업을 재시도하거나 종료한다."""
+    """정기 리서치 회차 시도 횟수 증가, 지수 백오프 재시도 예약 또는 최종 종료 처리
+
+    Returns:
+        정기 리서치 소속 작업이면 전환된 상태, 일반 명령 작업이면 None
+
+    Raises:
+        TaskLeaseLostError: 저장 시점에 작업 임대가 만료·상실된 경우 발생
+    """
     lease = {"task_id": task_id, "lease_token": lease_token}
+    # 유효한 실행 임대가 있는 정기 리서치 작업에 한해 attempt_count를 원자적으로 증가
     run = connection.execute(
         text("""
             UPDATE research_schedule_runs
@@ -41,6 +51,7 @@ def finish_research_attempt(
     attempt_number = run["attempt_count"]
     retry_at = None
     if error_code is not None and retryable and attempt_number <= run["max_retries"]:
+        # 재시도 지연 시간은 INITIAL_RETRY_DELAY_SECONDS * 2^(attempt - 1) 지수 백오프 적용
         retry_at = run["finished_at"] + INITIAL_RETRY_DELAY_SECONDS * 2 ** (attempt_number - 1)
         updated = connection.execute(
             text("""
