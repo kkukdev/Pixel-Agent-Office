@@ -21,10 +21,16 @@ function PullRequestPicker({
   onPullChange: (value: string) => void
   isSubmitting: boolean
 }) {
-  const state = useApiList<PullRequest>(
-    `/api/projects/${encodeURIComponent(projectId)}/pulls`,
-  )
+  const pullsUrl = projectId ? `/api/projects/${encodeURIComponent(projectId)}/pulls` : null
+  const state = useApiList<PullRequest>(pullsUrl)
   const pulls = state.status === 'ready' ? state.items : []
+  const placeholder = !projectId
+    ? '먼저 프로젝트를 선택해 주세요'
+    : state.status === 'loading'
+      ? '열린 PR을 불러오는 중입니다…'
+      : state.status === 'ready' && pulls.length === 0
+        ? '열린 PR이 없습니다'
+        : 'PR을 선택해 주세요'
 
   return (
     <div>
@@ -34,9 +40,9 @@ function PullRequestPicker({
         name="pull_number"
         value={pullNumber}
         onChange={(event) => onPullChange(event.target.value)}
-        disabled={pulls.length === 0 || isSubmitting}
+        disabled={!projectId || pulls.length === 0 || isSubmitting}
       >
-        <option value="">PR을 선택해 주세요</option>
+        <option value="">{placeholder}</option>
         {pulls.map(({ number, title }) => (
           <option key={number} value={number}>{`#${number} ${title}`}</option>
         ))}
@@ -163,35 +169,28 @@ export function ReviewTargetPicker({
         )}
       </div>
 
-      {projectId && (
-        <PullRequestPicker
-          key={projectId}
-          projectId={projectId}
-          pullNumber={pullNumber}
-          onPullChange={changePull}
-          isSubmitting={isSubmitting}
-        />
-      )}
+      <PullRequestPicker
+        projectId={projectId}
+        pullNumber={pullNumber}
+        onPullChange={changePull}
+        isSubmitting={isSubmitting}
+      />
 
-      {pullNumber && (
-        <PermissionModeSelector
-          value={permissionMode}
-          onChange={setPermissionMode}
-          disabled={isSubmitting}
-        />
-      )}
+      <PermissionModeSelector
+        value={permissionMode}
+        onChange={setPermissionMode}
+        disabled={!projectId || !pullNumber || isSubmitting}
+      />
 
-      {projectId && (
-        <Button
-          variant="primary"
-          fullWidth
-          isLoading={isSubmitting}
-          disabled={!pullNumber}
-          onClick={() => void submitReview()}
-        >
-          {isSubmitting ? '등록 중…' : 'PR 리뷰 요청'}
-        </Button>
-      )}
+      <Button
+        variant="primary"
+        fullWidth
+        isLoading={isSubmitting}
+        disabled={!projectId || !pullNumber}
+        onClick={() => void submitReview()}
+      >
+        {isSubmitting ? '등록 중…' : 'PR 리뷰 요청'}
+      </Button>
 
       {lastRegistered && (
         <AlertBanner
