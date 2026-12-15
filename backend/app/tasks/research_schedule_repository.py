@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import bindparam, text
+from sqlalchemy.engine import Connection
 
 from app.database import engine
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
@@ -181,6 +182,69 @@ def list_enabled_research_schedules() -> list[tuple[ResearchSchedule, str | None
         ]
 
 
+def _fetch_schedule_runs(
+    connection: Connection,
+    schedule_id: str,
+    limit: int,
+    offset: int,
+) -> dict[str, ResearchScheduleRun]:
+    """예약에 속한 최근 회차와 전달 상태 계산 결과를 작업 ID 기준으로 조회한다."""
+    rows = connection.execute(
+        text("""
+            WITH recent_runs AS (
+                SELECT run.local_date, run.task_id, task.status, run.scheduled_start_at,
+                       run.delivery_due_at, run.enqueued_at, run.max_retries, run.next_retry_at
+                FROM research_schedule_runs AS run
+                JOIN tasks AS task ON task.task_id = run.task_id
+                WHERE run.schedule_id = :schedule_id
+                ORDER BY run.local_date DESC
+                LIMIT :limit OFFSET :offset
+            ),
+            runs_with_completion AS (
+                SELECT recent_runs.*,
+                       CASE WHEN status = 'completed' THEN (
+                           SELECT unixepoch(history.changed_at) FROM task_status_history AS history
+                           WHERE history.task_id = recent_runs.task_id AND history.status = 'completed'
+                           ORDER BY history.id DESC LIMIT 1
+                       ) END AS completed_at
+                FROM recent_runs
+            )
+            SELECT runs_with_completion.*,
+                   CASE
+                       WHEN delivery_due_at IS NULL THEN NULL
+                       WHEN completed_at <= delivery_due_at THEN 'on_time'
+                       WHEN completed_at > delivery_due_at THEN 'late'
+                       WHEN status = 'completed' THEN NULL
+                       WHEN status IN ('failed', 'blocked', 'cancelled') THEN 'undelivered'
+                       WHEN delivery_due_at < unixepoch() THEN 'overdue'
+                       ELSE 'pending'
+                   END AS delivery_status
+            FROM runs_with_completion
+            ORDER BY local_date DESC
+        """),
+        {"schedule_id": schedule_id, "limit": limit, "offset": offset},
+    ).mappings()
+    return {row["task_id"]: ResearchScheduleRun.model_validate(row) for row in rows}
+
+
+def _attach_run_attempts(
+    connection: Connection,
+    runs: dict[str, ResearchScheduleRun],
+) -> None:
+    """조회한 회차 목록에 재시도 이력을 시도 순서대로 연결한다."""
+    attempts = connection.execute(
+        text("""
+            SELECT task_id, attempt_number, finished_at, error_code, retry_at
+            FROM research_run_attempts
+            WHERE task_id IN :task_ids
+            ORDER BY task_id, attempt_number
+        """).bindparams(bindparam("task_ids", expanding=True)),
+        {"task_ids": tuple(runs)},
+    ).mappings()
+    for attempt in attempts:
+        runs[attempt["task_id"]].attempts.append(ResearchRunAttempt.model_validate(attempt))
+
+
 def list_research_schedule_runs(
     schedule_id: str, limit: int, offset: int,
 ) -> list[ResearchScheduleRun] | None:
@@ -193,54 +257,9 @@ def list_research_schedule_runs(
         if exists is None:
             return None
 
-        rows = connection.execute(
-            text("""
-                WITH recent_runs AS (
-                    SELECT run.local_date, run.task_id, task.status, run.scheduled_start_at,
-                           run.delivery_due_at, run.enqueued_at, run.max_retries, run.next_retry_at
-                    FROM research_schedule_runs AS run
-                    JOIN tasks AS task ON task.task_id = run.task_id
-                    WHERE run.schedule_id = :schedule_id
-                    ORDER BY run.local_date DESC
-                    LIMIT :limit OFFSET :offset
-                ),
-                runs_with_completion AS (
-                    SELECT recent_runs.*,
-                           CASE WHEN status = 'completed' THEN (
-                               SELECT unixepoch(history.changed_at) FROM task_status_history AS history
-                               WHERE history.task_id = recent_runs.task_id AND history.status = 'completed'
-                               ORDER BY history.id DESC LIMIT 1
-                           ) END AS completed_at
-                    FROM recent_runs
-                )
-                SELECT runs_with_completion.*,
-                       CASE
-                           WHEN delivery_due_at IS NULL THEN NULL
-                           WHEN completed_at <= delivery_due_at THEN 'on_time'
-                           WHEN completed_at > delivery_due_at THEN 'late'
-                           WHEN status = 'completed' THEN NULL
-                           WHEN status IN ('failed', 'blocked', 'cancelled') THEN 'undelivered'
-                           WHEN delivery_due_at < unixepoch() THEN 'overdue'
-                           ELSE 'pending'
-                       END AS delivery_status
-                FROM runs_with_completion
-                ORDER BY local_date DESC
-            """),
-            {"schedule_id": schedule_id, "limit": limit, "offset": offset},
-        ).mappings()
-        runs = {row["task_id"]: ResearchScheduleRun.model_validate(row) for row in rows}
+        runs = _fetch_schedule_runs(connection, schedule_id, limit, offset)
         if not runs:
             return []
 
-        attempts = connection.execute(
-            text("""
-                SELECT task_id, attempt_number, finished_at, error_code, retry_at
-                FROM research_run_attempts
-                WHERE task_id IN :task_ids
-                ORDER BY task_id, attempt_number
-            """).bindparams(bindparam("task_ids", expanding=True)),
-            {"task_ids": tuple(runs)},
-        ).mappings()
-        for attempt in attempts:
-            runs[attempt["task_id"]].attempts.append(ResearchRunAttempt.model_validate(attempt))
+        _attach_run_attempts(connection, runs)
         return list(runs.values())

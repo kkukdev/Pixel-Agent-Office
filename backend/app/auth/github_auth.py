@@ -1,11 +1,11 @@
-import os
 import logging
+import os
 from base64 import urlsafe_b64encode
+from dataclasses import dataclass, field
 from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
-from urllib.parse import urlencode
-from dataclasses import dataclass, field
 from time import monotonic
+from urllib.parse import urlencode
 
 import httpx2
 from fastapi import APIRouter, HTTPException, Request
@@ -15,8 +15,11 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 github_auth_router = APIRouter(prefix="/api/auth/github")
 
 CALLBACK_PATH = "/api/auth/github/callback"
+OAUTH_STATE_COOKIE = "github_oauth_state"
+OAUTH_VERIFIER_COOKIE = "github_oauth_verifier"
 SESSION_COOKIE = "office_github_session"
 SESSION_MAX_AGE = 3600
+GITHUB_API_VERSION = "2026-03-10"
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,10 @@ def _is_local_auth() -> bool:
     로컬 콜백 주소와 쿠키 옵션을 사용할지 확인
     """
     return os.getenv("GITHUB_AUTH_LOCAL_DEV") == "1"
+
+
+def _cookie_security_kwargs(local_dev: bool) -> dict[str, object]:
+    return {"httponly": True, "secure": not local_dev, "samesite": "lax"}
 
 
 def _load_oauth_config(local_dev: bool) -> tuple[str, str]:
@@ -53,8 +60,64 @@ def _load_oauth_config(local_dev: bool) -> tuple[str, str]:
     return client_id, redirect_uri
 
 
+def _exchange_code_and_fetch_user(
+    *,
+    client_id: str,
+    client_secret: str,
+    code: str,
+    redirect_uri: str,
+    verifier: str,
+) -> tuple[str, object]:
+    """OAuth 인가 코드를 액세스 토큰으로 교환하고 연결된 GitHub 사용자 정보를 조회한다."""
+    stage = "token_exchange"
+    try:
+        with httpx2.Client(timeout=10) as client:
+            token_response = client.post(
+                "https://github.com/login/oauth/access_token",
+                headers={"Accept": "application/json"},
+                data={
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "code": code,
+                    "redirect_uri": redirect_uri,
+                    "code_verifier": verifier,
+                },
+            )
+            token_response.raise_for_status()
+            token_data = token_response.json()
+            access_token = (
+                token_data.get("access_token") if isinstance(token_data, dict) else None
+            )
+            if not isinstance(access_token, str) or not access_token:
+                raise HTTPException(status_code=400, detail="GitHub 로그인을 다시 시작해 주세요.")
+
+            stage = "user_lookup"
+            user_response = client.get(
+                "https://api.github.com/user",
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {access_token}",
+                    "X-GitHub-Api-Version": GITHUB_API_VERSION,
+                },
+            )
+            user_response.raise_for_status()
+            return access_token, user_response.json()
+    except (httpx2.HTTPError, ValueError) as exc:
+        status = exc.response.status_code if isinstance(exc, httpx2.HTTPStatusError) else None
+        logging.getLogger("uvicorn.error").warning(
+            "GitHub 인증 실패 stage=%s error=%s status=%s",
+            stage,
+            type(exc).__name__,
+            status,
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="GitHub 인증 응답을 확인할 수 없습니다.",
+        ) from None
+
+
 @github_auth_router.get("/login", summary="GitHub 로그인 시작")
-def start_github_login(request: Request) -> RedirectResponse:
+def start_github_login() -> RedirectResponse:
     """
     콜백 검증에 필요한 값을 저장하고 GitHub 인증 화면으로 이동
     """
@@ -79,18 +142,17 @@ def start_github_login(request: Request) -> RedirectResponse:
         headers={"Cache-Control": "no-store"},
     )
 
+    cookie_options = _cookie_security_kwargs(local_dev)
     for name, value in (
-        ("github_oauth_state", state),
-        ("github_oauth_verifier", verifier),
+        (OAUTH_STATE_COOKIE, state),
+        (OAUTH_VERIFIER_COOKIE, verifier),
     ):
         response.set_cookie(
             name,
             value,
             max_age=600,
             path=CALLBACK_PATH,
-            httponly=True,
-            secure=not local_dev,
-            samesite="lax",
+            **cookie_options,  # type: ignore[arg-type]
         )
 
     return response
@@ -108,8 +170,8 @@ def github_callback(
     local_dev = _is_local_auth()
     client_id, redirect_uri = _load_oauth_config(local_dev)
 
-    expected_state = request.cookies.get("github_oauth_state", "")
-    verifier = request.cookies.get("github_oauth_verifier", "")
+    expected_state = request.cookies.get(OAUTH_STATE_COOKIE, "")
+    verifier = request.cookies.get(OAUTH_VERIFIER_COOKIE, "")
     if not code or not verifier or not state or not expected_state:
         raise HTTPException(status_code=400, detail="GitHub 로그인을 다시 시작해 주세요.")
 
@@ -121,55 +183,13 @@ def github_callback(
     if not client_secret or not admin_id.isascii() or not admin_id.isdecimal():
         raise HTTPException(status_code=503, detail="GitHub 관리자 인증 설정을 확인해 주세요.")
 
-    stage = "token_exchange"
-
-    try:
-        with httpx2.Client(timeout=10) as client:
-            token_response = client.post(
-                "https://github.com/login/oauth/access_token",
-                headers={"Accept": "application/json"},
-                data={
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                    "code": code,
-                    "redirect_uri": redirect_uri,
-                    "code_verifier": verifier,
-                },
-            )
-            token_response.raise_for_status()
-            token_data = token_response.json()
-            access_token = (
-                token_data.get("access_token") if isinstance(token_data, dict) else None
-            )
-            if not isinstance(access_token, str) or not access_token:
-                raise HTTPException(status_code=400, detail="GitHub 로그인을 다시 시작해 주세요.")
-
-            stage = "user_lookup"
-
-            user_response = client.get(
-                "https://api.github.com/user",
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "Authorization": f"Bearer {access_token}",
-                    "X-GitHub-Api-Version": "2026-03-10",
-                },
-            )
-            user_response.raise_for_status()
-            user = user_response.json()
-    except (httpx2.HTTPError, ValueError) as exc:
-        status = exc.response.status_code if isinstance(exc, httpx2.HTTPStatusError) else None
-
-        logging.getLogger("uvicorn.error").warning(
-            "GitHub 인증 실패 stage=%s error=%s status=%s",
-            stage,
-            type(exc).__name__,
-            status,
-        )
-
-        raise HTTPException(
-            status_code=502,
-            detail="GitHub 인증 응답을 확인할 수 없습니다.",
-        ) from None
+    access_token, user = _exchange_code_and_fetch_user(
+        client_id=client_id,
+        client_secret=client_secret,
+        code=code,
+        redirect_uri=redirect_uri,
+        verifier=verifier,
+    )
 
     if not isinstance(user, dict) or type(user.get("id")) is not int:
         raise HTTPException(status_code=502, detail="GitHub 사용자 ID를 확인할 수 없습니다.")
@@ -198,11 +218,9 @@ def github_callback(
         SESSION_COOKIE,
         session.session_id,
         max_age=SESSION_MAX_AGE,
-        httponly=True,
-        secure=not local_dev,
-        samesite="lax",
+        **_cookie_security_kwargs(local_dev),  # type: ignore[arg-type]
     )
-    for name in ("github_oauth_state", "github_oauth_verifier"):
+    for name in (OAUTH_STATE_COOKIE, OAUTH_VERIFIER_COOKIE):
         response.delete_cookie(name, path=CALLBACK_PATH)
 
     return response
@@ -265,9 +283,7 @@ def logout_github(request: Request) -> Response:
     response.delete_cookie(
         SESSION_COOKIE,
         path="/",
-        httponly=True,
-        secure=not local_dev,
-        samesite="lax",
+        **_cookie_security_kwargs(local_dev),  # type: ignore[arg-type]
     )
 
     return response

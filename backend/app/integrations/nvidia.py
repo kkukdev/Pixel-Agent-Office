@@ -1,6 +1,6 @@
 import httpx2
 
-from app.integrations.chat_completions import complete_chat_text
+from app.integrations.chat_completions import complete_chat_text, extract_data_model_ids
 from app.integrations.llm import ChatMessage, LLMProviderError
 
 
@@ -22,10 +22,7 @@ class NvidiaProvider:
             if response.status_code in {401, 403}:
                 raise LLMProviderError("authentication", "NVIDIA API 키 또는 접근 권한을 확인해 주세요.")
             response.raise_for_status()
-            models = response.json()["data"]
-            if not isinstance(models, list):
-                raise ValueError
-            return sorted({model["id"] for model in models if isinstance(model, dict) and isinstance(model.get("id"), str)})
+            return extract_data_model_ids(response.json())
         except (httpx2.HTTPError, ValueError, KeyError, TypeError):
             raise LLMProviderError("catalog_unavailable", "NVIDIA 모델 목록을 조회하지 못했습니다.") from None
 

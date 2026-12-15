@@ -2,11 +2,20 @@ import re
 
 import httpx2
 
+from app.integrations.chat_completions import post_provider_json
 from app.integrations.llm import ChatMessage, LLMProviderError
 
 
 MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
+_REFUSAL_FINISH_REASONS = frozenset({
+    "SAFETY",
+    "RECITATION",
+    "BLOCKLIST",
+    "PROHIBITED_CONTENT",
+    "SPII",
+    "MODEL_ARMOR",
+})
 
 
 def normalize_gemini_model_id(model_id: str) -> str:
@@ -29,6 +38,34 @@ def _check_status(status: int) -> None:
     if status == 404:
         raise LLMProviderError("invalid_request", "텍스트 생성을 지원하는 Gemini 모델 ID를 확인해 주세요.")
     raise LLMProviderError("upstream", f"Gemini API가 HTTP {status}를 반환했습니다.", retryable=500 <= status < 600)
+
+
+def _extract_response_text(data: object) -> str:
+    try:
+        if not isinstance(data, dict):
+            raise ValueError
+        if data.get("promptFeedback", {}).get("blockReason"):
+            raise LLMProviderError("refusal", "Gemini 모델이 요청에 대한 응답을 거절했습니다.")
+        candidate = data["candidates"][0]
+        finish_reason = candidate["finishReason"]
+        if finish_reason == "MAX_TOKENS":
+            raise LLMProviderError("incomplete_response", "Gemini 모델 응답이 토큰 한도에서 잘렸습니다.")
+        if finish_reason in _REFUSAL_FINISH_REASONS:
+            raise LLMProviderError("refusal", "Gemini 모델이 요청에 대한 응답을 거절했습니다.")
+        if finish_reason != "STOP":
+            raise LLMProviderError("incomplete_response", "Gemini 모델의 응답이 끝나기 전에 중단됐습니다.")
+        parts = candidate["content"]["parts"]
+        if not isinstance(parts, list):
+            raise ValueError
+        result = "".join(
+            part["text"] for part in parts
+            if isinstance(part, dict) and not part.get("thought") and isinstance(part.get("text"), str)
+        ).strip()
+    except (AttributeError, ValueError, KeyError, IndexError, TypeError):
+        raise LLMProviderError("invalid_response", "Gemini 응답 형식을 확인할 수 없습니다.") from None
+    if not result:
+        raise LLMProviderError("invalid_response", "Gemini 응답에 최종 텍스트가 없습니다.")
+    return result
 
 
 class GeminiProvider:
@@ -102,38 +139,16 @@ class GeminiProvider:
         if instructions:
             payload["systemInstruction"] = {"parts": instructions}
 
-        try:
-            response = httpx2.post(
-                f"{MODELS_URL}/{model_id}:generateContent", headers={"x-goog-api-key": api_key},
-                json=payload, timeout=timeout_seconds,
-            )
-        except httpx2.TimeoutException:
-            raise LLMProviderError("timeout", "Gemini API 응답 시간이 초과됐습니다.", retryable=True) from None
-        except httpx2.RequestError:
-            raise LLMProviderError("connection", "Gemini API에 연결할 수 없습니다.", retryable=True) from None
+        response = post_provider_json(
+            f"{MODELS_URL}/{model_id}:generateContent",
+            provider="Gemini",
+            headers={"x-goog-api-key": api_key},
+            payload=payload,
+            timeout_seconds=timeout_seconds,
+        )
         _check_status(response.status_code)
-
         try:
             data = response.json()
-            if data.get("promptFeedback", {}).get("blockReason"):
-                raise LLMProviderError("refusal", "Gemini 모델이 요청에 대한 응답을 거절했습니다.")
-            candidate = data["candidates"][0]
-            finish_reason = candidate["finishReason"]
-            if finish_reason == "MAX_TOKENS":
-                raise LLMProviderError("incomplete_response", "Gemini 모델 응답이 토큰 한도에서 잘렸습니다.")
-            if finish_reason in {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "MODEL_ARMOR"}:
-                raise LLMProviderError("refusal", "Gemini 모델이 요청에 대한 응답을 거절했습니다.")
-            if finish_reason != "STOP":
-                raise LLMProviderError("incomplete_response", "Gemini 모델의 응답이 끝나기 전에 중단됐습니다.")
-            parts = candidate["content"]["parts"]
-            if not isinstance(parts, list):
-                raise ValueError
-            result = "".join(
-                part["text"] for part in parts
-                if isinstance(part, dict) and not part.get("thought") and isinstance(part.get("text"), str)
-            ).strip()
-        except (AttributeError, ValueError, KeyError, IndexError, TypeError):
+        except ValueError:
             raise LLMProviderError("invalid_response", "Gemini 응답 형식을 확인할 수 없습니다.") from None
-        if not result:
-            raise LLMProviderError("invalid_response", "Gemini 응답에 최종 텍스트가 없습니다.")
-        return result
+        return _extract_response_text(data)

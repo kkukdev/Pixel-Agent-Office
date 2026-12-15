@@ -177,15 +177,8 @@ def attach_task_plan(
     return True
 
 
-def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
-    """하위 작업 결과가 저장된 트랜잭션에서 후속 단계와 부모 상태를 갱신한다."""
-    params = {"parent_task_id": parent_task_id}
-    parent_status = connection.execute(
-        text("SELECT status FROM tasks WHERE task_id = :parent_task_id"), params
-    ).scalar()
-    if parent_status != "waiting_children":
-        return
-
+def _block_failed_dependents(connection: Connection, parent_task_id: str) -> None:
+    """실패·차단·취소된 선행 단계에 의존하는 후속 단계를 차단 상태로 전환한다."""
     blocked_ids = connection.execute(
         text("""
             WITH RECURSIVE blocked(task_id) AS (
@@ -203,11 +196,14 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
             WHERE status = 'waiting_dependencies' AND task_id IN (SELECT task_id FROM blocked)
             RETURNING task_id
         """),
-        params,
+        {"parent_task_id": parent_task_id},
     ).scalars().all()
     for task_id in blocked_ids:
         record_task_status_change(connection, task_id, "waiting_dependencies", "blocked")
 
+
+def _enqueue_ready_steps(connection: Connection, parent_task_id: str) -> None:
+    """선행 단계가 모두 완료된 대기 하위 작업을 실행 대기열로 전환한다."""
     ready_ids = connection.execute(
         text("""
             UPDATE tasks
@@ -221,11 +217,14 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
                 )
             RETURNING task_id
         """),
-        params,
+        {"parent_task_id": parent_task_id},
     ).scalars().all()
     for task_id in ready_ids:
         record_task_status_change(connection, task_id, "waiting_dependencies", "queued")
 
+
+def _finalize_parent_if_complete(connection: Connection, parent_task_id: str) -> None:
+    """모든 하위 작업이 종료됐으면 결과를 취합해 부모 PM 작업을 완료 또는 실패 처리한다."""
     children = connection.execute(
         text("""
             SELECT child.status, child.result_markdown, child.error_code, command.role_id
@@ -234,7 +233,7 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
             WHERE child.parent_task_id = :parent_task_id
             ORDER BY child.rowid
         """),
-        params,
+        {"parent_task_id": parent_task_id},
     ).mappings().all()
     if not children or any(
         child["status"] not in {"completed", "failed", "blocked", "cancelled"} for child in children
@@ -242,10 +241,11 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
         return
 
     status = "completed" if all(child["status"] == "completed" for child in children) else "failed"
-    sections = []
-    for number, child in enumerate(children, start=1):
-        body = child["result_markdown"] or child["error_code"] or child["status"]
-        sections.append(f"## {number}. {child['role_id']} · {child['status']}\n\n{body}")
+    sections = [
+        f"## {number}. {child['role_id']} · {child['status']}\n\n"
+        f"{child['result_markdown'] or child['error_code'] or child['status']}"
+        for number, child in enumerate(children, start=1)
+    ]
 
     connection.execute(
         text("""
@@ -254,7 +254,7 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
             WHERE task_id = :parent_task_id AND status = 'waiting_children'
         """),
         {
-            **params,
+            "parent_task_id": parent_task_id,
             "status": status,
             "result_markdown": "\n\n".join(sections),
             "error_code": "pm_step_failed" if status == "failed" else None,
@@ -262,3 +262,17 @@ def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
     )
     expire_task_grants(connection, parent_task_id)
     record_task_status_change(connection, parent_task_id, "waiting_children", status)
+
+
+def advance_task_plan(connection: Connection, parent_task_id: str) -> None:
+    """하위 작업 결과가 저장된 트랜잭션에서 후속 단계와 부모 상태를 갱신한다."""
+    parent_status = connection.execute(
+        text("SELECT status FROM tasks WHERE task_id = :parent_task_id"),
+        {"parent_task_id": parent_task_id},
+    ).scalar()
+    if parent_status != "waiting_children":
+        return
+
+    _block_failed_dependents(connection, parent_task_id)
+    _enqueue_ready_steps(connection, parent_task_id)
+    _finalize_parent_if_complete(connection, parent_task_id)
