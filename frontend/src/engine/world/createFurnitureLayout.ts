@@ -10,7 +10,61 @@ export interface OfficePcTextures {
 }
 
 
-// 오피스에 배치할 15석 업무 가구와 회의 테이블 레이아웃 생성 (576 x 448 컴팩트 맵 기준)
+function createMeetingTableArea(
+    deskSide: Texture,
+    meetingChairFront: Texture,
+    meetingChairSide: Texture,
+) {
+    const meetingArea = new Container()
+    meetingArea.position.set(464, 72)
+
+    const halfTableWidth = 24
+    const segmentHeight = 56
+    const segmentPitch = 40
+    const tableWidth = halfTableWidth * 2
+
+    const headChair = new Sprite(meetingChairFront)
+    headChair.position.set((tableWidth - headChair.width) / 2, -6)
+    meetingArea.addChild(headChair)
+
+    for (let rowIndex = 0; rowIndex < 2; rowIndex++) {
+        const rowY = rowIndex * segmentPitch
+
+        const leftDesk = new Sprite(deskSide)
+        leftDesk.width = halfTableWidth
+        leftDesk.height = segmentHeight
+        leftDesk.position.set(0, rowY)
+
+        const rightDesk = new Sprite(deskSide)
+        rightDesk.width = halfTableWidth
+        rightDesk.height = segmentHeight
+        rightDesk.scale.x *= -1
+        rightDesk.position.set(tableWidth, rowY)
+
+        meetingArea.addChild(leftDesk, rightDesk)
+
+        for (const offsetY of [16, 36]) {
+            const y = rowY + offsetY
+
+            const leftChair = new Sprite(meetingChairSide)
+            leftChair.position.set(-14, y)
+
+            const rightChair = new Sprite(meetingChairSide)
+            rightChair.scale.x = -1
+            rightChair.position.set(tableWidth + 14, y)
+
+            meetingArea.addChild(leftChair, rightChair)
+        }
+    }
+
+    return {
+        container: meetingArea,
+        bounds: new Rectangle(456, 76, tableWidth + 16, 94),
+    }
+}
+
+
+// 오피스에 배치할 15석 업무 가구와 회의 테이블 레이아웃 생성(576 x 448 컴팩트 맵 기준)
 export async function createFurnitureLayout() {
     const base = `${import.meta.env.BASE_URL}assets/`
 
@@ -265,52 +319,11 @@ export async function createFurnitureLayout() {
     }
 
     // --------------------------------------------------------------------------
-    // 3. 회의실 테이블 및 의자 (x: 416..560, y: 28..232)
+    // 3. 회의실 테이블 및 의자(x: 416..560, y: 28..232)
     // --------------------------------------------------------------------------
-    const meetingArea = new Container()
-    meetingArea.position.set(464, 72)
+    const meetingArea = createMeetingTableArea(deskSide, meetingChairFront, meetingChairSide)
+    deskBounds.push(meetingArea.bounds)
 
-    const halfTableWidth = 24
-    const segmentHeight = 56
-    const segmentPitch = 40
-    const tableWidth = halfTableWidth * 2
-
-    const headChair = new Sprite(meetingChairFront)
-    headChair.position.set((tableWidth - headChair.width) / 2, -6)
-    meetingArea.addChild(headChair)
-
-    for (let rowIndex = 0; rowIndex < 2; rowIndex++) {
-        const rowY = rowIndex * segmentPitch
-
-        const leftDesk = new Sprite(deskSide)
-        leftDesk.width = halfTableWidth
-        leftDesk.height = segmentHeight
-        leftDesk.position.set(0, rowY)
-
-        const rightDesk = new Sprite(deskSide)
-        rightDesk.width = halfTableWidth
-        rightDesk.height = segmentHeight
-        rightDesk.scale.x *= -1
-        rightDesk.position.set(tableWidth, rowY)
-
-        meetingArea.addChild(leftDesk, rightDesk)
-
-        for (const offsetY of [16, 36]) {
-            const y = rowY + offsetY
-
-            const leftChair = new Sprite(meetingChairSide)
-            leftChair.position.set(-14, y)
-
-            const rightChair = new Sprite(meetingChairSide)
-            rightChair.scale.x = -1
-            rightChair.position.set(tableWidth + 14, y)
-
-            meetingArea.addChild(leftChair, rightChair)
-        }
-    }
-
-    deskBounds.push(new Rectangle(456, 76, tableWidth + 16, 94))
-
-    furniture.addChild(centralOffice, projectWorkstations, meetingArea)
+    furniture.addChild(centralOffice, projectWorkstations, meetingArea.container)
     return { container: furniture, seats, deskBounds, pcTextures }
 }
