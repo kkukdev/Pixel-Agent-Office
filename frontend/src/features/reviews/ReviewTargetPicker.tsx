@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import { getErrorMessage, requestJson } from '../../shared/api/apiClient'
 import { useApiList } from '../../shared/api/useApiList'
+import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { AlertBanner, Button } from '../../shared/ui'
 import { PermissionModeSelector, type PermissionMode } from '../tasks/PermissionModeSelector'
 import './ReviewTargetPicker.css'
@@ -132,8 +133,25 @@ export function ReviewTargetPicker({
             setLastRegistered({ taskId: result.task_id, projectId, pullNumber: number })
             setPullNumber('')
             setPermissionMode('B')
+            logClientEvent('review_request_submitted', {
+                area: 'reviews',
+                projectId,
+                pullNumber: number,
+                taskId: result.task_id,
+                status: 'queued',
+            })
             onReviewRegistered(result.task_id)
         } catch (error) {
+            logClientEvent(
+                'review_request_failed',
+                {
+                    area: 'reviews',
+                    projectId,
+                    pullNumber: number,
+                    errorCode: classifyClientError(error),
+                },
+                'warn',
+            )
             setSubmitError(getErrorMessage(error, '리뷰 요청을 등록하지 못했습니다.'))
         } finally {
             setIsSubmitting(false)

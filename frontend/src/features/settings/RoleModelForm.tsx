@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { getErrorMessage, requestVoid } from '../../shared/api/apiClient'
+import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { AlertBanner, Badge, Button } from '../../shared/ui'
 import {
     MODEL_SETTINGS_PATH,
@@ -82,6 +83,7 @@ export function RoleModelForm({
         setTestingSlot(slot)
         onSaving(true)
         setTestFeedback(null)
+        const startedAt = performance.now()
         try {
             const payload = parsedMaxTokens.value !== null
                 ? { model_id: modelId, max_tokens: parsedMaxTokens.value }
@@ -92,6 +94,15 @@ export function RoleModelForm({
                 jsonBody: payload,
                 fallbackMessage: '모델 ID를 확인해 주세요.',
             })
+            logClientEvent('role_model_tested', {
+                area: 'settings',
+                action: slot,
+                roleId: role.role_id,
+                provider: model.provider,
+                modelId,
+                status: 'ok',
+                elapsedMs: Math.round(performance.now() - startedAt),
+            })
             const tokenNote = parsedMaxTokens.value !== null
                 ? ` · max_tokens ${parsedMaxTokens.value.toLocaleString()}`
                 : ''
@@ -101,6 +112,19 @@ export function RoleModelForm({
                 text: `${slot === 'primary' ? '주 모델' : '예비 모델'} (${modelId}${tokenNote}) · 텍스트 응답 정상 확인`,
             })
         } catch (error) {
+            logClientEvent(
+                'role_model_test_failed',
+                {
+                    area: 'settings',
+                    action: slot,
+                    roleId: role.role_id,
+                    provider: model.provider,
+                    modelId,
+                    elapsedMs: Math.round(performance.now() - startedAt),
+                    errorCode: classifyClientError(error),
+                },
+                'warn',
+            )
             setTestFeedback({
                 slot,
                 error: true,
@@ -140,9 +164,27 @@ export function RoleModelForm({
             setFallback(models.fallback)
             setPrimaryMaxTokensInput(formatMaxTokensDraft(models.primary.max_tokens))
             setFallbackMaxTokensInput(formatMaxTokensDraft(models.fallback?.max_tokens))
+            logClientEvent('role_models_saved', {
+                area: 'settings',
+                roleId: role.role_id,
+                provider: models.primary.provider,
+                modelId: models.primary.model_id,
+                status: 'saved',
+            })
             onSaved(models)
             setFeedback({ error: false, text: `${role.label} 모델 설정을 저장했습니다. 다음 작업부터 적용됩니다.` })
         } catch (error) {
+            logClientEvent(
+                'role_models_save_failed',
+                {
+                    area: 'settings',
+                    roleId: role.role_id,
+                    provider: models.primary.provider,
+                    modelId: models.primary.model_id,
+                    errorCode: classifyClientError(error),
+                },
+                'warn',
+            )
             setFeedback({ error: true, text: getErrorMessage(error, '모델 설정 저장 실패') })
         } finally {
             setSaving(false)

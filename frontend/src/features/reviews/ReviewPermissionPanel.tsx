@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { ApiError, getErrorMessage, requestVoid } from '../../shared/api/apiClient'
+import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { Badge, Button } from '../../shared/ui'
 import { ReviewDecisionCard, type ReviewDecisionFeedback } from './ReviewDecisionCard'
 
@@ -56,11 +57,28 @@ export function ReviewPermissionPanel({
                 },
             )
 
+            logClientEvent('permission_decision_saved', {
+                area: 'reviews',
+                action: 'task-permission-decision',
+                taskId,
+                status: decision,
+            })
             onProcessed({
                 status: 'saved',
                 message: decision === 'approved' ? '권한 요청을 승인했습니다.' : '권한 요청을 거절했습니다.',
             })
         } catch (error) {
+            logClientEvent(
+                'permission_decision_failed',
+                {
+                    area: 'reviews',
+                    action: 'task-permission-decision',
+                    taskId,
+                    status: error instanceof ApiError ? error.status : undefined,
+                    errorCode: classifyClientError(error),
+                },
+                'warn',
+            )
             if (error instanceof ApiError && error.status === 409) {
                 onProcessed({ status: 'error', message: '이 권한 요청은 더 이상 결정할 수 없습니다.' })
                 return

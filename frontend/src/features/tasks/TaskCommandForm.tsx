@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { OfficeSeatOption } from '../../engine/world/officeSeat'
 import { getErrorMessage, requestJson } from '../../shared/api/apiClient'
+import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { AlertBanner, Button } from '../../shared/ui'
 import { PermissionModeSelector, type PermissionMode } from './PermissionModeSelector'
 
@@ -61,9 +62,26 @@ export function TaskCommandForm({
 
             setInstruction('')
             setFeedback({ error: false, message: '명령을 접수했습니다.' })
+            logClientEvent('task_command_submitted', {
+                area: 'tasks',
+                action: roleId === 'pm' ? 'orchestrated' : 'direct',
+                roleId,
+                taskId: payload.task_id,
+                status: 'queued',
+            })
             onCommandRegistered(payload.task_id)
         } catch (error) {
             if (controller.signal.aborted) return
+            logClientEvent(
+                'task_command_failed',
+                {
+                    area: 'tasks',
+                    action: roleId === 'pm' ? 'orchestrated' : 'direct',
+                    roleId,
+                    errorCode: classifyClientError(error),
+                },
+                'warn',
+            )
             setFeedback({
                 error: true,
                 message: getErrorMessage(error, '명령을 등록하지 못했습니다.'),

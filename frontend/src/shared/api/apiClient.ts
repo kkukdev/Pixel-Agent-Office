@@ -2,6 +2,8 @@
  * 백엔드 API 공통 HTTP 요청·오류 파싱 유틸리티
  */
 
+import { classifyClientError, logClientEvent, sanitizeLogPath } from '../log/clientLog'
+
 export type StatusMessageMap = Partial<Record<number, string>>
 
 export interface ApiRequestOptions extends Omit<RequestInit, 'body' | 'headers'> {
@@ -131,17 +133,65 @@ export async function apiFetch(
         cache,
         ...rest
     } = options
+    const normalizedMethod = method.toUpperCase()
     const hasJsonBody = jsonBody !== undefined
     const resolvedHeaders = buildOfficeHeaders({ action, hasJsonBody, headers })
-    const resolvedCache = cache ?? (method.toUpperCase() === 'GET' ? 'no-store' : undefined)
+    const resolvedCache = cache ?? (normalizedMethod === 'GET' ? 'no-store' : undefined)
+    const logPath = sanitizeLogPath(url)
+    const startedAt = performance.now()
 
-    return fetch(url, {
-        ...rest,
-        method,
-        headers: resolvedHeaders,
-        ...(resolvedCache !== undefined ? { cache: resolvedCache } : {}),
-        ...(hasJsonBody ? { body: JSON.stringify(jsonBody) } : {}),
-    })
+    try {
+        const response = await fetch(url, {
+            ...rest,
+            method: normalizedMethod,
+            headers: resolvedHeaders,
+            ...(resolvedCache !== undefined ? { cache: resolvedCache } : {}),
+            ...(hasJsonBody ? { body: JSON.stringify(jsonBody) } : {}),
+        })
+        const elapsedMs = Math.round(performance.now() - startedAt)
+
+        if (!response.ok) {
+            logClientEvent(
+                'api_request_failed',
+                {
+                    area: 'api',
+                    action,
+                    method: normalizedMethod,
+                    path: logPath,
+                    status: response.status,
+                    elapsedMs,
+                },
+                response.status >= 500 ? 'error' : 'warn',
+            )
+        } else if (normalizedMethod !== 'GET') {
+            logClientEvent('api_request_completed', {
+                area: 'api',
+                action,
+                method: normalizedMethod,
+                path: logPath,
+                status: response.status,
+                elapsedMs,
+            })
+        }
+
+        return response
+    } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'AbortError')) {
+            logClientEvent(
+                'api_request_error',
+                {
+                    area: 'api',
+                    action,
+                    method: normalizedMethod,
+                    path: logPath,
+                    elapsedMs: Math.round(performance.now() - startedAt),
+                    errorCode: classifyClientError(error),
+                },
+                'error',
+            )
+        }
+        throw error
+    }
 }
 
 /**
