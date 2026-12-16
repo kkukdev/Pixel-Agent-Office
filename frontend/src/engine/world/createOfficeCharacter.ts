@@ -10,6 +10,12 @@ const ACTIVITY_COLUMNS: Record<OfficeCharacterActivity, readonly [number, number
 }
 
 
+/**
+ * 지정된 외형 번호(0~11)의 픽셀 캐릭터 스프라이트 시트 로드 및 `nearest` 필터 적용
+ *
+ * @param appearance 캐릭터 외형 인덱스(0..11)
+ * @returns 로드된 캐릭터 스프라이트 시트 텍스처
+ */
 export async function loadOfficeCharacterSheet(appearance: number) {
     const sheet = await Assets.load<Texture>(
         `${import.meta.env.BASE_URL}assets/characters/char_${appearance}.png`,
@@ -19,6 +25,14 @@ export async function loadOfficeCharacterSheet(appearance: number) {
 }
 
 
+/**
+ * 16×32px 셀 격자 캐릭터 스프라이트와 포즈·활동·외형 전환 제어 함수 생성
+ * 행 0: 아래, 행 1: 위, 행 2: 오른쪽(왼쪽은 좌우 반전) / 열 0~2: 걷기·대기, 열 3~4: 타이핑, 열 5~6: 문서 읽기
+ *
+ * @param sheet 캐릭터 스프라이트 시트 텍스처
+ * @param facing 초기 시선 방향
+ * @returns 스프라이트와 `setPose`·`setActivity`·`setSheet` 제어 객체
+ */
 export function createOfficeCharacter(sheet: Texture, facing: OfficeFacing) {
     const frameY: Record<OfficeFacing, number> = {
         down: 0,
@@ -46,7 +60,7 @@ export function createOfficeCharacter(sheet: Texture, facing: OfficeFacing) {
             frame.update()
         }
 
-        // 좌우 반전해도 스프라이트가 같은 위치에 그려지도록 앵커를 맞춘다.
+        // 좌우 반전 시 스프라이트 위치 유지를 위한 앵커 보정
         sprite.anchor.x = direction === 'left' ? 1 : 0
         sprite.scale.x = direction === 'left' ? -1 : 1
     }

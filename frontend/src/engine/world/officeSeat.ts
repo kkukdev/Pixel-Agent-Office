@@ -1,3 +1,5 @@
+/* 15석 오피스 좌석 식별자·상태 타입 및 12종 캐릭터 외형 규격 정의 */
+
 import type { Container, Graphics, Sprite } from 'pixi.js'
 
 
@@ -52,6 +54,13 @@ export interface OfficeSeat {
 const READING_ROLES = new Set(['researcher', 'planner', 'qa'])
 
 
+/**
+ * 에이전트 역할 ID에 대응하는 실행 중 착석 애니메이션 활동 유형 반환
+ * `researcher`·`planner`·`qa`는 문서 읽기(`reading`), 그 외 역할은 타이핑(`typing`) 적용
+ *
+ * @param roleId 에이전트 역할 식별자
+ * @returns 실행 중 적용할 캐릭터 활동 유형
+ */
 export function getRoleWorkingActivity(roleId: string | null | undefined): OfficeCharacterActivity {
     if (!roleId) return 'typing'
     return READING_ROLES.has(roleId) ? 'reading' : 'typing'

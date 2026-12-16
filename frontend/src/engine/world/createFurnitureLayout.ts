@@ -10,6 +10,14 @@ export interface OfficePcTextures {
 }
 
 
+/**
+ * 회의실(x: 416..560, y: 28..232) 중앙 테이블과 9석 회의 의자 및 충돌 영역 생성
+ *
+ * @param deskSide 측면 책상 텍스처
+ * @param meetingChairFront 상석 정면 의자 텍스처
+ * @param meetingChairSide 좌우 측면 의자 텍스처
+ * @returns 회의실 컨테이너 및 A* 회피용 충돌 사각형
+ */
 function createMeetingTableArea(
     deskSide: Texture,
     meetingChairFront: Texture,
@@ -64,7 +72,11 @@ function createMeetingTableArea(
 }
 
 
-// 오피스에 배치할 15석 업무 가구와 회의 테이블 레이아웃 생성(576 x 448 컴팩트 맵 기준)
+/**
+ * 576×448(36×28 타일, 16px 격자) 컴팩트 오피스 맵의 15석 업무 가구(중앙 11석·프로젝트실 4석)와 회의실 테이블 배치
+ *
+ * @returns 가구 루트 컨테이너, 15석 좌석 제어 목록, 책상 충돌 영역 목록 및 PC 모니터 텍스처 묶음
+ */
 export async function createFurnitureLayout() {
     const base = `${import.meta.env.BASE_URL}assets/`
 

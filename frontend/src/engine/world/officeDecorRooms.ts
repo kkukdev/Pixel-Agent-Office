@@ -60,6 +60,20 @@ export interface OfficeDecorTextures {
 }
 
 
+/**
+ * 픽셀 프린지와 이중 테두리가 포함된 바닥 러그 컨테이너 생성
+ *
+ * @param patternTexture 내부 표면 타일링 텍스처
+ * @param x 러그 좌상단 X 좌표(px)
+ * @param y 러그 좌상단 Y 좌표(px)
+ * @param width 러그 전체 너비(px)
+ * @param height 러그 전체 높이(px)
+ * @param fillTint 내부 표면 틴트 색상
+ * @param outerBorder 바깥 테두리 색상
+ * @param innerBorder 안쪽 테두리 색상
+ * @param fringeColor 좌우 프린지 장식 색상
+ * @returns 러그 픽셀 그래픽·타일링 컨테이너
+ */
 function createPixelRug(
     patternTexture: Texture,
     x: number,

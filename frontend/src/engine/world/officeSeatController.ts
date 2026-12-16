@@ -147,6 +147,7 @@ export function createOfficeSeatController({
         const entry = characters.get(seatId)
         if (!entry || !entry.character.sprite.visible) return
 
+        // 16×32 캐릭터 스프라이트 외곽을 감싸는 22×30px 픽셀 코너 브래킷 프레임 좌표 계산
         const pos = seatHighlightLayer.toLocal({ x: 0, y: 0 }, entry.seat.occupantLayer)
         const x = Math.round(pos.x) - 3
         const y = Math.round(pos.y) + 2
