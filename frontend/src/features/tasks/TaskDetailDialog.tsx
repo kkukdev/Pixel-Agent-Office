@@ -5,6 +5,12 @@ import { ReviewTaskDetail } from '../reviews/ReviewTaskDetail'
 import './TaskDetailDialog.css'
 
 
+/**
+ * 네이티브 `<dialog>` 기반 작업 상세 모달(ID 복사·스크롤 초기화·닫힘 시 트리거 포커스 복원)
+ *
+ * @param props 작업 ID, 모달을 연 트리거 요소, 폴백 포커스 ref, SSE 리비전 및 이동/닫기 콜백
+ * @returns 작업 상세 모달 `<dialog>` JSX 요소
+ */
 export function TaskDetailDialog({
     taskId,
     trigger,
@@ -45,7 +51,7 @@ export function TaskDetailDialog({
     }, [trigger, fallbackFocusRef])
 
     useLayoutEffect(() => {
-        // 부모·하위 작업으로 이동해도 모달은 유지하고, 새 작업 상세의 시작부터 보여 준다.
+        // 부모·하위 작업으로 이동해도 모달은 유지하고 새 작업 상세의 시작부터 표시
         contentRef.current?.scrollTo(0, 0)
         headingRef.current?.focus({ preventScroll: true })
     }, [taskId])

@@ -12,6 +12,12 @@ type PullRequest = { number: number; title: string }
 type RegisteredReview = { taskId: string; projectId: string; pullNumber: number }
 
 
+/**
+ * 선택된 프로젝트의 열린 PR 목록을 조회해 드롭다운으로 제공하는 하위 선택기
+ *
+ * @param props 프로젝트 ID, 현재 선택된 PR 번호, 변경 콜백 및 제출 중 여부
+ * @returns PR 선택 드롭다운 및 상태 안내 요소
+ */
 function PullRequestPicker({
     projectId,
     pullNumber,
@@ -66,6 +72,12 @@ function PullRequestPicker({
 }
 
 
+/**
+ * 허용된 프로젝트와 열린 PR, 권한 모드를 선택해 수동 PR 리뷰 작업을 등록하는 폼
+ *
+ * @param props 리뷰 등록 완료 시 작업 ID를 전달하는 콜백
+ * @returns PR 리뷰 요청 폼 JSX 요소
+ */
 export function ReviewTargetPicker({
     onReviewRegistered,
 }: {

@@ -17,6 +17,13 @@ export interface TaskSummaryCounts {
 }
 
 
+/**
+ * 최근 작업 최대 100건을 조회해 실행 중·대기·승인 대기 건수와 승인 대기 역할 목록을 집계하는 훅
+ *
+ * @param enabled 조회 활성화 여부(관리자 인증 완료 시 true)
+ * @param revision 재조회를 유발하는 이벤트·로컬 리비전 합계
+ * @returns 집계된 `TaskSummaryCounts` 또는 비활성·오류 시 null
+ */
 export function useTaskSummaryCounts(enabled: boolean, revision: number): TaskSummaryCounts | null {
     const [counts, setCounts] = useState<TaskSummaryCounts | null>(null)
 

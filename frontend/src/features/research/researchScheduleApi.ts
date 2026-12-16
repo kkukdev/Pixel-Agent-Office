@@ -47,6 +47,15 @@ const RESEARCH_AUTH_STATUS_MESSAGES = {
 } as const
 
 
+/**
+ * 정기 리서치 예약 신규 등록(`POST`) 또는 상태 변경(`PATCH`) 요청 수행
+ *
+ * @param path 요청 대상 예약 API 경로
+ * @param method HTTP 메서드(`POST` 또는 `PATCH`)
+ * @param body 저장할 예약 요청 본문
+ * @param signal 요청 취소용 AbortSignal
+ * @returns 서버가 반환한 저장된 `ResearchSchedule` 객체
+ */
 export async function saveResearchSchedule(
     path: string,
     method: 'POST' | 'PATCH',
@@ -74,6 +83,12 @@ export async function saveResearchSchedule(
 }
 
 
+/**
+ * 지정된 정기 리서치 예약 삭제 요청(`DELETE`) 수행
+ *
+ * @param path 삭제 대상 예약 API 경로
+ * @param signal 요청 취소용 AbortSignal
+ */
 export async function deleteResearchSchedule(path: string, signal: AbortSignal): Promise<void> {
     await requestVoid(path, {
         method: 'DELETE',

@@ -1,3 +1,5 @@
+/* 작업 상태 분류 집합, 한글 라벨 매핑 및 상대 시각 포맷 유틸리티 */
+
 import type { TaskKind } from './taskSummary'
 
 
@@ -67,6 +69,12 @@ const dateTimeFormatter = new Intl.DateTimeFormat('ko-KR', {
 })
 
 
+/**
+ * ISO 타임스탬프를 24시간 이내 상대 시각 또는 `MM. DD. HH:MM` 형식으로 변환
+ *
+ * @param iso UTC ISO 타임스탬프 문자열
+ * @returns 포맷된 시각 문자열 또는 파싱 불가 시 null
+ */
 export function formatTaskTimestamp(iso: string | null | undefined): string | null {
     if (!iso) return null
     const parsed = Date.parse(iso)

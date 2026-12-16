@@ -22,6 +22,12 @@ const statusBadgeMeta: Record<OfficeSeatVisualStatus, { label: string; tone: Bad
 }
 
 
+/**
+ * 모바일 오피스 화면에서 좌석 선택 시 역할·상태 요약과 작업 지시 바로가기를 제공하는 하단 시트
+ *
+ * @param props 선택 좌석 정보, 좌석 상태 및 작업 지시·승인 확인·닫기 콜백
+ * @returns 모바일 좌석 빠른 작업 aside 요소
+ */
 export function MobileSeatSheet({
     seat,
     seatStatus,

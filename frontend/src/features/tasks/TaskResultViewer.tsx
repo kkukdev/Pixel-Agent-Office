@@ -14,6 +14,12 @@ const viewModeOptions: readonly TabOption<ViewMode>[] = [
 ]
 
 
+/**
+ * 마크다운 링크·이미지 URL의 스킴을 검증해 안전한 내부 경로 및 HTTP/HTTPS/mailto만 허용
+ *
+ * @param url 검증할 원본 URL 문자열
+ * @returns 정규화된 안전한 URL 또는 차단 시 빈 문자열
+ */
 function sanitizeUrl(url: string): string {
     const trimmed = url.trim()
     if (!trimmed) return ''
@@ -72,6 +78,12 @@ const markdownComponents: Components = {
 }
 
 
+/**
+ * 작업 결과 마크다운을 안전한 읽기 모드·원문 보기 전환과 클립보드 복사로 제공하는 뷰어
+ *
+ * @param props 표시할 결과 마크다운 원문 문자열
+ * @returns 작업 결과 뷰어 섹션 JSX 요소
+ */
 export function TaskResultViewer({ markdown }: { markdown: string }) {
     const [viewMode, setViewMode] = useState<ViewMode>('rendered')
     const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle')

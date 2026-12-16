@@ -4,6 +4,12 @@ import { PixelAvatar } from '../office/PixelAvatar'
 import './SelectedAgentCard.css'
 
 
+/**
+ * 작업 지시 패널 상단에 선택된 좌석의 픽셀 아바타·역할·실행 상태·라우팅 방식을 요약하는 카드
+ *
+ * @param props 현재 선택된 좌석 옵션(미선택 시 안내 카드 표시)
+ * @returns 선택 에이전트 요약 카드 JSX 요소
+ */
 export function SelectedAgentCard({
     selectedSeat,
 }: {

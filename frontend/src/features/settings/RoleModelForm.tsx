@@ -68,6 +68,7 @@ export function RoleModelForm({
     const fallbackMaxTokens = fallback
         ? parseMaxTokensInput(fallbackMaxTokensInput)
         : ({ valid: true, value: null } as const)
+    // 동일 공급자·모델 ID를 주/예비 모델에 중복 지정하는 구성 차단
     const duplicate = fallback !== null && primary.provider === fallback.provider && primaryId !== '' && primaryId === fallbackId
     const canSave = primaryId !== ''
         && primaryMaxTokens.valid

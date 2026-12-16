@@ -6,6 +6,12 @@ import { AlertBanner, Button } from '../../shared/ui'
 import { PermissionModeSelector, type PermissionMode } from './PermissionModeSelector'
 
 
+/**
+ * 선택된 좌석의 역할(PM 자동 계획 또는 직접 역할)과 권한 모드로 작업 명령을 등록하는 입력 폼
+ *
+ * @param props 선택된 좌석 정보 및 명령 등록 완료 콜백
+ * @returns 작업 명령 입력 폼 JSX 요소
+ */
 export function TaskCommandForm({
     selectedSeat,
     onCommandRegistered,
@@ -37,6 +43,7 @@ export function TaskCommandForm({
                 jsonBody: {
                     instruction: message,
                     role_id: roleId,
+                    // PM 역할은 하위 계획 생성(orchestrated), 그 외 역할은 단독 실행(direct)으로 라우팅
                     routing_mode: roleId === 'pm' ? 'orchestrated' : 'direct',
                     permission_mode: permissionMode,
                 },

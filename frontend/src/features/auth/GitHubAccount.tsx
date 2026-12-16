@@ -30,6 +30,12 @@ function GitHubGlyph() {
 }
 
 
+/**
+ * 관리자 GitHub 세션 상태를 조회하고 로그인 링크·계정명·로그아웃 버튼을 제공하는 헤더 컴포넌트
+ *
+ * @param props 연결 상태 변경 콜백 및 세부 인증 상태 전달 콜백
+ * @returns GitHub 계정 상태 UI 요소
+ */
 export function GitHubAccount({
     onConnectionChange,
     onAuthStatusChange,
@@ -50,6 +56,7 @@ export function GitHubAccount({
                     signal: controller.signal,
                 })
 
+                // 401 응답은 오류가 아닌 미로그인 상태로 처리
                 if (response.status === 401) {
                     if (!controller.signal.aborted) {
                         setAccount({ status: 'signed-out' })

@@ -72,6 +72,7 @@ export function SchedulerLimitsPanel({
 
     const parsedGlobal = parseIntegerInput(maxConcurrentInput, 1)
 
+    // 공급자별 카탈로그 후보와 현재 역할에 배정된 모델 ID를 병합해 자동완성 후보 구성
     const suggestedModelsByProvider: Record<string, string[]> = {}
     for (const provider of settings.providers) {
         const suggestions = new Set<string>(catalogs[provider.provider_id] ?? [])

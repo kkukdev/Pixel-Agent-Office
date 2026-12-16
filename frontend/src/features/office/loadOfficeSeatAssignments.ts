@@ -10,6 +10,12 @@ function isValidAppearance(appearance: unknown): appearance is number {
 }
 
 
+/**
+ * `/api/office/agents`에서 역할별 좌석 배치와 현재 임대 실행 중인 좌석 정보를 조회·검증해 맵으로 변환
+ *
+ * @param signal 요청 취소용 AbortSignal
+ * @returns 좌석 ID를 키로 하는 `OfficeSeatAssignment` 맵
+ */
 export async function loadOfficeSeatAssignments(signal: AbortSignal) {
     const data = await requestJson<{ roles?: unknown; leased_seats?: unknown }>('/api/office/agents', {
         signal,
@@ -53,7 +59,7 @@ export async function loadOfficeSeatAssignments(signal: AbortSignal) {
         }
     }
 
-    // 실행 중인 좌석에는 임대가 끝날 때까지 점유 당시 역할과 외형을 표시한다.
+    // 실행 중인 좌석에는 임대가 끝날 때까지 점유 당시 역할과 외형을 표시
     const leasedSeats = data.leased_seats ?? []
     if (!Array.isArray(leasedSeats)) throw new Error('실행 중인 좌석 응답 형식이 올바르지 않습니다.')
 

@@ -96,6 +96,7 @@ export function ModelSettings() {
                 setSettings(data)
                 setRoleId(data.roles[0]?.role_id ?? '')
 
+                // API 키가 이미 등록된 공급자는 초기 진입 시 배너 없이 후보 카탈로그 백그라운드 조회
                 for (const provider of data.providers) {
                     if (provider.key_configured) {
                         void fetchProviderCatalog(provider, { silent: true })
