@@ -16,6 +16,7 @@ from app.projects.projects_router import (
     projects_router,
 )
 from app.provider_settings_router import provider_settings_router
+from app.search_settings_router import search_settings_router
 from app.tasks.research_schedule_router import research_schedules_router
 from app.tasks.task_schemas import _extract_task_summary_fields
 from app.tasks.tasks_router import tasks_router
@@ -39,6 +40,7 @@ app.include_router(tasks_router)
 app.include_router(research_schedules_router)
 app.include_router(projects_router)
 app.include_router(provider_settings_router)
+app.include_router(search_settings_router)
 app.include_router(operations_router)
 app.include_router(github_auth_router)
 app.include_router(github_webhook_router)

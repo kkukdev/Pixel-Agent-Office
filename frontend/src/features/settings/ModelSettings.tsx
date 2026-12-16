@@ -11,6 +11,7 @@ import { ProviderKeyCard } from './ProviderKeyCard'
 import { RoleModelForm } from './RoleModelForm'
 import { RoleParallelLimitCard } from './RoleParallelLimitCard'
 import { SchedulerLimitsPanel } from './SchedulerLimitsPanel'
+import { WebSearchSettingsPanel } from './WebSearchSettingsPanel'
 import './ModelSettings.css'
 
 
@@ -189,6 +190,8 @@ export function ModelSettings() {
                     )}
                 </div>
             </Panel>
+
+            <WebSearchSettingsPanel />
 
             <SchedulerLimitsPanel
                 settings={settings}

@@ -15,13 +15,16 @@ import unittest
 from unittest.mock import patch
 
 import httpx2
+from fastapi.testclient import TestClient
 
 BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import operational_log  # noqa: E402
+from app import operational_log, search_settings  # noqa: E402
+from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.integrations import provider_secrets, web_search  # noqa: E402
+from app.main import app  # noqa: E402
 from app.integrations.web_search import (  # noqa: E402
     MAX_SNIPPET_LENGTH,
     SearchResult,
@@ -310,6 +313,118 @@ class WebSearchClientTests(unittest.TestCase):
         self.assertIn("- [FastAPI \\[Docs\\]](https://fastapi.tiangolo.com/)", sources_md)
         self.assertIn("- [Starlette Docs](https://www.starlette.io/)", sources_md)
         self.assertEqual(sources_md.count("https://fastapi.tiangolo.com/"), 1)
+
+
+class SearchSettingsRouterTests(unittest.TestCase):
+    """웹 검색 설정 API(조회·키 저장/삭제·테스트 검색·정책 저장) 엔드포인트 테스트"""
+
+    def setUp(self) -> None:
+        app.dependency_overrides[require_github_session] = lambda: GitHubSession(
+            session_id="sess-search-test",
+            access_token="fake-oauth-token",
+            login="admin",
+            expires_at=9999999999.0,
+        )
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        app.dependency_overrides.clear()
+
+    def test_search_settings_lifecycle_and_csrf_guards(self) -> None:
+        """설정 조회, 키 저장/삭제, 테스트 검색, 정책 저장 및 CSRF 헤더 거부 확인"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = pathlib.Path(temp_dir) / "search.yaml"
+            secrets_path = pathlib.Path(temp_dir) / "providers.env"
+            with (
+                patch.object(search_settings, "SEARCH_SETTINGS_PATH", config_path),
+                patch.object(provider_secrets, "PROVIDER_SECRETS_PATH", secrets_path),
+            ):
+                # 초기 조회
+                initial = self.client.get("/api/search-settings")
+                self.assertEqual(initial.status_code, 200)
+                initial_data = initial.json()
+                self.assertEqual(initial_data["provider_order"], ["tavily", "brave"])
+                self.assertTrue(all(not p["key_configured"] for p in initial_data["providers"]))
+
+                # 헤더 없는 키 저장 차단
+                forbidden = self.client.put(
+                    "/api/search-settings/providers/tavily/key",
+                    json={"api_key": "fake-tavily-key"},
+                )
+                self.assertEqual(forbidden.status_code, 403)
+
+                # 키 검증 후 저장
+                with patch("app.search_settings_router.validate_search_key") as mocked_validate:
+                    saved = self.client.put(
+                        "/api/search-settings/providers/tavily/key",
+                        headers={"X-Office-Action": "search-provider-key-update"},
+                        json={"api_key": "fake-tavily-key"},
+                    )
+                self.assertEqual(saved.status_code, 204)
+                mocked_validate.assert_called_once_with("tavily", "fake-tavily-key")
+
+                # 테스트 검색 실행
+                fake_response = WebSearchResponse(
+                    provider="tavily",
+                    query="Python",
+                    results=(
+                        SearchResult(
+                            title="Python Official",
+                            url="https://www.python.org/",
+                            snippet="Official site",
+                        ),
+                    ),
+                )
+                with patch("app.search_settings_router.search_web", return_value=fake_response):
+                    tested = self.client.post(
+                        "/api/search-settings/providers/tavily/test",
+                        headers={"X-Office-Action": "search-provider-test"},
+                        json={"query": "Python"},
+                    )
+                self.assertEqual(tested.status_code, 200)
+                self.assertEqual(tested.json()["result_count"], 1)
+                self.assertEqual(tested.json()["sample_titles"], ["Python Official"])
+
+                # 정책 저장 및 미등록 역할 거부
+                bad_role = self.client.put(
+                    "/api/search-settings/policy",
+                    headers={"X-Office-Action": "search-policy-update"},
+                    json={
+                        "provider_order": ["brave", "tavily"],
+                        "max_results": 6,
+                        "timeout_seconds": 12,
+                        "role_defaults": {"unknown-role": "on"},
+                    },
+                )
+                self.assertEqual(bad_role.status_code, 422)
+
+                saved_policy = self.client.put(
+                    "/api/search-settings/policy",
+                    headers={"X-Office-Action": "search-policy-update"},
+                    json={
+                        "provider_order": ["brave", "tavily"],
+                        "max_results": 6,
+                        "timeout_seconds": 12,
+                        "role_defaults": {"researcher": "on", "developer": "auto", "pm": "off"},
+                    },
+                )
+                self.assertEqual(saved_policy.status_code, 204)
+
+                refreshed = self.client.get("/api/search-settings").json()
+                self.assertEqual(refreshed["provider_order"], ["brave", "tavily"])
+                self.assertEqual(refreshed["max_results"], 6)
+                tavily_view = next(p for p in refreshed["providers"] if p["provider_id"] == "tavily")
+                self.assertTrue(tavily_view["key_configured"])
+
+                # 키 삭제
+                deleted = self.client.delete(
+                    "/api/search-settings/providers/tavily/key",
+                    headers={"X-Office-Action": "search-provider-key-delete"},
+                )
+                self.assertEqual(deleted.status_code, 204)
+                after_delete = self.client.get("/api/search-settings").json()
+                tavily_after = next(p for p in after_delete["providers"] if p["provider_id"] == "tavily")
+                self.assertFalse(tavily_after["key_configured"])
 
 
 if __name__ == "__main__":
