@@ -4,6 +4,7 @@ import { getErrorMessage, requestJson } from '../../shared/api/apiClient'
 import { useApiList } from '../../shared/api/useApiList'
 import { AlertBanner, Button } from '../../shared/ui'
 import { PermissionModeSelector, type PermissionMode } from '../tasks/PermissionModeSelector'
+import './ReviewTargetPicker.css'
 
 
 type Project = { project_id: string }
@@ -50,7 +51,7 @@ function PullRequestPicker({
             </select>
 
             {state.status === 'loading' && (
-                <p role="status" style={{ marginTop: '0.375rem', fontSize: 'var(--text-xs)' }}>
+                <p role="status" className="review-picker-status">
                     열린 PR을 불러오는 중입니다…
                 </p>
             )}
@@ -147,7 +148,7 @@ export function ReviewTargetPicker({
                 </select>
 
                 {state.status === 'loading' && (
-                    <p role="status" style={{ marginTop: '0.375rem', fontSize: 'var(--text-xs)' }}>
+                    <p role="status" className="review-picker-status">
                         프로젝트를 불러오는 중입니다…
                     </p>
                 )}

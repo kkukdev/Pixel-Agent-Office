@@ -1,9 +1,11 @@
 import { useState } from 'react'
 
 import { ApiError, getErrorMessage, requestVoid } from '../../shared/api/apiClient'
-import { AlertBanner, Badge, Button } from '../../shared/ui'
-import './ReviewDecisionCard.css'
+import { Badge, Button } from '../../shared/ui'
+import { ReviewDecisionCard, type ReviewDecisionFeedback } from './ReviewDecisionCard'
 
+
+export type { ReviewDecisionFeedback }
 
 export type PendingPermissionRequest = {
     request_id: string
@@ -12,11 +14,15 @@ export type PendingPermissionRequest = {
     reason: string
 }
 
-export type ReviewDecisionFeedback = { status: 'saved' | 'error'; message: string }
-
 type Decision = 'approved' | 'denied'
 
 
+/**
+ * 작업 실행 중 요청된 임시 도구 권한의 승인·거절 의사결정 패널
+ *
+ * @param props 작업 ID, 대기 권한 요청 정보 및 결정 완료 콜백
+ * @returns 임시 권한 요청 카드 JSX 요소
+ */
 export function ReviewPermissionPanel({
     taskId,
     request,
@@ -66,28 +72,20 @@ export function ReviewPermissionPanel({
     }
 
     return (
-        <section
-            className="review-decision-card review-decision-card--pending"
-            aria-labelledby="review-permission-title"
+        <ReviewDecisionCard
+            state="pending"
+            titleId="review-permission-title"
+            title="임시 권한 요청"
+            subtitle="에이전트가 현재 권한 모드의 기본 허용 범위를 벗어난 작업을 요청했습니다."
+            requestId={request.request_id}
+            badges={(
+                <>
+                    <Badge tone="warning" dot pulse>승인 필요</Badge>
+                    <Badge tone="neutral">임시 권한</Badge>
+                </>
+            )}
+            errorMessage={errorMessage}
         >
-            <header className="review-decision-header">
-                <div className="review-decision-title-group">
-                    <div className="review-decision-badges">
-                        <Badge tone="warning" dot pulse>승인 필요</Badge>
-                        <Badge tone="neutral">임시 권한</Badge>
-                    </div>
-                    <h3 id="review-permission-title" className="review-decision-title">
-                        임시 권한 요청
-                    </h3>
-                    <p className="review-decision-subtitle">
-                        에이전트가 현재 권한 모드의 기본 허용 범위를 벗어난 작업을 요청했습니다.
-                    </p>
-                </div>
-                <span className="review-decision-id" title={request.request_id}>
-                    #{request.request_id.slice(0, 8)}
-                </span>
-            </header>
-
             <dl className="decision-scope-grid">
                 <div className="decision-field">
                     <dt>요청 도구 행동</dt>
@@ -130,10 +128,6 @@ export function ReviewPermissionPanel({
                     승인해도 이 작업과 연결된 단일 저장소 범위 내에서만 적용됩니다.
                 </p>
             </div>
-
-            {errorMessage && (
-                <AlertBanner tone="danger" compact>{errorMessage}</AlertBanner>
-            )}
-        </section>
+        </ReviewDecisionCard>
     )
 }
