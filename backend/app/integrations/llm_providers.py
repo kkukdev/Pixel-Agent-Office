@@ -8,7 +8,7 @@ from app.integrations.llm import ChatMessage, LLMProvider, LLMProviderError
 from app.integrations.nvidia import NvidiaProvider
 from app.integrations.openai_api import OpenAIProvider
 from app.integrations.provider_secrets import read_provider_key
-from app.operational_log import trace_external_request
+from app.operational_log import is_external_request_traced, trace_external_request
 
 
 DEFAULT_PROVIDER_ID = "nvidia"
@@ -138,7 +138,15 @@ def complete_model_text(
         if timeout_seconds is None
         else timeout_seconds
     )
-    with trace_external_request(task_id, provider_id, "generate_text") if task_id is not None else nullcontext():
+    should_trace = task_id is not None and not is_external_request_traced()
+    trace_ctx = (
+        trace_external_request(
+            task_id, provider_id, "generate_text", provider=provider_id, model_id=model_id
+        )
+        if should_trace
+        else nullcontext()
+    )
+    with trace_ctx:
         return provider.complete_text(
             model_id, messages, api_key=api_key, max_tokens=max_tokens,
             timeout_seconds=effective_timeout, options=provider.completion_options(model_id, direct=direct),

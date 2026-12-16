@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from app.integrations.llm import LLMProviderError
 from app.integrations.llm_providers import provider_has_key
+from app.operational_log import log_event
 from app.provider_settings import ModelReference, RoleModels
 from app.tasks.scheduler_settings import SchedulerSettings
 from app.tasks.task_leases import switch_task_lease_model
@@ -47,6 +48,14 @@ class TaskModelRunner:
                 raise
             model = self.fallback
             if not provider_has_key(model.provider):
+                log_event(
+                    "model_fallback_skipped",
+                    task_id=self.task_id,
+                    provider=model.provider,
+                    model_id=model.model_id,
+                    error_code=error.code,
+                    status="missing_provider_key",
+                )
                 raise
             limit = self.scheduler.model_limit(model)
             # 예비 모델의 동시 실행 한도 내에서 DB 임대 모델을 원자적으로 전환
@@ -54,7 +63,23 @@ class TaskModelRunner:
                 self.task_id, lease_token=self.lease_token, model=model.execution_key,
                 limit=limit if limit is not None else self.scheduler.max_concurrent_tasks,
             ):
+                log_event(
+                    "model_fallback_skipped",
+                    task_id=self.task_id,
+                    provider=model.provider,
+                    model_id=model.model_id,
+                    error_code=error.code,
+                    status="limit_reached",
+                )
                 raise
+            log_event(
+                "model_fallback_switched",
+                task_id=self.task_id,
+                provider=model.provider,
+                model_id=model.model_id,
+                error_code=error.code,
+                status="switched",
+            )
             self.model = model
             self.fallback = None
 

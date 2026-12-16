@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, time, timedelta, timezone
 from sqlalchemy import text
 
 from app.database import engine
+from app.operational_log import log_event
 from app.tasks.research_schedule_repository import ResearchSchedule, list_enabled_research_schedules
 from app.tasks.task_repository import insert_command_task
 
@@ -100,6 +101,13 @@ def enqueue_due_research_runs(now: datetime | None = None) -> int:
                     WHERE schedule_id = :schedule_id AND local_date = :local_date
                 """),
                 {**key, "task_id": task_id},
+            )
+            log_event(
+                "research_run_enqueued",
+                schedule_id=str(schedule.schedule_id),
+                task_id=task_id,
+                role_id="researcher",
+                status="queued",
             )
             created += 1
 

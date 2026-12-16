@@ -5,6 +5,7 @@ from typing import Literal
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from app.operational_log import log_event
 from app.tasks.task_history import record_task_status_change
 from app.tasks.task_leases import TaskLeaseLostError, finish_task_lease
 
@@ -94,5 +95,13 @@ def finish_research_attempt(
             "error_code": error_code,
             "retry_at": retry_at,
         },
+    )
+    log_event(
+        "research_retry_scheduled" if outcome == "waiting_retry" else "research_attempt_finished",
+        task_id=task_id,
+        role_id="researcher",
+        attempt=attempt_number,
+        status=outcome,
+        error_code=error_code,
     )
     return outcome

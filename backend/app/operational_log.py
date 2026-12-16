@@ -14,6 +14,12 @@ import httpx2
 
 logger = logging.getLogger("pixel_agent_office.operations")
 worker_run_id: ContextVar[str | None] = ContextVar("worker_run_id", default=None)
+_active_external_trace: ContextVar[bool] = ContextVar("active_external_trace", default=False)
+
+
+def is_external_request_traced() -> bool:
+    """현재 실행 컨텍스트가 외부 요청 추적 블록 내부인지 여부 반환"""
+    return _active_external_trace.get()
 
 
 def _configure_stream_logging() -> None:
@@ -113,13 +119,22 @@ def log_event(
 
 
 @contextmanager
-def trace_external_request(task_id: str, service: str, operation: str) -> Generator[None]:
+def trace_external_request(
+    task_id: str,
+    service: str,
+    operation: str,
+    *,
+    provider: str | None = None,
+    model_id: str | None = None,
+) -> Generator[None]:
     """작업에 연결된 외부 API 호출의 시작·완료·실패와 경과 시간 추적
 
     Args:
         task_id: 외부 호출을 수행하는 작업 ID
         service: 호출 대상 외부 서비스명
         operation: 수행하는 세부 작업 이름
+        provider: LLM 공급자 식별자(선택)
+        model_id: LLM 모델 식별자(선택)
 
     Yields:
         외부 호출 실행 컨텍스트
@@ -128,18 +143,43 @@ def trace_external_request(task_id: str, service: str, operation: str) -> Genera
         Exception: 내부 블록에서 발생한 원본 예외를 로깅 후 그대로 재발생
     """
     started_at = monotonic()
-    log_event("external_request_started", task_id=task_id, service=service, operation=operation)
+    token = _active_external_trace.set(True)
+    log_event(
+        "external_request_started",
+        task_id=task_id,
+        service=service,
+        operation=operation,
+        provider=provider,
+        model_id=model_id,
+    )
     try:
         yield
     except Exception as error:
         status = error.response.status_code if isinstance(error, httpx2.HTTPStatusError) else None
+        raw_code = getattr(error, "code", None)
+        error_code = raw_code if isinstance(raw_code, str) else None
         log_event(
-            "external_request_failed", task_id=task_id, service=service, operation=operation,
-            error_type=type(error).__name__, http_status=status, elapsed_ms=round((monotonic() - started_at) * 1000),
+            "external_request_failed",
+            task_id=task_id,
+            service=service,
+            operation=operation,
+            provider=provider,
+            model_id=model_id,
+            error_code=error_code,
+            error_type=type(error).__name__,
+            http_status=status,
+            elapsed_ms=round((monotonic() - started_at) * 1000),
         )
         raise
     else:
         log_event(
-            "external_request_completed", task_id=task_id, service=service, operation=operation,
+            "external_request_completed",
+            task_id=task_id,
+            service=service,
+            operation=operation,
+            provider=provider,
+            model_id=model_id,
             elapsed_ms=round((monotonic() - started_at) * 1000),
         )
+    finally:
+        _active_external_trace.reset(token)
