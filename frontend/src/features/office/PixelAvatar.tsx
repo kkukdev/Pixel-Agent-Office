@@ -1,6 +1,12 @@
 import './PixelAvatar.css'
 
 
+/**
+ * 캐릭터 스프라이트 시트(`char_<appearance>.png`)의 정면 상반신을 크롭해 표시하는 픽셀 아바타
+ *
+ * @param props 외형 번호(0~11), 크기 변형 및 접근성 라벨
+ * @returns 픽셀 아바타 span 요소
+ */
 export function PixelAvatar({
     appearance,
     size = 'md',

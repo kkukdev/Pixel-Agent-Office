@@ -14,6 +14,14 @@ const BUTTON_ZOOM_STEP = 1.25
 const DRAG_THRESHOLD = 6
 
 
+/**
+ * PixiJS 오피스 컨테이너에 휠 확대·핀치 줌·포인터 팬 드래그와 버튼용 뷰포트 제어 핸들 바인딩
+ *
+ * @param app PixiJS Application 인스턴스
+ * @param office 확대·이동 대상 오피스 루트 컨테이너
+ * @param onScaleChange 배율 변경 시 호출되는 콜백
+ * @returns 드래그 판별·현재 배율 조회·확대/축소/초기화 및 리스너 해제 핸들
+ */
 export function bindOfficeViewport(
     app: Application,
     office: Container,
@@ -108,6 +116,7 @@ export function bindOfficeViewport(
         const point = toScreenPoint(event)
         pointers.set(event.pointerId, point)
 
+        // 두 손가락 핀치 제스처 시 중점 기준 동시 확대·이동 처리
         if (pointers.size === 2) {
             const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1]
             if (!other) return

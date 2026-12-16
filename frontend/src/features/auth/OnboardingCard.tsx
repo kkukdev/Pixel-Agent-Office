@@ -9,6 +9,12 @@ interface OnboardingCardProps {
 }
 
 
+/**
+ * 미로그인·세션 확인 중·조회 실패 상태에 맞춰 관리자 연결 안내와 로그인 진입 링크를 표시하는 카드
+ *
+ * @param props 현재 인증 상태 및 세션 재확인 콜백
+ * @returns 온보딩 안내 패널 JSX 요소
+ */
 export function OnboardingCard({ authStatus, onRetryCheck }: OnboardingCardProps) {
     if (authStatus === 'loading') {
         return (

@@ -1,8 +1,11 @@
 import { useState } from 'react'
 
-import { AlertBanner, Badge, Button } from '../../shared/ui'
-import './ReviewDecisionCard.css'
+import { ApiError, getErrorMessage, requestVoid } from '../../shared/api/apiClient'
+import { Badge, Button } from '../../shared/ui'
+import { ReviewDecisionCard, type ReviewDecisionFeedback } from './ReviewDecisionCard'
 
+
+export type { ReviewDecisionFeedback }
 
 export type PendingPermissionRequest = {
     request_id: string
@@ -11,11 +14,15 @@ export type PendingPermissionRequest = {
     reason: string
 }
 
-export type ReviewDecisionFeedback = { status: 'saved' | 'error'; message: string }
-
 type Decision = 'approved' | 'denied'
 
 
+/**
+ * 작업 실행 중 요청된 임시 도구 권한의 승인·거절 의사결정 패널
+ *
+ * @param props 작업 ID, 대기 권한 요청 정보 및 결정 완료 콜백
+ * @returns 임시 권한 요청 카드 JSX 요소
+ */
 export function ReviewPermissionPanel({
     taskId,
     request,
@@ -35,59 +42,50 @@ export function ReviewPermissionPanel({
         setErrorMessage('')
         try {
             const taskPath = `/api/tasks/${encodeURIComponent(taskId)}`
-            const response = await fetch(
+            await requestVoid(
                 `${taskPath}/permission-requests/${encodeURIComponent(request.request_id)}`,
                 {
                     method: 'PATCH',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Office-Action': 'task-permission-decision',
+                    action: 'task-permission-decision',
+                    jsonBody: { decision },
+                    expectedStatus: 204,
+                    fallbackMessage: '권한 결정을 저장하지 못했습니다.',
+                    statusMessages: {
+                        401: 'GitHub 계정을 다시 연결해 주세요.',
                     },
-                    body: JSON.stringify({ decision }),
                 },
             )
-
-            if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-            if (response.status === 409) {
-                onProcessed({ status: 'error', message: '이 권한 요청은 더 이상 결정할 수 없습니다.' })
-                return
-            }
-            if (response.status !== 204) throw new Error('권한 결정을 저장하지 못했습니다.')
 
             onProcessed({
                 status: 'saved',
                 message: decision === 'approved' ? '권한 요청을 승인했습니다.' : '권한 요청을 거절했습니다.',
             })
         } catch (error) {
-            setErrorMessage(error instanceof Error ? error.message : '권한 결정을 저장하지 못했습니다.')
+            if (error instanceof ApiError && error.status === 409) {
+                onProcessed({ status: 'error', message: '이 권한 요청은 더 이상 결정할 수 없습니다.' })
+                return
+            }
+            setErrorMessage(getErrorMessage(error, '권한 결정을 저장하지 못했습니다.'))
         } finally {
             setDecisionInProgress(null)
         }
     }
 
     return (
-        <section
-            className="review-decision-card review-decision-card--pending"
-            aria-labelledby="review-permission-title"
+        <ReviewDecisionCard
+            state="pending"
+            titleId="review-permission-title"
+            title="임시 권한 요청"
+            subtitle="에이전트가 현재 권한 모드의 기본 허용 범위를 벗어난 작업을 요청했습니다."
+            requestId={request.request_id}
+            badges={(
+                <>
+                    <Badge tone="warning" dot pulse>승인 필요</Badge>
+                    <Badge tone="neutral">임시 권한</Badge>
+                </>
+            )}
+            errorMessage={errorMessage}
         >
-            <header className="review-decision-header">
-                <div className="review-decision-title-group">
-                    <div className="review-decision-badges">
-                        <Badge tone="warning" dot pulse>승인 필요</Badge>
-                        <Badge tone="neutral">임시 권한</Badge>
-                    </div>
-                    <h3 id="review-permission-title" className="review-decision-title">
-                        임시 권한 요청
-                    </h3>
-                    <p className="review-decision-subtitle">
-                        에이전트가 현재 권한 모드의 기본 허용 범위를 벗어난 작업을 요청했습니다.
-                    </p>
-                </div>
-                <span className="review-decision-id" title={request.request_id}>
-                    #{request.request_id.slice(0, 8)}
-                </span>
-            </header>
-
             <dl className="decision-scope-grid">
                 <div className="decision-field">
                     <dt>요청 도구 행동</dt>
@@ -130,10 +128,6 @@ export function ReviewPermissionPanel({
                     승인해도 이 작업과 연결된 단일 저장소 범위 내에서만 적용됩니다.
                 </p>
             </div>
-
-            {errorMessage && (
-                <AlertBanner tone="danger" compact>{errorMessage}</AlertBanner>
-            )}
-        </section>
+        </ReviewDecisionCard>
     )
 }

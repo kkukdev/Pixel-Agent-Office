@@ -1,29 +1,23 @@
 import { Application } from 'pixi.js'
 import { useEffect, useRef, useState } from 'react'
 
-import {
-    bindOfficeViewport,
-    OFFICE_MAX_ZOOM,
-    OFFICE_MIN_ZOOM,
-} from './bindOfficeViewport'
+import { bindOfficeViewport, OFFICE_MIN_ZOOM } from './bindOfficeViewport'
+import { OfficeLegendPopover, OfficeSeatTooltip, OfficeViewportHud } from './OfficeCanvasHud'
 import { createOfficeLayout, OFFICE_MAP_SIZE } from '../../engine/world/createOfficeLayout'
 import type { OfficeControls } from '../../engine/world/createOfficeLayout'
-import type { OfficeSeatHover, OfficeSeatVisualStatus } from '../../engine/world/officeSeat'
-import { Badge, type BadgeTone } from '../../shared/ui'
+import type { OfficeSeatHover } from '../../engine/world/officeSeat'
 import './OfficeCanvas.css'
 
-
-const seatStatusBadge: Record<OfficeSeatVisualStatus, { label: string; tone: BadgeTone; pulse: boolean }> = {
-    idle: { label: '대기', tone: 'neutral', pulse: false },
-    queued: { label: '대기열', tone: 'warning', pulse: false },
-    running: { label: '실행 중', tone: 'success', pulse: true },
-    waiting_approval: { label: '승인 대기', tone: 'warning', pulse: true },
-    failed: { label: '실패', tone: 'danger', pulse: false },
-}
 
 type ViewportHandle = ReturnType<typeof bindOfficeViewport>
 
 
+/**
+ * PixiJS 오피스 캔버스 마운트·뷰포트 바인딩 및 HUD 오버레이 조립 컴포넌트
+ *
+ * @param props 좌석 선택 콜백 및 오피스 제어 핸들 준비 콜백
+ * @returns 오피스 캔버스 스테이지와 HUD 요소
+ */
 export function OfficeCanvas({
     onSeatSelect,
     onOfficeReady,
@@ -77,7 +71,7 @@ export function OfficeCanvas({
                 await app.init({
                     ...OFFICE_MAP_SIZE,
                     backgroundColor: 0x121a22,
-                    // 필요할 때만 렌더링하고 실행 중 애니메이션이 있을 때만 ticker를 켠다.
+                    // 필요할 때만 렌더링하고 실행 중 애니메이션이 있을 때만 ticker 활성화
                     autoStart: false,
                 })
 
@@ -169,17 +163,6 @@ export function OfficeCanvas({
         }
     }, [])
 
-    const clampedLeft = hoveredSeat
-        ? Math.max(14, Math.min(86, hoveredSeat.xRatio * 100))
-        : 50
-    const clampedTop = hoveredSeat
-        ? Math.max(4, Math.min(92, hoveredSeat.yRatio * 100))
-        : 50
-    const placeBelow = hoveredSeat !== null && hoveredSeat.yRatio < 0.2
-    const hoverStatusInfo = hoveredSeat ? seatStatusBadge[hoveredSeat.status] : null
-    const zoomPercent = Math.round(zoomScale * 100)
-    const assetBase = `${import.meta.env.BASE_URL}assets/custom/`
-
     return (
         <div className="office-canvas-wrapper">
             <div
@@ -189,117 +172,19 @@ export function OfficeCanvas({
             >
                 <div className="office-canvas" ref={hostRef} aria-hidden="true" />
 
-                {hoveredSeat && hoverStatusInfo && (
-                    <div
-                        className={`office-seat-tooltip${placeBelow ? ' office-seat-tooltip--below' : ''}`}
-                        style={{ left: `${clampedLeft}%`, top: `${clampedTop}%` }}
-                        aria-hidden="true"
-                    >
-                        <div className="office-seat-tooltip-top">
-                            <Badge roleId={hoveredSeat.roleId ?? undefined} tone="brand">
-                                {hoveredSeat.roleLabel ?? '미배정 좌석'}
-                            </Badge>
-                            <Badge
-                                tone={hoverStatusInfo.tone}
-                                dot
-                                pulse={hoverStatusInfo.pulse}
-                            >
-                                {hoverStatusInfo.label}
-                            </Badge>
-                        </div>
-                        <span className="office-seat-tooltip-seat">{hoveredSeat.seatLabel}</span>
-                    </div>
-                )}
+                {hoveredSeat && <OfficeSeatTooltip hoveredSeat={hoveredSeat} />}
 
-                {!loadFailed && legendOpen && (
-                    <aside
-                        id="office-legend-popover"
-                        className="office-legend-popover"
-                        aria-label="오피스 상태 및 역할 범례"
-                        onPointerDown={(event) => event.stopPropagation()}
-                    >
-                        <div className="office-legend-section">
-                            <h3 className="office-legend-heading">상태 표시</h3>
-                            <ul className="office-legend-list">
-                                <li className="office-legend-item">
-                                    <img className="office-legend-icon" src={`${assetBase}status_running.png`} alt="" />
-                                    <span>실행 중 · 타이핑/독서 및 모니터 켜짐</span>
-                                </li>
-                                <li className="office-legend-item">
-                                    <img className="office-legend-icon" src={`${assetBase}status_approval.png`} alt="" />
-                                    <span>승인 대기 또는 대기열</span>
-                                </li>
-                                <li className="office-legend-item">
-                                    <img className="office-legend-icon" src={`${assetBase}status_failed.png`} alt="" />
-                                    <span>작업 실패</span>
-                                </li>
-                                <li className="office-legend-item">
-                                    <span className="office-legend-swatch" aria-hidden="true" />
-                                    <span>선택된 좌석 (작업 지시 대상)</span>
-                                </li>
-                            </ul>
-                        </div>
-
-                        <div className="office-legend-section">
-                            <h3 className="office-legend-heading">구역별 역할</h3>
-                            <div className="office-legend-roles">
-                                <Badge roleId="pm">PM · 중앙 상단</Badge>
-                                <Badge roleId="planner">Planner · 중앙 위</Badge>
-                                <Badge roleId="researcher">Researcher · 중앙 위</Badge>
-                                <Badge roleId="developer">Developer · 중앙 아래</Badge>
-                                <Badge roleId="qa">QA · 프로젝트실</Badge>
-                                <Badge roleId="editor">Editor · 프로젝트실</Badge>
-                            </div>
-                        </div>
-                    </aside>
-                )}
+                {!loadFailed && legendOpen && <OfficeLegendPopover />}
 
                 {!loadFailed && (
-                    <div
-                        className="office-viewport-hud"
-                        role="toolbar"
-                        aria-label="오피스 뷰포트 조작"
-                        onPointerDown={(event) => event.stopPropagation()}
-                    >
-                        <button
-                            type="button"
-                            className="office-hud-btn"
-                            aria-label="오피스 축소"
-                            disabled={zoomScale <= OFFICE_MIN_ZOOM + 0.001}
-                            onClick={() => viewportRef.current?.zoomOut()}
-                        >
-                            -
-                        </button>
-                        <span className="office-hud-scale" aria-live="polite">
-                            {zoomPercent}%
-                        </span>
-                        <button
-                            type="button"
-                            className="office-hud-btn"
-                            aria-label="오피스 확대"
-                            disabled={zoomScale >= OFFICE_MAX_ZOOM - 0.001}
-                            onClick={() => viewportRef.current?.zoomIn()}
-                        >
-                            +
-                        </button>
-                        <span className="office-hud-divider" aria-hidden="true" />
-                        <button
-                            type="button"
-                            className="office-hud-btn"
-                            onClick={() => viewportRef.current?.reset()}
-                        >
-                            전체 보기
-                        </button>
-                        <button
-                            type="button"
-                            className="office-hud-btn"
-                            aria-expanded={legendOpen}
-                            aria-controls="office-legend-popover"
-                            onClick={() => setLegendOpen((open) => !open)}
-                        >
-                            범례
-                        </button>
-                    </div>
+                    <OfficeViewportHud
+                        zoomScale={zoomScale}
+                        legendOpen={legendOpen}
+                        onZoomOut={() => viewportRef.current?.zoomOut()}
+                        onZoomIn={() => viewportRef.current?.zoomIn()}
+                        onReset={() => viewportRef.current?.reset()}
+                        onToggleLegend={() => setLegendOpen((open) => !open)}
+                    />
                 )}
             </div>
 

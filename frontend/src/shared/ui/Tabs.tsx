@@ -25,6 +25,12 @@ export interface TabsProps<T extends string> {
 }
 
 
+/**
+ * 방향키·Home·End 키보드 탐색을 지원하는 ARIA `tablist` 공통 탭 컴포넌트
+ *
+ * @param props 탭 옵션 목록·현재 값·변경 콜백·접근성 라벨 및 스타일 변형
+ * @returns 탭 목록 컨테이너 JSX 요소
+ */
 export function Tabs<T extends string>({
     options,
     value,

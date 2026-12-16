@@ -1,6 +1,6 @@
 /* ==========================================================================
- * Pixel Agent Office — Native Interactive Control Defaults
- * Provides pixel-beveled dark studio styling across buttons, inputs, dialogs.
+ * Pixel Agent Office — 네이티브 인터랙티브 컨트롤 기본 스타일
+ * 버튼·입력·선택·다이얼로그 공통 다크 픽셀 스튜디오 스타일 정의
  * ========================================================================== */
 
 button {
@@ -61,6 +61,7 @@ button[aria-pressed='true'] {
     color: var(--color-pure-white);
 }
 
+/* 입력·선택·텍스트영역 기본 스타일 */
 input:not([type='checkbox'], [type='radio']),
 select,
 textarea {
@@ -131,6 +132,7 @@ dialog {
     color-scheme: dark;
 }
 
+/* 모바일 터치 영역 최소 높이 보정 */
 @media (width < 48rem) {
     button,
     summary {

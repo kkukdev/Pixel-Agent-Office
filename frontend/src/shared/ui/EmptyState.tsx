@@ -14,6 +14,12 @@ export interface EmptyStateProps {
 }
 
 
+/**
+ * 빈 목록 또는 로딩 대기 상태를 아이콘·스피너·안내 문구로 표시하는 공통 상태 박스
+ *
+ * @param props 제목·설명·아이콘·액션 버튼·로딩/컴팩트 표시 옵션
+ * @returns 빈 상태 컨테이너 JSX 요소
+ */
 export function EmptyState({
     title,
     description,

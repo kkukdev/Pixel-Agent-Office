@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { getErrorMessage } from '../../shared/api/apiClient'
 import { AlertBanner, Badge, Button, Panel, Tabs, type TabOption } from '../../shared/ui'
 import { PermissionModeSelector } from '../tasks/PermissionModeSelector'
 import {
@@ -8,6 +9,8 @@ import {
     type PermissionMode,
     type ResearchTimeMode,
 } from './researchScheduleApi'
+import { computeLeadStartPreview } from './researchTimeFormat'
+import './ResearchScheduleForm.css'
 
 
 const TIME_MODE_OPTIONS: TabOption<ResearchTimeMode>[] = [
@@ -16,22 +19,12 @@ const TIME_MODE_OPTIONS: TabOption<ResearchTimeMode>[] = [
 ]
 
 
-function computeLeadStartPreview(localTime: string, leadMinutesRaw: string): string | null {
-    const match = /^(\d{2}):(\d{2})$/.exec(localTime)
-    const lead = Number(leadMinutesRaw)
-    if (!match || !Number.isInteger(lead) || lead < 1 || lead > 1439) return null
-
-    const targetMinutes = Number(match[1]) * 60 + Number(match[2])
-    const startRaw = targetMinutes - lead
-    const isPreviousDay = startRaw < 0
-    const normalized = ((startRaw % 1440) + 1440) % 1440
-    const hours = String(Math.floor(normalized / 60)).padStart(2, '0')
-    const minutes = String(normalized % 60).padStart(2, '0')
-
-    return `${isPreviousDay ? '전날 ' : ''}${hours}:${minutes}`
-}
-
-
+/**
+ * 매일 반복 실행할 정기 리서치 예약 신규 등록 폼 패널
+ *
+ * @param props 등록 완료 시 생성된 예약 ID를 전달하는 콜백
+ * @returns 예약 등록 폼 패널 JSX 요소
+ */
 export function ResearchScheduleForm({ onRegistered }: { onRegistered: (scheduleId: string) => void }) {
     const [instruction, setInstruction] = useState('')
     const [timeMode, setTimeMode] = useState<ResearchTimeMode>('start_at')
@@ -73,7 +66,7 @@ export function ResearchScheduleForm({ onRegistered }: { onRegistered: (schedule
             onRegistered(result.schedule_id)
         } catch (error) {
             if (!controller.signal.aborted) {
-                setFeedback({ error: true, message: error instanceof Error ? error.message : '예약 등록에 실패했습니다.' })
+                setFeedback({ error: true, message: getErrorMessage(error, '예약 등록에 실패했습니다.') })
             }
         } finally {
             pending.current = null

@@ -12,6 +12,12 @@ interface SystemStatusBannersProps {
 }
 
 
+/**
+ * SSE 재연결·연결 끊김 및 좌석 설정 조회 실패 시 상단 시스템 경고 배너를 모아 표시하는 컴포넌트
+ *
+ * @param props GitHub 연결 여부·SSE 상태·좌석 설정 오류 및 재시도/새로고침 콜백
+ * @returns 시스템 상태 알림 묶음 또는 이상 없을 시 null
+ */
 export function SystemStatusBanners({
     isConnected,
     connectionStatus,

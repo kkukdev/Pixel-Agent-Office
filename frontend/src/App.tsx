@@ -1,222 +1,79 @@
 import './App.css'
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useCallback, useState } from 'react'
 
-import { AppHeader, type AppSection } from './app/AppHeader'
-import { MobileBottomNav, type MobileNavTab } from './app/MobileBottomNav'
+import { AppHeader } from './app/AppHeader'
+import { MobileBottomNav } from './app/MobileBottomNav'
 import { SectionView } from './app/SectionView'
 import { SystemStatusBanners } from './app/SystemStatusBanners'
-import { WorkspaceView, type DeveloperWorkload, type MobileView } from './app/WorkspaceView'
+import { useAppNavigation } from './app/useAppNavigation'
+import { useOfficeWorkspaceSync } from './app/useOfficeWorkspaceSync'
+import { WorkspaceView } from './app/WorkspaceView'
 import type { AccountAuthStatus } from './features/auth/GitHubAccount'
-import { loadOfficeSeatAssignments } from './features/office/loadOfficeSeatAssignments'
 import { ResearchSchedules } from './features/research/ResearchSchedules'
 import { ModelSettings } from './features/settings/ModelSettings'
 import { TaskDetailDialog } from './features/tasks/TaskDetailDialog'
-import { useTaskSummaryCounts } from './features/tasks/useTaskSummaryCounts'
-
-import type { OfficeControls, DeveloperSeatStatus } from './engine/world/createOfficeLayout'
-import type { OfficeSeatOption, OfficeSeatVisualStatus } from './engine/world/officeSeat'
-import { useTaskEvents } from './shared/api/useTaskEvents'
 
 
-type OpenTask = { taskId: string; trigger: HTMLElement | null }
-
-
+/**
+ * Pixel Agent Office 최상위 애플리케이션 셸 컴포넌트
+ *
+ * @returns 헤더·본문 섹션·모바일 하단 바·작업 상세 모달을 포함한 루트 UI
+ */
 function App() {
-    const [activeSection, setActiveSection] = useState<AppSection>('workspace')
-    const [selectedSeatId, setSelectedSeatId] = useState<string | null>(null)
-    const [officeControls, setOfficeControls] = useState<OfficeControls | null>(null)
-    const [configuredSeats, setConfiguredSeats] = useState<OfficeSeatOption[] | null>(null)
-    const [seatSettingsError, setSeatSettingsError] = useState('')
-    const [seatSettingsRetry, setSeatSettingsRetry] = useState(0)
     const [isGitHubConnected, setIsGitHubConnected] = useState(false)
     const [authStatus, setAuthStatus] = useState<AccountAuthStatus>('loading')
     const [authRetryToken, setAuthRetryToken] = useState(0)
-    const [openTask, setOpenTask] = useState<OpenTask | null>(null)
-    const [taskListRevision, setTaskListRevision] = useState(0)
-    const [developerWorkload, setDeveloperWorkload] = useState<DeveloperWorkload | null>(null)
-    const [mobileView, setMobileView] = useState<MobileView>('office')
-    const taskCommandHeadingRef = useRef<HTMLHeadingElement>(null)
-    const taskListHeadingRef = useRef<HTMLHeadingElement>(null)
 
-    const { connectionStatus, eventRevision } = useTaskEvents(isGitHubConnected)
-    const taskSummary = useTaskSummaryCounts(isGitHubConnected, eventRevision + taskListRevision)
-    const seatOptions = configuredSeats ?? officeControls?.seatOptions ?? []
-    const selectedSeat = seatOptions.find(({ id }) => id === selectedSeatId)
+    const {
+        activeSection,
+        setActiveSection,
+        mobileView,
+        activeMobileTab,
+        openTask,
+        taskListRevision,
+        taskCommandHeadingRef,
+        taskListHeadingRef,
+        showTask,
+        showRegisteredTask,
+        handleMobileTabSelect,
+        showSeatCommand,
+        jumpToApprovals,
+        selectOpenTask,
+        dismissOpenTask,
+        resetNavigationOnDisconnect,
+    } = useAppNavigation()
+
+    const {
+        connectionStatus,
+        eventRevision,
+        taskSummary,
+        officeControls,
+        setOfficeControls,
+        seatOptions,
+        selectedSeatId,
+        setSelectedSeatId,
+        selectedSeat,
+        selectedSeatStatus,
+        seatSettingsError,
+        retrySeatSettings,
+        developerStatus,
+        liveDeveloperWorkload,
+        resetWorkspaceOnDisconnect,
+    } = useOfficeWorkspaceSync(isGitHubConnected, taskListRevision)
 
     const handleGitHubConnectionChange = useCallback((connected: boolean) => {
         setIsGitHubConnected(connected)
         if (!connected) {
-            setActiveSection('workspace')
-            setOpenTask(null)
-            setConfiguredSeats(null)
-            setSeatSettingsError('')
-            setDeveloperWorkload(null)
+            resetNavigationOnDisconnect()
+            resetWorkspaceOnDisconnect()
         }
-    }, [])
+    }, [resetNavigationOnDisconnect, resetWorkspaceOnDisconnect])
 
     const handleAuthRetry = useCallback(() => {
         setAuthStatus('loading')
         setAuthRetryToken((token) => token + 1)
     }, [])
-
-    function showTask(taskId: string, trigger: HTMLElement) {
-        setMobileView('dashboard')
-        setOpenTask({ taskId, trigger })
-    }
-
-    function showRegisteredTask(taskId: string) {
-        const focused = document.activeElement
-        const trigger = focused instanceof HTMLElement && focused !== document.body ? focused : null
-        setTaskListRevision((revision) => revision + 1)
-        setMobileView('dashboard')
-        setOpenTask({ taskId, trigger })
-    }
-
-    function handleMobileTabSelect(tab: MobileNavTab) {
-        if (tab === 'office') {
-            setActiveSection('workspace')
-            setMobileView('office')
-        } else if (tab === 'tasks') {
-            setActiveSection('workspace')
-            setMobileView('dashboard')
-        } else if (tab === 'schedules') {
-            setActiveSection('schedules')
-        } else {
-            setActiveSection('models')
-        }
-        window.scrollTo(0, 0)
-    }
-
-    function showSeatCommand() {
-        setActiveSection('workspace')
-        setMobileView('dashboard')
-        window.requestAnimationFrame(() => taskCommandHeadingRef.current?.focus())
-    }
-
-    function jumpToApprovals() {
-        setActiveSection('workspace')
-        setMobileView('dashboard')
-        window.requestAnimationFrame(() => taskListHeadingRef.current?.focus())
-    }
-
-    useEffect(() => {
-        if (!officeControls) return
-
-        if (!isGitHubConnected) {
-            officeControls.applySeatAssignments(null)
-            return
-        }
-
-        const controls = officeControls
-        const controller = new AbortController()
-
-        async function loadSeatSettings() {
-            try {
-                const assignments = await loadOfficeSeatAssignments(controller.signal)
-                if (controller.signal.aborted) return
-
-                const options = controls.applySeatAssignments(assignments)
-                setConfiguredSeats(options)
-                setSelectedSeatId((current) => assignments.has(current ?? '') ? current : null)
-                setSeatSettingsError('')
-            } catch (error) {
-                if (controller.signal.aborted) return
-
-                setSeatSettingsError(
-                    error instanceof Error ? error.message : '좌석 설정을 조회하지 못했습니다.',
-                )
-            }
-        }
-
-        void loadSeatSettings()
-        return () => controller.abort()
-    }, [isGitHubConnected, officeControls, seatSettingsRetry, eventRevision])
-
-    useEffect(() => {
-        if (!isGitHubConnected || connectionStatus !== 'connected') {
-            return
-        }
-
-        const controller = new AbortController()
-
-        async function loadDeveloperStatus() {
-            try {
-                const response = await fetch('/api/office/developer-status', {
-                    signal: controller.signal,
-                    cache: 'no-store',
-                })
-
-                if (!response.ok) throw new Error('Developer 상태 조회 실패')
-
-                const workload: DeveloperWorkload = await response.json()
-                if (
-                    !workload
-                    || !Number.isSafeInteger(workload.queued)
-                    || !Number.isSafeInteger(workload.running)
-                    || workload.queued < 0
-                    || workload.running < 0
-                ) {
-                    throw new Error('Developer 상태 응답 형식 오류')
-                }
-
-                if (!controller.signal.aborted) setDeveloperWorkload(workload)
-            } catch {
-                if (!controller.signal.aborted) setDeveloperWorkload(null)
-            }
-        }
-
-        void loadDeveloperStatus()
-        return () => controller.abort()
-    }, [isGitHubConnected, connectionStatus, eventRevision])
-
-    const liveDeveloperWorkload = isGitHubConnected && connectionStatus === 'connected'
-        ? developerWorkload
-        : null
-
-    let developerStatus: DeveloperSeatStatus = 'unknown'
-
-    if (liveDeveloperWorkload) {
-        if (liveDeveloperWorkload.running > 0) developerStatus = 'running'
-        else if (liveDeveloperWorkload.queued > 0) developerStatus = 'queued'
-        else developerStatus = 'idle'
-    }
-
-    const roleStatuses = useMemo(() => {
-        const statuses = new Map<string, OfficeSeatVisualStatus>()
-        if (isGitHubConnected && connectionStatus === 'connected') {
-            if (developerStatus === 'running') {
-                statuses.set('developer', 'running')
-            } else if (developerStatus === 'queued') {
-                statuses.set('developer', 'queued')
-            }
-
-            for (const roleId of taskSummary?.awaitingRoles ?? []) {
-                statuses.set(roleId, 'waiting_approval')
-            }
-        }
-        return statuses
-    }, [isGitHubConnected, connectionStatus, developerStatus, taskSummary])
-
-    useEffect(() => {
-        officeControls?.setRoleStatuses(roleStatuses)
-    }, [officeControls, roleStatuses])
-
-    useEffect(() => {
-        officeControls?.setSelectedSeat(selectedSeatId)
-    }, [officeControls, selectedSeatId])
-
-    const selectedSeatStatus: OfficeSeatVisualStatus = selectedSeat?.roleId
-        ? (roleStatuses.get(selectedSeat.roleId) ?? (selectedSeat.isRunning ? 'running' : 'idle'))
-        : 'idle'
-
-    const activeMobileTab: MobileNavTab = activeSection === 'schedules'
-        ? 'schedules'
-        : activeSection === 'models'
-            ? 'models'
-            : mobileView === 'dashboard'
-                ? 'tasks'
-                : 'office'
 
     return (
         <div className={`app-shell${isGitHubConnected ? ' app-shell--with-bottom-nav' : ''}`}>
@@ -241,10 +98,7 @@ function App() {
                     isConnected={isGitHubConnected}
                     connectionStatus={connectionStatus}
                     seatSettingsError={seatSettingsError}
-                    onRetrySeatSettings={() => {
-                        setSeatSettingsError('')
-                        setSeatSettingsRetry((retry) => retry + 1)
-                    }}
+                    onRetrySeatSettings={retrySeatSettings}
                     onReloadPage={() => window.location.reload()}
                 />
 
@@ -309,8 +163,8 @@ function App() {
                     trigger={openTask.trigger}
                     fallbackFocusRef={taskListHeadingRef}
                     eventRevision={eventRevision}
-                    onSelectTask={(taskId) => setOpenTask((current) => current && { ...current, taskId })}
-                    onDismiss={() => setOpenTask(null)}
+                    onSelectTask={selectOpenTask}
+                    onDismiss={dismissOpenTask}
                 />
             )}
         </div>

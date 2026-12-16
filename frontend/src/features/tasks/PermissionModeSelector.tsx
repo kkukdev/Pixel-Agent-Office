@@ -34,6 +34,12 @@ const PERMISSION_OPTIONS: readonly PermissionOptionMeta[] = [
 ]
 
 
+/**
+ * 작업 권한 모드(A 승인형·B 반자율형·C 자율형)를 키보드 방향키 탐색 가능한 라디오 그룹으로 선택하는 컴포넌트
+ *
+ * @param props 선택된 권한 모드, 변경 콜백, 비활성 여부 및 그룹 라벨
+ * @returns 권한 모드 선택기 JSX 요소
+ */
 export function PermissionModeSelector({
     value,
     onChange,
@@ -53,6 +59,7 @@ export function PermissionModeSelector({
     function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
         if (disabled) return
 
+        // ARIA radiogroup roving tabindex 규칙에 따라 방향키로 순환 선택
         let nextIndex: number | null = null
         if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
             nextIndex = (index + 1) % PERMISSION_OPTIONS.length

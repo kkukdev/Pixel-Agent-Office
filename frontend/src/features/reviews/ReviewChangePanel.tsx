@@ -1,8 +1,12 @@
 import { useState } from 'react'
 
-import { AlertBanner, Badge, Button } from '../../shared/ui'
-import type { ReviewDecisionFeedback } from './ReviewPermissionPanel'
-import './ReviewDecisionCard.css'
+import { ApiError, getErrorMessage, requestVoid } from '../../shared/api/apiClient'
+import { Badge, Button } from '../../shared/ui'
+import {
+    ReviewDecisionCard,
+    type DecisionCardState,
+    type ReviewDecisionFeedback,
+} from './ReviewDecisionCard'
 
 
 type ChangeDecision = 'approved' | 'denied'
@@ -20,7 +24,7 @@ export type RequirementChangeRequest = {
     follow_up: ChangeFollowUp | null
 }
 
-const actionLabels: Record<ChangeAction, string> = {
+const ACTION_LABELS: Record<ChangeAction, string> = {
     approved: '승인',
     denied: '거절',
     explore_alternatives: '다른 방법 탐색',
@@ -28,7 +32,7 @@ const actionLabels: Record<ChangeAction, string> = {
     stop: '작업 중단',
 }
 
-const followUpOptions: {
+const FOLLOW_UP_OPTIONS: {
     action: ChangeFollowUp
     label: string
     description: string
@@ -55,6 +59,12 @@ const followUpOptions: {
 ]
 
 
+/**
+ * 요구사항 변경안 전·후 비교, 승인/거절 및 거절 후속 방향 선택 의사결정 패널
+ *
+ * @param props 작업 ID, 현재 작업 상태, 변경안 데이터 및 결정 완료 콜백
+ * @returns 요구사항 변경안 카드 JSX 요소
+ */
 export function ReviewChangePanel({
     taskId,
     taskStatus,
@@ -74,11 +84,17 @@ export function ReviewChangePanel({
         && request.status === 'denied' && request.follow_up === null
     const needsAction = canDecide || canChooseFollowUp
 
-    const cardStateClass = needsAction
-        ? 'review-decision-card--pending'
+    const cardState: DecisionCardState = needsAction
+        ? 'pending'
         : request.status === 'approved'
-            ? 'review-decision-card--approved'
-            : 'review-decision-card--denied'
+            ? 'approved'
+            : 'denied'
+
+    const subtitle = canDecide
+        ? '원래 요구사항과 제안 변경을 비교한 뒤 승인 또는 거절을 선택해 주세요.'
+        : canChooseFollowUp
+            ? '변경안을 거절했습니다. 에이전트의 다음 진행 방향을 선택해 주세요.'
+            : '이 작업에서 제안된 요구사항 변경 내용과 결정 이력입니다.'
 
     async function submitAction(action: ChangeAction) {
         if (actionInProgress !== null) return
@@ -88,67 +104,54 @@ export function ReviewChangePanel({
         try {
             const isDecision = action === 'approved' || action === 'denied'
             const path = `/api/tasks/${encodeURIComponent(taskId)}/change-requests/${encodeURIComponent(request.request_id)}`
-            const response = await fetch(isDecision ? path : `${path}/follow-up`, {
+            await requestVoid(isDecision ? path : `${path}/follow-up`, {
                 method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Office-Action': isDecision ? 'task-change-decision' : 'task-change-follow-up',
+                action: isDecision ? 'task-change-decision' : 'task-change-follow-up',
+                jsonBody: isDecision ? { decision: action } : { follow_up: action },
+                expectedStatus: 204,
+                fallbackMessage: '변경안에 대한 결정을 저장하지 못했습니다.',
+                statusMessages: {
+                    401: 'GitHub 계정을 다시 연결해 주세요.',
                 },
-                body: JSON.stringify(isDecision ? { decision: action } : { follow_up: action }),
             })
-
-            if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-            if (response.status === 409) {
-                onProcessed({ status: 'error', message: '변경안의 상태가 바뀌었습니다. 최신 상태를 확인해 주세요.' })
-                return
-            }
-            if (response.status !== 204) throw new Error('변경안에 대한 결정을 저장하지 못했습니다.')
 
             onProcessed({ status: 'saved', message: '변경안에 대한 결정을 저장했습니다.' })
         } catch (error) {
-            setErrorMessage(error instanceof Error ? error.message : '변경안에 대한 결정을 저장하지 못했습니다.')
+            if (error instanceof ApiError && error.status === 409) {
+                onProcessed({ status: 'error', message: '변경안의 상태가 바뀌었습니다. 최신 상태를 확인해 주세요.' })
+                return
+            }
+            setErrorMessage(getErrorMessage(error, '변경안에 대한 결정을 저장하지 못했습니다.'))
         } finally {
             setActionInProgress(null)
         }
     }
 
     return (
-        <section
-            className={`review-decision-card ${cardStateClass}`}
-            aria-labelledby="review-change-title"
+        <ReviewDecisionCard
+            state={cardState}
+            titleId="review-change-title"
+            title="요구사항 변경안"
+            subtitle={subtitle}
+            requestId={request.request_id}
+            badges={(
+                <>
+                    {canDecide && <Badge tone="warning" dot pulse>변경안 승인 대기</Badge>}
+                    {canChooseFollowUp && <Badge tone="warning" dot pulse>후속 방향 선택</Badge>}
+                    {!needsAction && request.status === 'approved' && (
+                        <Badge tone="success" dot>변경안 승인됨</Badge>
+                    )}
+                    {!needsAction && request.status === 'denied' && (
+                        <Badge tone="neutral" dot>변경안 거절됨</Badge>
+                    )}
+                    {!needsAction && request.status === 'pending' && (
+                        <Badge tone="neutral">검토 대기</Badge>
+                    )}
+                    <Badge tone="brand">요구사항 변경</Badge>
+                </>
+            )}
+            errorMessage={errorMessage}
         >
-            <header className="review-decision-header">
-                <div className="review-decision-title-group">
-                    <div className="review-decision-badges">
-                        {canDecide && <Badge tone="warning" dot pulse>변경안 승인 대기</Badge>}
-                        {canChooseFollowUp && <Badge tone="warning" dot pulse>후속 방향 선택</Badge>}
-                        {!needsAction && request.status === 'approved' && (
-                            <Badge tone="success" dot>변경안 승인됨</Badge>
-                        )}
-                        {!needsAction && request.status === 'denied' && (
-                            <Badge tone="neutral" dot>변경안 거절됨</Badge>
-                        )}
-                        {!needsAction && request.status === 'pending' && (
-                            <Badge tone="neutral">검토 대기</Badge>
-                        )}
-                        <Badge tone="brand">요구사항 변경</Badge>
-                    </div>
-                    <h3 id="review-change-title" className="review-decision-title">
-                        요구사항 변경안
-                    </h3>
-                    <p className="review-decision-subtitle">
-                        {canDecide
-                            ? '원래 요구사항과 제안 변경을 비교한 뒤 승인 또는 거절을 선택해 주세요.'
-                            : canChooseFollowUp
-                                ? '변경안을 거절했습니다. 에이전트의 다음 진행 방향을 선택해 주세요.'
-                                : '이 작업에서 제안된 요구사항 변경 내용과 결정 이력입니다.'}
-                    </p>
-                </div>
-                <span className="review-decision-id" title={request.request_id}>
-                    #{request.request_id.slice(0, 8)}
-                </span>
-            </header>
-
             <div className="decision-compare-grid">
                 <article className="decision-compare-box" aria-label="원래 요구사항">
                     <div className="decision-compare-head">
@@ -194,13 +197,13 @@ export function ReviewChangePanel({
                     <span className="decision-resolution-item">
                         <span>검토 결과</span>
                         <Badge tone={request.status === 'approved' ? 'success' : 'danger'}>
-                            {actionLabels[request.status]}
+                            {ACTION_LABELS[request.status]}
                         </Badge>
                     </span>
                     {request.follow_up && (
                         <span className="decision-resolution-item">
                             <span>선택한 방향</span>
-                            <Badge tone="brand">{actionLabels[request.follow_up]}</Badge>
+                            <Badge tone="brand">{ACTION_LABELS[request.follow_up]}</Badge>
                         </span>
                     )}
                 </div>
@@ -236,7 +239,7 @@ export function ReviewChangePanel({
                 <div className="decision-footer">
                     <p className="decision-footer-prompt">후속 진행 방향 선택</p>
                     <div className="decision-followup-grid">
-                        {followUpOptions.map((option) => (
+                        {FOLLOW_UP_OPTIONS.map((option) => (
                             <div key={option.action} className="decision-followup-option">
                                 <p className="decision-followup-desc">{option.description}</p>
                                 <Button
@@ -254,10 +257,6 @@ export function ReviewChangePanel({
                     </div>
                 </div>
             )}
-
-            {errorMessage && (
-                <AlertBanner tone="danger" compact>{errorMessage}</AlertBanner>
-            )}
-        </section>
+        </ReviewDecisionCard>
     )
 }

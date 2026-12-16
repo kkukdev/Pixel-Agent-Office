@@ -1,3 +1,4 @@
+/* 빈 상태·로딩 안내 컨테이너 및 픽셀 스피너 스타일 */
 .ui-empty-state {
     display: grid;
     justify-items: center;

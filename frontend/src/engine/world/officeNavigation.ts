@@ -50,6 +50,15 @@ interface PathNode {
 }
 
 
+/**
+ * 두 좌표 사이를 직선 또는 1회 직각 꺾임(L자)으로 장애물 없이 연결 가능한지 검사
+ *
+ * @param from 시작 발 위치(px)
+ * @param to 도착 발 위치(px)
+ * @param floorBounds 이동 가능한 오피스 바닥 사각형
+ * @param walls 벽·가구·소품 충돌 영역 목록
+ * @returns 연결 가능한 경유점 목록 또는 차단 시 null
+ */
 function connectOrthogonally(
     from: PointData,
     to: PointData,
@@ -75,13 +84,14 @@ function connectOrthogonally(
 
 
 /**
- * 시작 발 위치에서 목적지까지 벽을 피하는 경유점을 찾기
- * 반환한 경로에는 목적지가 포함되며, 도달할 수 없으면 null을 반환
+ * 8px 반타일 격자 A* 탐색으로 시작 발 위치에서 목적지까지 장애물을 우회하는 직교 경유점 계산
+ * 탐색 결과에 목적지를 포함해 직교 단축(simplification)을 적용하며 도달 불가 시 null 반환
  *
- * @param start
- * @param goal
- * @param floorBounds
- * @param walls
+ * @param start 오피스 좌표계 시작 발 위치(px)
+ * @param goal 오피스 좌표계 목적지 발 위치(px)
+ * @param floorBounds 이동 가능한 바닥 영역 사각형
+ * @param walls 벽·가구·소품 충돌 영역 목록
+ * @returns 단순화된 이동 경유점 목록 또는 경로 미존재 시 null
  */
 export function findOfficePath(
     start: PointData,
@@ -124,6 +134,7 @@ export function findOfficePath(
             points.reverse()
             points.push(...goalPath)
 
+            // A* 격자 경로를 직교 선분 단축으로 단순화해 불필요한 경유점 제거
             const simplified: PointData[] = []
             let from = start
 

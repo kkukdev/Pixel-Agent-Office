@@ -11,6 +11,9 @@ import {
     type TabOption,
 } from '../../shared/ui'
 import {
+    ACTIVE_PULSE_STATUSES,
+    ACTIVE_TASK_STATUSES,
+    AWAITING_DECISION_STATUSES,
     formatTaskTimestamp,
     roleLabels,
     statusLabels,
@@ -20,32 +23,84 @@ import type { TaskSummary } from './taskSummary'
 import './TaskList.css'
 
 
-const ACTIVE_STATUSES = new Set([
-    'queued',
-    'running',
-    'planning',
-    'waiting_children',
-    'waiting_dependencies',
-    'waiting_retry',
-])
-
-const AWAITING_STATUSES = new Set([
-    'waiting_approval',
-    'waiting_change_approval',
-    'waiting_change_decision',
-])
-
 type TaskFilter = 'all' | 'active' | 'awaiting_decision' | 'completed' | 'failed'
 
 
 function matchesFilter(task: TaskSummary, filter: TaskFilter): boolean {
     if (filter === 'all') return true
-    if (filter === 'active') return ACTIVE_STATUSES.has(task.status)
-    if (filter === 'awaiting_decision') return AWAITING_STATUSES.has(task.status)
+    if (filter === 'active') return ACTIVE_TASK_STATUSES.has(task.status)
+    if (filter === 'awaiting_decision') return AWAITING_DECISION_STATUSES.has(task.status)
     return task.status === filter
 }
 
 
+function TaskListCard({
+    task,
+    onOpenTask,
+}: {
+    task: TaskSummary
+    onOpenTask: (taskId: string, trigger: HTMLButtonElement) => void
+}) {
+    const isAwaiting = AWAITING_DECISION_STATUSES.has(task.status)
+    const statusText = statusLabels[task.status] ?? task.status
+    const roleName = task.role_id ? (roleLabels[task.role_id] ?? task.role_id) : null
+    const kindText = task.task_kind ? taskKindLabels[task.task_kind] : null
+    const title = task.summary || `작업 ${task.task_id.slice(0, 8)}`
+    const timestamp = formatTaskTimestamp(task.created_at)
+
+    return (
+        <li>
+            <button
+                type="button"
+                className={`task-card${isAwaiting ? ' task-card--attention' : ''}`}
+                aria-haspopup="dialog"
+                onClick={(event) => onOpenTask(task.task_id, event.currentTarget)}
+            >
+                <div className="task-card-top">
+                    <div className="task-card-tags">
+                        {roleName ? (
+                            <Badge roleId={task.role_id ?? undefined} tone="brand">
+                                {roleName}
+                            </Badge>
+                        ) : (
+                            <Badge tone="neutral">{kindText ?? '작업'}</Badge>
+                        )}
+                        {task.task_kind && task.task_kind !== 'command' && roleName && (
+                            <Badge tone="neutral">{kindText}</Badge>
+                        )}
+                    </div>
+                    <Badge
+                        tone={getTaskStatusTone(task.status)}
+                        dot
+                        pulse={ACTIVE_PULSE_STATUSES.has(task.status)}
+                    >
+                        {statusText}
+                    </Badge>
+                </div>
+
+                <span className="task-card-title">{title}</span>
+
+                <div className="task-card-meta">
+                    <span className="task-card-meta-left">
+                        <span>#{task.task_id.slice(0, 8)}</span>
+                        {task.permission_mode && (
+                            <span className="task-card-mode">모드 {task.permission_mode}</span>
+                        )}
+                    </span>
+                    {timestamp && <span>{timestamp}</span>}
+                </div>
+            </button>
+        </li>
+    )
+}
+
+
+/**
+ * 최근 작업 목록 조회, 상태 필터링, 승인 대기 알림 배너 및 상세 모달 진입 목록
+ *
+ * @param props SSE 갱신 리비전 및 작업 상세 열기 콜백
+ * @returns 작업 목록 셸 JSX 요소
+ */
 export function TaskList({
     eventRevision,
     onOpenTask,
@@ -59,12 +114,12 @@ export function TaskList({
     const state = useApiList<TaskSummary>('/api/tasks?limit=20', refreshCount + eventRevision)
     const items = state.status === 'ready' ? state.items : []
 
-    const awaitingTasks = items.filter((task) => AWAITING_STATUSES.has(task.status))
+    const awaitingTasks = items.filter((task) => AWAITING_DECISION_STATUSES.has(task.status))
     const visibleTasks = items.filter((task) => matchesFilter(task, filter))
 
     const filterCounts: Record<TaskFilter, number> = {
         all: items.length,
-        active: items.filter((task) => ACTIVE_STATUSES.has(task.status)).length,
+        active: items.filter((task) => ACTIVE_TASK_STATUSES.has(task.status)).length,
         awaiting_decision: awaitingTasks.length,
         completed: items.filter((task) => task.status === 'completed').length,
         failed: items.filter((task) => task.status === 'failed').length,
@@ -144,60 +199,13 @@ export function TaskList({
 
             {visibleTasks.length > 0 && (
                 <ul className="task-list-cards">
-                    {visibleTasks.map((task) => {
-                        const isAwaiting = AWAITING_STATUSES.has(task.status)
-                        const isRunning = task.status === 'running'
-                        const statusText = statusLabels[task.status] ?? task.status
-                        const roleName = task.role_id ? (roleLabels[task.role_id] ?? task.role_id) : null
-                        const kindText = task.task_kind ? taskKindLabels[task.task_kind] : null
-                        const title = task.summary || `작업 ${task.task_id.slice(0, 8)}`
-                        const timestamp = formatTaskTimestamp(task.created_at)
-
-                        return (
-                            <li key={task.task_id}>
-                                <button
-                                    type="button"
-                                    className={`task-card${isAwaiting ? ' task-card--attention' : ''}`}
-                                    aria-haspopup="dialog"
-                                    onClick={(event) => onOpenTask(task.task_id, event.currentTarget)}
-                                >
-                                    <div className="task-card-top">
-                                        <div className="task-card-tags">
-                                            {roleName ? (
-                                                <Badge roleId={task.role_id ?? undefined} tone="brand">
-                                                    {roleName}
-                                                </Badge>
-                                            ) : (
-                                                <Badge tone="neutral">{kindText ?? '작업'}</Badge>
-                                            )}
-                                            {task.task_kind && task.task_kind !== 'command' && roleName && (
-                                                <Badge tone="neutral">{kindText}</Badge>
-                                            )}
-                                        </div>
-                                        <Badge
-                                            tone={getTaskStatusTone(task.status)}
-                                            dot
-                                            pulse={isRunning || isAwaiting}
-                                        >
-                                            {statusText}
-                                        </Badge>
-                                    </div>
-
-                                    <span className="task-card-title">{title}</span>
-
-                                    <div className="task-card-meta">
-                                        <span className="task-card-meta-left">
-                                            <span>#{task.task_id.slice(0, 8)}</span>
-                                            {task.permission_mode && (
-                                                <span className="task-card-mode">모드 {task.permission_mode}</span>
-                                            )}
-                                        </span>
-                                        {timestamp && <span>{timestamp}</span>}
-                                    </div>
-                                </button>
-                            </li>
-                        )
-                    })}
+                    {visibleTasks.map((task) => (
+                        <TaskListCard
+                            key={task.task_id}
+                            task={task}
+                            onOpenTask={onOpenTask}
+                        />
+                    ))}
                 </ul>
             )}
         </div>

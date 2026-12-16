@@ -10,7 +10,73 @@ export interface OfficePcTextures {
 }
 
 
-// 오피스에 배치할 15석 업무 가구와 회의 테이블 레이아웃 생성 (576 x 448 컴팩트 맵 기준)
+/**
+ * 회의실(x: 416..560, y: 28..232) 중앙 테이블과 9석 회의 의자 및 충돌 영역 생성
+ *
+ * @param deskSide 측면 책상 텍스처
+ * @param meetingChairFront 상석 정면 의자 텍스처
+ * @param meetingChairSide 좌우 측면 의자 텍스처
+ * @returns 회의실 컨테이너 및 A* 회피용 충돌 사각형
+ */
+function createMeetingTableArea(
+    deskSide: Texture,
+    meetingChairFront: Texture,
+    meetingChairSide: Texture,
+) {
+    const meetingArea = new Container()
+    meetingArea.position.set(464, 72)
+
+    const halfTableWidth = 24
+    const segmentHeight = 56
+    const segmentPitch = 40
+    const tableWidth = halfTableWidth * 2
+
+    const headChair = new Sprite(meetingChairFront)
+    headChair.position.set((tableWidth - headChair.width) / 2, -6)
+    meetingArea.addChild(headChair)
+
+    for (let rowIndex = 0; rowIndex < 2; rowIndex++) {
+        const rowY = rowIndex * segmentPitch
+
+        const leftDesk = new Sprite(deskSide)
+        leftDesk.width = halfTableWidth
+        leftDesk.height = segmentHeight
+        leftDesk.position.set(0, rowY)
+
+        const rightDesk = new Sprite(deskSide)
+        rightDesk.width = halfTableWidth
+        rightDesk.height = segmentHeight
+        rightDesk.scale.x *= -1
+        rightDesk.position.set(tableWidth, rowY)
+
+        meetingArea.addChild(leftDesk, rightDesk)
+
+        for (const offsetY of [16, 36]) {
+            const y = rowY + offsetY
+
+            const leftChair = new Sprite(meetingChairSide)
+            leftChair.position.set(-14, y)
+
+            const rightChair = new Sprite(meetingChairSide)
+            rightChair.scale.x = -1
+            rightChair.position.set(tableWidth + 14, y)
+
+            meetingArea.addChild(leftChair, rightChair)
+        }
+    }
+
+    return {
+        container: meetingArea,
+        bounds: new Rectangle(456, 76, tableWidth + 16, 94),
+    }
+}
+
+
+/**
+ * 576×448(36×28 타일, 16px 격자) 컴팩트 오피스 맵의 15석 업무 가구(중앙 11석·프로젝트실 4석)와 회의실 테이블 배치
+ *
+ * @returns 가구 루트 컨테이너, 15석 좌석 제어 목록, 책상 충돌 영역 목록 및 PC 모니터 텍스처 묶음
+ */
 export async function createFurnitureLayout() {
     const base = `${import.meta.env.BASE_URL}assets/`
 
@@ -265,52 +331,11 @@ export async function createFurnitureLayout() {
     }
 
     // --------------------------------------------------------------------------
-    // 3. 회의실 테이블 및 의자 (x: 416..560, y: 28..232)
+    // 3. 회의실 테이블 및 의자(x: 416..560, y: 28..232)
     // --------------------------------------------------------------------------
-    const meetingArea = new Container()
-    meetingArea.position.set(464, 72)
+    const meetingArea = createMeetingTableArea(deskSide, meetingChairFront, meetingChairSide)
+    deskBounds.push(meetingArea.bounds)
 
-    const halfTableWidth = 24
-    const segmentHeight = 56
-    const segmentPitch = 40
-    const tableWidth = halfTableWidth * 2
-
-    const headChair = new Sprite(meetingChairFront)
-    headChair.position.set((tableWidth - headChair.width) / 2, -6)
-    meetingArea.addChild(headChair)
-
-    for (let rowIndex = 0; rowIndex < 2; rowIndex++) {
-        const rowY = rowIndex * segmentPitch
-
-        const leftDesk = new Sprite(deskSide)
-        leftDesk.width = halfTableWidth
-        leftDesk.height = segmentHeight
-        leftDesk.position.set(0, rowY)
-
-        const rightDesk = new Sprite(deskSide)
-        rightDesk.width = halfTableWidth
-        rightDesk.height = segmentHeight
-        rightDesk.scale.x *= -1
-        rightDesk.position.set(tableWidth, rowY)
-
-        meetingArea.addChild(leftDesk, rightDesk)
-
-        for (const offsetY of [16, 36]) {
-            const y = rowY + offsetY
-
-            const leftChair = new Sprite(meetingChairSide)
-            leftChair.position.set(-14, y)
-
-            const rightChair = new Sprite(meetingChairSide)
-            rightChair.scale.x = -1
-            rightChair.position.set(tableWidth + 14, y)
-
-            meetingArea.addChild(leftChair, rightChair)
-        }
-    }
-
-    deskBounds.push(new Rectangle(456, 76, tableWidth + 16, 94))
-
-    furniture.addChild(centralOffice, projectWorkstations, meetingArea)
+    furniture.addChild(centralOffice, projectWorkstations, meetingArea.container)
     return { container: furniture, seats, deskBounds, pcTextures }
 }

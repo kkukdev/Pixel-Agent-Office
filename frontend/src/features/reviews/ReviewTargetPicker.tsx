@@ -1,8 +1,10 @@
 import { useState } from 'react'
 
+import { getErrorMessage, requestJson } from '../../shared/api/apiClient'
 import { useApiList } from '../../shared/api/useApiList'
 import { AlertBanner, Button } from '../../shared/ui'
 import { PermissionModeSelector, type PermissionMode } from '../tasks/PermissionModeSelector'
+import './ReviewTargetPicker.css'
 
 
 type Project = { project_id: string }
@@ -10,6 +12,12 @@ type PullRequest = { number: number; title: string }
 type RegisteredReview = { taskId: string; projectId: string; pullNumber: number }
 
 
+/**
+ * 선택된 프로젝트의 열린 PR 목록을 조회해 드롭다운으로 제공하는 하위 선택기
+ *
+ * @param props 프로젝트 ID, 현재 선택된 PR 번호, 변경 콜백 및 제출 중 여부
+ * @returns PR 선택 드롭다운 및 상태 안내 요소
+ */
 function PullRequestPicker({
     projectId,
     pullNumber,
@@ -49,7 +57,7 @@ function PullRequestPicker({
             </select>
 
             {state.status === 'loading' && (
-                <p role="status" style={{ marginTop: '0.375rem', fontSize: 'var(--text-xs)' }}>
+                <p role="status" className="review-picker-status">
                     열린 PR을 불러오는 중입니다…
                 </p>
             )}
@@ -64,6 +72,12 @@ function PullRequestPicker({
 }
 
 
+/**
+ * 허용된 프로젝트와 열린 PR, 권한 모드를 선택해 수동 PR 리뷰 작업을 등록하는 폼
+ *
+ * @param props 리뷰 등록 완료 시 작업 ID를 전달하는 콜백
+ * @returns PR 리뷰 요청 폼 JSX 요소
+ */
 export function ReviewTargetPicker({
     onReviewRegistered,
 }: {
@@ -97,29 +111,20 @@ export function ReviewTargetPicker({
         setSubmitError('')
 
         try {
-            const response = await fetch(
+            const result = await requestJson<{ task_id?: unknown }>(
                 `/api/projects/${encodeURIComponent(projectId)}/reviews`,
                 {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Office-Action': 'review-create',
+                    action: 'review-create',
+                    jsonBody: { pull_number: number, permission_mode: permissionMode },
+                    expectedStatus: 202,
+                    fallbackMessage: '리뷰 요청을 등록하지 못했습니다.',
+                    statusMessages: {
+                        401: 'GitHub 계정을 다시 연결해 주세요.',
+                        404: '리뷰할 프로젝트 또는 PR을 찾을 수 없습니다.',
                     },
-                    body: JSON.stringify({ pull_number: number, permission_mode: permissionMode }),
                 },
             )
-
-            if (response.status === 401) {
-                throw new Error('GitHub 계정을 다시 연결해 주세요.')
-            }
-            if (response.status === 404) {
-                throw new Error('리뷰할 프로젝트 또는 PR을 찾을 수 없습니다.')
-            }
-            if (response.status !== 202) {
-                throw new Error('리뷰 요청을 등록하지 못했습니다.')
-            }
-
-            const result = await response.json()
             if (typeof result?.task_id !== 'string' || !result.task_id) {
                 throw new Error('접수된 작업 ID를 확인할 수 없습니다.')
             }
@@ -129,9 +134,7 @@ export function ReviewTargetPicker({
             setPermissionMode('B')
             onReviewRegistered(result.task_id)
         } catch (error) {
-            setSubmitError(
-                error instanceof Error ? error.message : '리뷰 요청을 등록하지 못했습니다.',
-            )
+            setSubmitError(getErrorMessage(error, '리뷰 요청을 등록하지 못했습니다.'))
         } finally {
             setIsSubmitting(false)
         }
@@ -157,7 +160,7 @@ export function ReviewTargetPicker({
                 </select>
 
                 {state.status === 'loading' && (
-                    <p role="status" style={{ marginTop: '0.375rem', fontSize: 'var(--text-xs)' }}>
+                    <p role="status" className="review-picker-status">
                         프로젝트를 불러오는 중입니다…
                     </p>
                 )}

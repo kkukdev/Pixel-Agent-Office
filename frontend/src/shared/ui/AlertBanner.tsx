@@ -16,6 +16,12 @@ export interface AlertBannerProps {
 }
 
 
+/**
+ * 정보·성공·경고·위험 상태 메시지를 좌측 강조선과 함께 표시하는 공통 알림 배너
+ *
+ * @param props 알림 톤·제목·본문·보조 액션 및 ARIA role 옵션
+ * @returns 알림 배너 JSX 요소
+ */
 export function AlertBanner({
     tone = 'info',
     title,

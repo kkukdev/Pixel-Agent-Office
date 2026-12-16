@@ -1,4 +1,5 @@
 import { OFFICE_CHARACTER_COUNT, type OfficeSeatAssignment } from '../../engine/world/officeSeat'
+import { requestJson } from '../../shared/api/apiClient'
 
 
 function isValidAppearance(appearance: unknown): appearance is number {
@@ -9,14 +10,21 @@ function isValidAppearance(appearance: unknown): appearance is number {
 }
 
 
+/**
+ * `/api/office/agents`에서 역할별 좌석 배치와 현재 임대 실행 중인 좌석 정보를 조회·검증해 맵으로 변환
+ *
+ * @param signal 요청 취소용 AbortSignal
+ * @returns 좌석 ID를 키로 하는 `OfficeSeatAssignment` 맵
+ */
 export async function loadOfficeSeatAssignments(signal: AbortSignal) {
-    const response = await fetch('/api/office/agents', { signal, cache: 'no-store' })
-
-    if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-    if (response.status === 503) throw new Error('에이전트의 역할과 좌석 설정을 확인해 주세요.')
-    if (!response.ok) throw new Error('좌석 설정을 조회하지 못했습니다.')
-
-    const data = await response.json()
+    const data = await requestJson<{ roles?: unknown; leased_seats?: unknown }>('/api/office/agents', {
+        signal,
+        fallbackMessage: '좌석 설정을 조회하지 못했습니다.',
+        statusMessages: {
+            401: 'GitHub 계정을 다시 연결해 주세요.',
+            503: '에이전트의 역할과 좌석 설정을 확인해 주세요.',
+        },
+    })
     if (!Array.isArray(data?.roles)) throw new Error('좌석 설정 응답 형식이 올바르지 않습니다.')
 
     const assignments = new Map<string, OfficeSeatAssignment>()
@@ -51,7 +59,7 @@ export async function loadOfficeSeatAssignments(signal: AbortSignal) {
         }
     }
 
-    // 실행 중인 좌석에는 임대가 끝날 때까지 점유 당시 역할과 외형을 표시한다.
+    // 실행 중인 좌석에는 임대가 끝날 때까지 점유 당시 역할과 외형을 표시
     const leasedSeats = data.leased_seats ?? []
     if (!Array.isArray(leasedSeats)) throw new Error('실행 중인 좌석 응답 형식이 올바르지 않습니다.')
 

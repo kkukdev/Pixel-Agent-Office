@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react'
 
+import { requestJson } from '../../shared/api/apiClient'
+import {
+    AWAITING_DECISION_STATUSES,
+    QUEUED_TASK_STATUSES,
+    RUNNING_TASK_STATUSES,
+} from './taskStatusLabels'
 import type { TaskSummary } from './taskSummary'
 
 
@@ -10,20 +16,14 @@ export interface TaskSummaryCounts {
     awaitingRoles: readonly string[]
 }
 
-const RUNNING_STATUSES = new Set(['running', 'planning'])
-const QUEUED_STATUSES = new Set([
-    'queued',
-    'waiting_children',
-    'waiting_dependencies',
-    'waiting_retry',
-])
-const APPROVAL_STATUSES = new Set([
-    'waiting_approval',
-    'waiting_change_approval',
-    'waiting_change_decision',
-])
 
-
+/**
+ * 최근 작업 최대 100건을 조회해 실행 중·대기·승인 대기 건수와 승인 대기 역할 목록을 집계하는 훅
+ *
+ * @param enabled 조회 활성화 여부(관리자 인증 완료 시 true)
+ * @param revision 재조회를 유발하는 이벤트·로컬 리비전 합계
+ * @returns 집계된 `TaskSummaryCounts` 또는 비활성·오류 시 null
+ */
 export function useTaskSummaryCounts(enabled: boolean, revision: number): TaskSummaryCounts | null {
     const [counts, setCounts] = useState<TaskSummaryCounts | null>(null)
 
@@ -34,13 +34,10 @@ export function useTaskSummaryCounts(enabled: boolean, revision: number): TaskSu
 
         async function loadSummary() {
             try {
-                const response = await fetch('/api/tasks?limit=100', {
+                const payload = await requestJson<unknown>('/api/tasks?limit=100', {
                     signal: controller.signal,
-                    cache: 'no-store',
+                    fallbackMessage: '작업 요약 조회 실패',
                 })
-                if (!response.ok) throw new Error('작업 요약 조회 실패')
-
-                const payload: unknown = await response.json()
                 if (!Array.isArray(payload)) throw new Error('작업 요약 응답 형식 오류')
 
                 let running = 0
@@ -50,14 +47,14 @@ export function useTaskSummaryCounts(enabled: boolean, revision: number): TaskSu
 
                 for (const item of payload as TaskSummary[]) {
                     const status = typeof item?.status === 'string' ? item.status : ''
-                    if (RUNNING_STATUSES.has(status)) {
+                    if (RUNNING_TASK_STATUSES.has(status)) {
                         running++
-                    } else if (APPROVAL_STATUSES.has(status)) {
+                    } else if (AWAITING_DECISION_STATUSES.has(status)) {
                         awaitingDecision++
                         if (typeof item?.role_id === 'string' && item.role_id) {
                             awaitingRoleSet.add(item.role_id)
                         }
-                    } else if (QUEUED_STATUSES.has(status)) {
+                    } else if (QUEUED_TASK_STATUSES.has(status)) {
                         queued++
                     }
                 }

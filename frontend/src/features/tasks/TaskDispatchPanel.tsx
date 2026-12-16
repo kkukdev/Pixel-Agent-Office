@@ -28,6 +28,12 @@ interface TaskDispatchPanelProps {
 }
 
 
+/**
+ * 에이전트 명령 지시 탭과 GitHub PR 수동 리뷰 요청 탭을 전환하는 우측 작업 지시 도크 패널
+ *
+ * @param props 활성 탭, 좌석 목록/선택 상태, 등록 완료 콜백 및 제목 포커스 ref
+ * @returns 작업 지시 패널 JSX 요소
+ */
 export function TaskDispatchPanel({
     activeTab,
     onTabChange,

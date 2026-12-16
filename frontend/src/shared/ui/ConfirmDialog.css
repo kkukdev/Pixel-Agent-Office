@@ -1,3 +1,4 @@
+/* 공통 확인 다이얼로그 모달 및 백드롭 스타일 */
 .ui-confirm-dialog {
     width: min(28rem, calc(100% - 2rem));
     padding: 0;

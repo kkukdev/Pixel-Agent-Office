@@ -1,3 +1,5 @@
+/* 공통 UI 프리미티브 컴포넌트 및 타입 재내보내기 진입점 */
+
 export { AlertBanner } from './AlertBanner'
 export type { AlertBannerProps, AlertTone } from './AlertBanner'
 
