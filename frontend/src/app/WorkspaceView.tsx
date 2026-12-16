@@ -1,18 +1,14 @@
 import { useCallback, useState, type RefObject } from 'react'
 
 import type { DeveloperSeatStatus, OfficeControls } from '../engine/world/createOfficeLayout'
-import {
-    OFFICE_UPPER_CENTER_SEAT_ID,
-    type OfficeSeatOption,
-    type OfficeSeatVisualStatus,
-} from '../engine/world/officeSeat'
+import type { OfficeSeatOption, OfficeSeatVisualStatus } from '../engine/world/officeSeat'
 import type { AccountAuthStatus } from '../features/auth/GitHubAccount'
 import { OnboardingCard } from '../features/auth/OnboardingCard'
 import { MobileSeatSheet } from '../features/office/MobileSeatSheet'
-import { OfficeCanvas } from '../features/office/OfficeCanvas'
 import { TaskDispatchPanel, type DispatchTab } from '../features/tasks/TaskDispatchPanel'
 import { TaskList } from '../features/tasks/TaskList'
-import { Badge, Button, Panel, type BadgeTone } from '../shared/ui'
+import { Panel } from '../shared/ui'
+import { OfficeStagePanel } from './OfficeStagePanel'
 import './WorkspaceView.css'
 
 
@@ -48,14 +44,12 @@ interface WorkspaceViewProps {
 }
 
 
-const developerBadgeTone: Record<DeveloperSeatStatus, BadgeTone> = {
-    running: 'success',
-    queued: 'warning',
-    idle: 'neutral',
-    unknown: 'neutral',
-}
-
-
+/**
+ * 픽셀 오피스 스테이지와 우측 작업 지시·목록 도크(미로그인 시 온보딩 카드)를 조합하는 메인 워크스페이스
+ *
+ * @param props 인증·좌석·작업량·내비게이션 상태 및 액션 콜백
+ * @returns 워크스페이스 그리드 및 모바일 좌석 시트 JSX 요소
+ */
 export function WorkspaceView({
     hidden,
     isConnected,
@@ -88,62 +82,21 @@ export function WorkspaceView({
         setMobileSheetOpen(true)
     }, [onSeatSelect])
 
-    const developerStatusText = developerStatus !== 'unknown' && developerWorkload
-        ? `Developer · 실행 ${developerWorkload.running} · 대기 ${developerWorkload.queued}`
-        : 'Developer 상태 미확인'
-
     return (
         <div hidden={hidden}>
             <div
                 className={`workspace-grid${isConnected ? '' : ' workspace-grid--onboarding'}`}
                 data-mobile-view={isConnected ? mobileView : 'all'}
             >
-                <Panel
-                    id="office-view"
-                    className="workspace-stage-panel"
-                    title={isConnected ? '픽셀 오피스' : '오피스 미리보기'}
-                    titleId="office-title"
-                    subtitle="15석 실시간 에이전트 작업 공간"
-                    actions={
-                        isConnected ? (
-                            <Badge
-                                tone={developerBadgeTone[developerStatus]}
-                                dot
-                                pulse={developerStatus === 'running'}
-                                mono
-                                role="status"
-                            >
-                                {developerStatusText}
-                            </Badge>
-                        ) : (
-                            <Badge tone="brand">15 Seats</Badge>
-                        )
-                    }
-                >
-                    <OfficeCanvas
-                        onSeatSelect={handleCanvasSeatSelect}
-                        onOfficeReady={onOfficeReady}
-                    />
-
-                    <div className="workspace-stage-footer">
-                        <span className="workspace-stage-hint">
-                            좌석 클릭·탭으로 담당자 선택 · 휠/핀치 또는 우측 하단 HUD로 확대·이동
-                        </span>
-                        <div className="workspace-stage-actions">
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={
-                                    !officeControls?.playMovementDemo
-                                    || !seatOptions.some(({ id }) => id === OFFICE_UPPER_CENTER_SEAT_ID)
-                                }
-                                onClick={() => officeControls?.playMovementDemo?.()}
-                            >
-                                이동 시연
-                            </Button>
-                        </div>
-                    </div>
-                </Panel>
+                <OfficeStagePanel
+                    isConnected={isConnected}
+                    seatOptions={seatOptions}
+                    officeControls={officeControls}
+                    developerStatus={developerStatus}
+                    developerWorkload={developerWorkload}
+                    onSeatSelect={handleCanvasSeatSelect}
+                    onOfficeReady={onOfficeReady}
+                />
 
                 {isConnected ? (
                     <div id="task-dashboard" className="workspace-dock">

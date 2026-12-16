@@ -1,6 +1,31 @@
 import type { TaskKind } from './taskSummary'
 
 
+export const RUNNING_TASK_STATUSES: ReadonlySet<string> = new Set(['running', 'planning'])
+
+export const QUEUED_TASK_STATUSES: ReadonlySet<string> = new Set([
+    'queued',
+    'waiting_children',
+    'waiting_dependencies',
+    'waiting_retry',
+])
+
+export const ACTIVE_TASK_STATUSES: ReadonlySet<string> = new Set([
+    ...RUNNING_TASK_STATUSES,
+    ...QUEUED_TASK_STATUSES,
+])
+
+export const AWAITING_DECISION_STATUSES: ReadonlySet<string> = new Set([
+    'waiting_approval',
+    'waiting_change_approval',
+    'waiting_change_decision',
+])
+
+export const ACTIVE_PULSE_STATUSES: ReadonlySet<string> = new Set([
+    'running',
+    ...AWAITING_DECISION_STATUSES,
+])
+
 export const statusLabels: Record<string, string> = {
     queued: '대기 중',
     running: '실행 중',

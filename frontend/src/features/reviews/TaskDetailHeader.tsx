@@ -1,5 +1,6 @@
 import { Badge, Button, getTaskStatusTone } from '../../shared/ui'
 import {
+    ACTIVE_PULSE_STATUSES,
     formatTaskTimestamp,
     roleLabels,
     statusLabels,
@@ -7,13 +8,6 @@ import {
 } from '../tasks/taskStatusLabels'
 import { resolveTaskHeading, type ReviewTask } from './reviewTaskValidation'
 
-
-const ACTIVE_PULSE_STATUSES = new Set([
-    'running',
-    'waiting_approval',
-    'waiting_change_approval',
-    'waiting_change_decision',
-])
 
 const PERMISSION_MODE_META: Record<string, { label: string; tone: 'neutral' | 'brand' | 'warning' }> = {
     A: { label: '모드 A · 승인형', tone: 'neutral' },

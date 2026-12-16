@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
 
 import { requestJson } from '../../shared/api/apiClient'
+import {
+    AWAITING_DECISION_STATUSES,
+    QUEUED_TASK_STATUSES,
+    RUNNING_TASK_STATUSES,
+} from './taskStatusLabels'
 import type { TaskSummary } from './taskSummary'
 
 
@@ -10,19 +15,6 @@ export interface TaskSummaryCounts {
     awaitingDecision: number
     awaitingRoles: readonly string[]
 }
-
-const RUNNING_STATUSES = new Set(['running', 'planning'])
-const QUEUED_STATUSES = new Set([
-    'queued',
-    'waiting_children',
-    'waiting_dependencies',
-    'waiting_retry',
-])
-const APPROVAL_STATUSES = new Set([
-    'waiting_approval',
-    'waiting_change_approval',
-    'waiting_change_decision',
-])
 
 
 export function useTaskSummaryCounts(enabled: boolean, revision: number): TaskSummaryCounts | null {
@@ -48,14 +40,14 @@ export function useTaskSummaryCounts(enabled: boolean, revision: number): TaskSu
 
                 for (const item of payload as TaskSummary[]) {
                     const status = typeof item?.status === 'string' ? item.status : ''
-                    if (RUNNING_STATUSES.has(status)) {
+                    if (RUNNING_TASK_STATUSES.has(status)) {
                         running++
-                    } else if (APPROVAL_STATUSES.has(status)) {
+                    } else if (AWAITING_DECISION_STATUSES.has(status)) {
                         awaitingDecision++
                         if (typeof item?.role_id === 'string' && item.role_id) {
                             awaitingRoleSet.add(item.role_id)
                         }
-                    } else if (QUEUED_STATUSES.has(status)) {
+                    } else if (QUEUED_TASK_STATUSES.has(status)) {
                         queued++
                     }
                 }
