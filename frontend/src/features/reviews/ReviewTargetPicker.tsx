@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { getErrorMessage, requestJson } from '../../shared/api/apiClient'
 import { useApiList } from '../../shared/api/useApiList'
 import { AlertBanner, Button } from '../../shared/ui'
 import { PermissionModeSelector, type PermissionMode } from '../tasks/PermissionModeSelector'
@@ -97,29 +98,20 @@ export function ReviewTargetPicker({
         setSubmitError('')
 
         try {
-            const response = await fetch(
+            const result = await requestJson<{ task_id?: unknown }>(
                 `/api/projects/${encodeURIComponent(projectId)}/reviews`,
                 {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Office-Action': 'review-create',
+                    action: 'review-create',
+                    jsonBody: { pull_number: number, permission_mode: permissionMode },
+                    expectedStatus: 202,
+                    fallbackMessage: '리뷰 요청을 등록하지 못했습니다.',
+                    statusMessages: {
+                        401: 'GitHub 계정을 다시 연결해 주세요.',
+                        404: '리뷰할 프로젝트 또는 PR을 찾을 수 없습니다.',
                     },
-                    body: JSON.stringify({ pull_number: number, permission_mode: permissionMode }),
                 },
             )
-
-            if (response.status === 401) {
-                throw new Error('GitHub 계정을 다시 연결해 주세요.')
-            }
-            if (response.status === 404) {
-                throw new Error('리뷰할 프로젝트 또는 PR을 찾을 수 없습니다.')
-            }
-            if (response.status !== 202) {
-                throw new Error('리뷰 요청을 등록하지 못했습니다.')
-            }
-
-            const result = await response.json()
             if (typeof result?.task_id !== 'string' || !result.task_id) {
                 throw new Error('접수된 작업 ID를 확인할 수 없습니다.')
             }
@@ -129,9 +121,7 @@ export function ReviewTargetPicker({
             setPermissionMode('B')
             onReviewRegistered(result.task_id)
         } catch (error) {
-            setSubmitError(
-                error instanceof Error ? error.message : '리뷰 요청을 등록하지 못했습니다.',
-            )
+            setSubmitError(getErrorMessage(error, '리뷰 요청을 등록하지 못했습니다.'))
         } finally {
             setIsSubmitting(false)
         }

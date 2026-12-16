@@ -1,4 +1,5 @@
 import { OFFICE_CHARACTER_COUNT, type OfficeSeatAssignment } from '../../engine/world/officeSeat'
+import { requestJson } from '../../shared/api/apiClient'
 
 
 function isValidAppearance(appearance: unknown): appearance is number {
@@ -10,13 +11,14 @@ function isValidAppearance(appearance: unknown): appearance is number {
 
 
 export async function loadOfficeSeatAssignments(signal: AbortSignal) {
-    const response = await fetch('/api/office/agents', { signal, cache: 'no-store' })
-
-    if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-    if (response.status === 503) throw new Error('에이전트의 역할과 좌석 설정을 확인해 주세요.')
-    if (!response.ok) throw new Error('좌석 설정을 조회하지 못했습니다.')
-
-    const data = await response.json()
+    const data = await requestJson<{ roles?: unknown; leased_seats?: unknown }>('/api/office/agents', {
+        signal,
+        fallbackMessage: '좌석 설정을 조회하지 못했습니다.',
+        statusMessages: {
+            401: 'GitHub 계정을 다시 연결해 주세요.',
+            503: '에이전트의 역할과 좌석 설정을 확인해 주세요.',
+        },
+    })
     if (!Array.isArray(data?.roles)) throw new Error('좌석 설정 응답 형식이 올바르지 않습니다.')
 
     const assignments = new Map<string, OfficeSeatAssignment>()

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { ApiError, getErrorMessage, requestVoid } from '../../shared/api/apiClient'
 import { AlertBanner, Badge, Button } from '../../shared/ui'
 import type { ReviewDecisionFeedback } from './ReviewPermissionPanel'
 import './ReviewDecisionCard.css'
@@ -88,25 +89,24 @@ export function ReviewChangePanel({
         try {
             const isDecision = action === 'approved' || action === 'denied'
             const path = `/api/tasks/${encodeURIComponent(taskId)}/change-requests/${encodeURIComponent(request.request_id)}`
-            const response = await fetch(isDecision ? path : `${path}/follow-up`, {
+            await requestVoid(isDecision ? path : `${path}/follow-up`, {
                 method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Office-Action': isDecision ? 'task-change-decision' : 'task-change-follow-up',
+                action: isDecision ? 'task-change-decision' : 'task-change-follow-up',
+                jsonBody: isDecision ? { decision: action } : { follow_up: action },
+                expectedStatus: 204,
+                fallbackMessage: '변경안에 대한 결정을 저장하지 못했습니다.',
+                statusMessages: {
+                    401: 'GitHub 계정을 다시 연결해 주세요.',
                 },
-                body: JSON.stringify(isDecision ? { decision: action } : { follow_up: action }),
             })
-
-            if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-            if (response.status === 409) {
-                onProcessed({ status: 'error', message: '변경안의 상태가 바뀌었습니다. 최신 상태를 확인해 주세요.' })
-                return
-            }
-            if (response.status !== 204) throw new Error('변경안에 대한 결정을 저장하지 못했습니다.')
 
             onProcessed({ status: 'saved', message: '변경안에 대한 결정을 저장했습니다.' })
         } catch (error) {
-            setErrorMessage(error instanceof Error ? error.message : '변경안에 대한 결정을 저장하지 못했습니다.')
+            if (error instanceof ApiError && error.status === 409) {
+                onProcessed({ status: 'error', message: '변경안의 상태가 바뀌었습니다. 최신 상태를 확인해 주세요.' })
+                return
+            }
+            setErrorMessage(getErrorMessage(error, '변경안에 대한 결정을 저장하지 못했습니다.'))
         } finally {
             setActionInProgress(null)
         }

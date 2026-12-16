@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { ApiError, getErrorMessage, requestVoid } from '../../shared/api/apiClient'
 import { AlertBanner, Badge, Button } from '../../shared/ui'
 import './ReviewDecisionCard.css'
 
@@ -35,31 +36,30 @@ export function ReviewPermissionPanel({
         setErrorMessage('')
         try {
             const taskPath = `/api/tasks/${encodeURIComponent(taskId)}`
-            const response = await fetch(
+            await requestVoid(
                 `${taskPath}/permission-requests/${encodeURIComponent(request.request_id)}`,
                 {
                     method: 'PATCH',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Office-Action': 'task-permission-decision',
+                    action: 'task-permission-decision',
+                    jsonBody: { decision },
+                    expectedStatus: 204,
+                    fallbackMessage: '권한 결정을 저장하지 못했습니다.',
+                    statusMessages: {
+                        401: 'GitHub 계정을 다시 연결해 주세요.',
                     },
-                    body: JSON.stringify({ decision }),
                 },
             )
-
-            if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-            if (response.status === 409) {
-                onProcessed({ status: 'error', message: '이 권한 요청은 더 이상 결정할 수 없습니다.' })
-                return
-            }
-            if (response.status !== 204) throw new Error('권한 결정을 저장하지 못했습니다.')
 
             onProcessed({
                 status: 'saved',
                 message: decision === 'approved' ? '권한 요청을 승인했습니다.' : '권한 요청을 거절했습니다.',
             })
         } catch (error) {
-            setErrorMessage(error instanceof Error ? error.message : '권한 결정을 저장하지 못했습니다.')
+            if (error instanceof ApiError && error.status === 409) {
+                onProcessed({ status: 'error', message: '이 권한 요청은 더 이상 결정할 수 없습니다.' })
+                return
+            }
+            setErrorMessage(getErrorMessage(error, '권한 결정을 저장하지 못했습니다.'))
         } finally {
             setDecisionInProgress(null)
         }

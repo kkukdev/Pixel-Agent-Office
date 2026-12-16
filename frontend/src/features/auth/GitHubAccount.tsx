@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { apiFetch, createApiError, requestVoid } from '../../shared/api/apiClient'
 import { Badge, Button } from '../../shared/ui'
 import './GitHubAccount.css'
 
@@ -45,9 +46,8 @@ export function GitHubAccount({
 
         async function loadAccount() {
             try {
-                const response = await fetch(`${authPath}/session`, {
+                const response = await apiFetch(`${authPath}/session`, {
                     signal: controller.signal,
-                    cache: 'no-store',
                 })
 
                 if (response.status === 401) {
@@ -58,7 +58,7 @@ export function GitHubAccount({
                     return
                 }
                 if (!response.ok) {
-                    throw new Error('GitHub 세션 조회 실패')
+                    throw await createApiError(response, 'GitHub 세션 조회 실패')
                 }
 
                 const data = await response.json()
@@ -87,14 +87,12 @@ export function GitHubAccount({
         setLogoutError(false)
 
         try {
-            const response = await fetch(`${authPath}/logout`, {
+            await requestVoid(`${authPath}/logout`, {
                 method: 'POST',
-                headers: { 'X-Office-Action': 'github-logout' },
+                action: 'github-logout',
+                expectedStatus: 204,
+                fallbackMessage: 'GitHub 로그아웃 실패',
             })
-
-            if (response.status !== 204) {
-                throw new Error('GitHub 로그아웃 실패')
-            }
 
             setAccount({ status: 'signed-out' })
             onAuthStatusChange?.('signed-out')

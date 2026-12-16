@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { OfficeSeatOption } from '../../engine/world/officeSeat'
+import { getErrorMessage, requestJson } from '../../shared/api/apiClient'
 import { AlertBanner, Button } from '../../shared/ui'
 import { PermissionModeSelector, type PermissionMode } from './PermissionModeSelector'
 
@@ -30,28 +31,22 @@ export function TaskCommandForm({
         setIsSubmitting(true)
         setFeedback(null)
         try {
-            const response = await fetch('/api/tasks/commands', {
+            const payload = await requestJson<{ task_id?: unknown }>('/api/tasks/commands', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Office-Action': 'task-command-create',
-                },
-                body: JSON.stringify({
+                action: 'task-command-create',
+                jsonBody: {
                     instruction: message,
                     role_id: roleId,
                     routing_mode: roleId === 'pm' ? 'orchestrated' : 'direct',
                     permission_mode: permissionMode,
-                }),
+                },
+                expectedStatus: 202,
                 signal: controller.signal,
+                fallbackMessage: '명령을 등록하지 못했습니다.',
+                statusMessages: {
+                    401: 'GitHub 계정을 다시 연결해 주세요.',
+                },
             })
-            if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-
-            const payload = await response.json().catch(() => null)
-            if (response.status !== 202) {
-                throw new Error(typeof payload?.detail === 'string'
-                    ? payload.detail
-                    : '명령을 등록하지 못했습니다.')
-            }
             if (typeof payload?.task_id !== 'string' || !payload.task_id) {
                 throw new Error('접수된 작업 ID를 확인할 수 없습니다.')
             }
@@ -64,7 +59,7 @@ export function TaskCommandForm({
             if (controller.signal.aborted) return
             setFeedback({
                 error: true,
-                message: error instanceof Error ? error.message : '명령을 등록하지 못했습니다.',
+                message: getErrorMessage(error, '명령을 등록하지 못했습니다.'),
             })
         } finally {
             pendingRequest.current = null

@@ -1,3 +1,6 @@
+import { apiFetch, createApiError, requestVoid } from '../../shared/api/apiClient'
+
+
 export const RESEARCH_SCHEDULES_PATH = '/api/research-schedules'
 
 export type ResearchTimeMode = 'start_at' | 'deliver_by'
@@ -39,13 +42,9 @@ export type ResearchRun = {
 }
 
 
-async function requireOk(response: Response, message: string) {
-    if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-    if (response.ok) return
-
-    const payload = await response.json().catch(() => null)
-    throw new Error(typeof payload?.detail === 'string' ? payload.detail : message)
-}
+const RESEARCH_AUTH_STATUS_MESSAGES = {
+    401: 'GitHub 계정을 다시 연결해 주세요.',
+} as const
 
 
 export async function saveResearchSchedule(
@@ -54,16 +53,19 @@ export async function saveResearchSchedule(
     body: Record<string, unknown>,
     signal: AbortSignal,
 ): Promise<ResearchSchedule> {
-    const response = await fetch(path, {
+    const response = await apiFetch(path, {
         method,
-        headers: {
-            'Content-Type': 'application/json',
-            'X-Office-Action': method === 'POST' ? 'research-schedule-create' : 'research-schedule-update',
-        },
-        body: JSON.stringify(body),
+        action: method === 'POST' ? 'research-schedule-create' : 'research-schedule-update',
+        jsonBody: body,
         signal,
     })
-    await requireOk(response, '리서치 예약을 저장하지 못했습니다.')
+    if (!response.ok) {
+        throw await createApiError(
+            response,
+            '리서치 예약을 저장하지 못했습니다.',
+            RESEARCH_AUTH_STATUS_MESSAGES,
+        )
+    }
     const payload = await response.json().catch(() => null)
     if (typeof payload?.schedule_id !== 'string' || typeof payload.enabled !== 'boolean') {
         throw new Error('저장된 예약 정보를 확인할 수 없습니다.')
@@ -73,11 +75,12 @@ export async function saveResearchSchedule(
 
 
 export async function deleteResearchSchedule(path: string, signal: AbortSignal): Promise<void> {
-    const response = await fetch(path, {
+    await requestVoid(path, {
         method: 'DELETE',
-        headers: { 'X-Office-Action': 'research-schedule-delete' },
+        action: 'research-schedule-delete',
+        expectedStatus: 204,
         signal,
+        fallbackMessage: '리서치 예약을 삭제하지 못했습니다.',
+        statusMessages: RESEARCH_AUTH_STATUS_MESSAGES,
     })
-    await requireOk(response, '리서치 예약을 삭제하지 못했습니다.')
-    if (response.status !== 204) throw new Error('예약 삭제 결과를 확인할 수 없습니다.')
 }

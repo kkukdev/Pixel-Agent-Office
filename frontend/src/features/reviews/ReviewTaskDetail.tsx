@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { ApiError, getErrorMessage, requestJson, requestVoid } from '../../shared/api/apiClient'
 import { AlertBanner, Badge, Button, ConfirmDialog, getTaskStatusTone } from '../../shared/ui'
 import {
     formatTaskTimestamp,
@@ -130,22 +131,14 @@ export function ReviewTaskDetail({
 
         async function loadTask() {
             try {
-                const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
+                const task = await requestJson<ReviewTask>(`/api/tasks/${encodeURIComponent(taskId)}`, {
                     signal: controller.signal,
-                    cache: 'no-store',
+                    fallbackMessage: '작업 상태를 불러오지 못했습니다.',
+                    statusMessages: {
+                        401: 'GitHub 계정을 다시 연결해 주세요.',
+                        404: '작업을 찾을 수 없습니다.',
+                    },
                 })
-
-                if (response.status === 401) {
-                    throw new Error('GitHub 계정을 다시 연결해 주세요.')
-                }
-                if (response.status === 404) {
-                    throw new Error('작업을 찾을 수 없습니다.')
-                }
-                if (!response.ok) {
-                    throw new Error('작업 상태를 불러오지 못했습니다.')
-                }
-
-                const task: ReviewTask = await response.json()
                 const pending = task?.pending_permission_request
                 const change = task?.change_request
                 const command = task?.command
@@ -204,9 +197,7 @@ export function ReviewTaskDetail({
                 if (!controller.signal.aborted) {
                     setDetail({
                         status: 'error',
-                        message: error instanceof Error
-                            ? error.message
-                            : '작업 상태를 불러오지 못했습니다.',
+                        message: getErrorMessage(error, '작업 상태를 불러오지 못했습니다.'),
                     })
                 }
             }
@@ -234,26 +225,17 @@ export function ReviewTaskDetail({
         setIsPublishingReview(true)
         setPublishFeedback(null)
         try {
-            const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/review-publication`, {
-                method: 'POST',
-                headers: {
-                    'X-Office-Action': 'task-review-publish',
+            const published = await requestJson<ReviewPublicationInfo>(
+                `/api/tasks/${encodeURIComponent(taskId)}/review-publication`,
+                {
+                    method: 'POST',
+                    action: 'task-review-publish',
+                    fallbackMessage: 'GitHub PR에 리뷰를 게시하지 못했습니다.',
+                    statusMessages: {
+                        401: 'GitHub 계정을 다시 연결해 주세요.',
+                    },
                 },
-            })
-
-            const payload = await response.json().catch(() => null)
-            if (!response.ok) {
-                if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-                const serverDetail = typeof payload?.detail === 'string'
-                    ? payload.detail
-                    : 'GitHub PR에 리뷰를 게시하지 못했습니다.'
-                if (response.status === 409 || response.status === 502) {
-                    refreshTask()
-                }
-                throw new Error(serverDetail)
-            }
-
-            const published = payload as ReviewPublicationInfo
+            )
             if (
                 !['internal', 'github', 'both'].includes(published?.mode)
                 || (published.github_url !== null && (
@@ -271,10 +253,13 @@ export function ReviewTaskDetail({
                 : current)
             setPublishFeedback({ status: 'saved', message: 'GitHub PR에 리뷰 보고서를 게시했습니다.' })
         } catch (error) {
+            if (error instanceof ApiError && (error.status === 409 || error.status === 502)) {
+                refreshTask()
+            }
             setConfirmPublishOpen(false)
             setPublishFeedback({
                 status: 'error',
-                message: error instanceof Error ? error.message : 'GitHub PR에 리뷰를 게시하지 못했습니다.',
+                message: getErrorMessage(error, 'GitHub PR에 리뷰를 게시하지 못했습니다.'),
             })
         } finally {
             setIsPublishingReview(false)
@@ -287,32 +272,28 @@ export function ReviewTaskDetail({
         setIsSavingPriority(true)
         setPriorityFeedback(null)
         try {
-            const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/priority`, {
+            await requestVoid(`/api/tasks/${encodeURIComponent(taskId)}/priority`, {
                 method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Office-Action': 'task-priority-update',
+                action: 'task-priority-update',
+                jsonBody: { priority },
+                expectedStatus: 204,
+                fallbackMessage: '우선순위를 저장하지 못했습니다.',
+                statusMessages: {
+                    401: 'GitHub 계정을 다시 연결해 주세요.',
+                    404: '작업을 찾을 수 없습니다.',
+                    409: '대기 중인 작업만 우선순위를 변경할 수 있습니다.',
                 },
-                body: JSON.stringify({ priority }),
             })
-
-            if (response.status === 401) throw new Error('GitHub 계정을 다시 연결해 주세요.')
-            if (response.status === 404) {
-                refreshTask()
-                throw new Error('작업을 찾을 수 없습니다.')
-            }
-            if (response.status === 409) {
-                refreshTask()
-                throw new Error('대기 중인 작업만 우선순위를 변경할 수 있습니다.')
-            }
-            if (response.status !== 204) throw new Error('우선순위를 저장하지 못했습니다.')
 
             setPriorityFeedback({ status: 'saved', message: '우선순위를 저장했습니다.' })
             refreshTask()
         } catch (error) {
+            if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
+                refreshTask()
+            }
             setPriorityFeedback({
                 status: 'error',
-                message: error instanceof Error ? error.message : '우선순위를 저장하지 못했습니다.',
+                message: getErrorMessage(error, '우선순위를 저장하지 못했습니다.'),
             })
         } finally {
             setIsSavingPriority(false)

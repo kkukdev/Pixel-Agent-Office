@@ -16,6 +16,7 @@ import { useTaskSummaryCounts } from './features/tasks/useTaskSummaryCounts'
 
 import type { OfficeControls, DeveloperSeatStatus } from './engine/world/createOfficeLayout'
 import type { OfficeSeatOption, OfficeSeatVisualStatus } from './engine/world/officeSeat'
+import { getErrorMessage, requestJson } from './shared/api/apiClient'
 import { useTaskEvents } from './shared/api/useTaskEvents'
 
 
@@ -124,7 +125,7 @@ function App() {
                 if (controller.signal.aborted) return
 
                 setSeatSettingsError(
-                    error instanceof Error ? error.message : '좌석 설정을 조회하지 못했습니다.',
+                    getErrorMessage(error, '좌석 설정을 조회하지 못했습니다.'),
                 )
             }
         }
@@ -142,14 +143,10 @@ function App() {
 
         async function loadDeveloperStatus() {
             try {
-                const response = await fetch('/api/office/developer-status', {
+                const workload = await requestJson<DeveloperWorkload>('/api/office/developer-status', {
                     signal: controller.signal,
-                    cache: 'no-store',
+                    fallbackMessage: 'Developer 상태 조회 실패',
                 })
-
-                if (!response.ok) throw new Error('Developer 상태 조회 실패')
-
-                const workload: DeveloperWorkload = await response.json()
                 if (
                     !workload
                     || !Number.isSafeInteger(workload.queued)

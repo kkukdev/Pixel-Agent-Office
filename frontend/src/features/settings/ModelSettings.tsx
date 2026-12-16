@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 
+import { getErrorMessage, requestJson, requestVoid } from '../../shared/api/apiClient'
 import { AlertBanner, Badge, Button, ConfirmDialog, Panel } from '../../shared/ui'
 import './ModelSettings.css'
 
@@ -53,11 +54,6 @@ type ModelLimitDraftRow = {
     provider: string
     modelId: string
     limitInput: string
-}
-
-async function requestError(response: Response, fallback: string) {
-    const payload = await response.json().catch(() => null)
-    return new Error(typeof payload?.detail === 'string' ? payload.detail : fallback)
 }
 
 function normalizedModelId(model: Model) {
@@ -145,12 +141,13 @@ export function ModelSettings() {
         if (!silent) setCatalogFeedback(null)
 
         try {
-            const response = await fetch(`${settingsPath}/${encodeURIComponent(provider.provider_id)}/models`, {
-                cache: 'no-store',
-                signal: controller.signal,
-            })
-            if (!response.ok) throw await requestError(response, '모델 목록을 불러오지 못했습니다.')
-            const ids: string[] = await response.json()
+            const ids = await requestJson<string[]>(
+                `${settingsPath}/${encodeURIComponent(provider.provider_id)}/models`,
+                {
+                    signal: controller.signal,
+                    fallbackMessage: '모델 목록을 불러오지 못했습니다.',
+                },
+            )
             if (controller.signal.aborted) return
 
             setCatalogs((current) => ({ ...current, [provider.provider_id]: ids }))
@@ -166,7 +163,7 @@ export function ModelSettings() {
             if (!controller.signal.aborted && !silent) {
                 setCatalogFeedback({
                     error: true,
-                    text: error instanceof Error ? error.message : '모델 목록 조회 실패',
+                    text: getErrorMessage(error, '모델 목록 조회 실패'),
                 })
             }
         } finally {
@@ -188,9 +185,10 @@ export function ModelSettings() {
 
         async function load() {
             try {
-                const response = await fetch(settingsPath, { cache: 'no-store', signal: controller.signal })
-                if (!response.ok) throw await requestError(response, '모델 설정을 불러오지 못했습니다.')
-                const data: Settings = await response.json()
+                const data = await requestJson<Settings>(settingsPath, {
+                    signal: controller.signal,
+                    fallbackMessage: '모델 설정을 불러오지 못했습니다.',
+                })
                 if (controller.signal.aborted) return
                 setSettings(data)
                 setRoleId(data.roles[0]?.role_id ?? '')
@@ -202,7 +200,7 @@ export function ModelSettings() {
                 }
             } catch (error) {
                 if (!controller.signal.aborted) {
-                    setLoadError(error instanceof Error ? error.message : '모델 설정 조회 실패')
+                    setLoadError(getErrorMessage(error, '모델 설정 조회 실패'))
                 }
             }
         }
@@ -412,14 +410,12 @@ function ProviderKeyCard({
         setFeedback(null)
         setApiKey('')
         try {
-            const response = await fetch(`${settingsPath}/providers/${encodeURIComponent(provider.provider_id)}/key`, {
+            await requestVoid(`${settingsPath}/providers/${encodeURIComponent(provider.provider_id)}/key`, {
                 method,
-                ...(method === 'PUT' ? {
-                    headers: { 'Content-Type': 'application/json', 'X-Office-Action': 'provider-key-update' },
-                    body: JSON.stringify({ api_key: key }),
-                } : { headers: { 'X-Office-Action': 'provider-key-delete' } }),
+                action: method === 'PUT' ? 'provider-key-update' : 'provider-key-delete',
+                ...(method === 'PUT' ? { jsonBody: { api_key: key } } : {}),
+                fallbackMessage: 'API 키를 변경하지 못했습니다.',
             })
-            if (!response.ok) throw await requestError(response, 'API 키를 변경하지 못했습니다.')
             setConfirmDeleteOpen(false)
             onSaved(method === 'PUT')
             setFeedback({
@@ -430,7 +426,7 @@ function ProviderKeyCard({
             })
         } catch (error) {
             setConfirmDeleteOpen(false)
-            setFeedback({ error: true, text: error instanceof Error ? error.message : 'API 키 변경 실패' })
+            setFeedback({ error: true, text: getErrorMessage(error, 'API 키 변경 실패') })
         } finally {
             setPending(null)
             onSaving(false)
@@ -692,18 +688,15 @@ function SchedulerLimitsPanel({
         onSaving(true)
         setFeedback(null)
         try {
-            const response = await fetch(`${settingsPath}/scheduler`, {
+            await requestVoid(`${settingsPath}/scheduler`, {
                 method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Office-Action': 'scheduler-settings-update',
-                },
-                body: JSON.stringify({
+                action: 'scheduler-settings-update',
+                jsonBody: {
                     max_concurrent_tasks: parsedGlobal.value,
                     provider_model_max_parallel_runs: providerModelLimits,
-                }),
+                },
+                fallbackMessage: '동시 실행 한도를 저장하지 못했습니다.',
             })
-            if (!response.ok) throw await requestError(response, '동시 실행 한도를 저장하지 못했습니다.')
             setMaxConcurrentInput(String(parsedGlobal.value))
             setRows(normalizedRows)
             onSaved({
@@ -717,7 +710,7 @@ function SchedulerLimitsPanel({
         } catch (error) {
             setFeedback({
                 error: true,
-                text: error instanceof Error ? error.message : '동시 실행 한도 저장 실패',
+                text: getErrorMessage(error, '동시 실행 한도 저장 실패'),
             })
         } finally {
             setPending(false)
@@ -951,18 +944,15 @@ function RoleParallelLimitCard({
         onSaving(true)
         setFeedback(null)
         try {
-            const response = await fetch(
+            await requestVoid(
                 `${settingsPath}/roles/${encodeURIComponent(role.role_id)}/parallel-limit`,
                 {
                     method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Office-Action': 'role-parallel-limit-update',
-                    },
-                    body: JSON.stringify({ max_parallel_runs: selectedLimit }),
+                    action: 'role-parallel-limit-update',
+                    jsonBody: { max_parallel_runs: selectedLimit },
+                    fallbackMessage: '역할 동시 실행 한도를 저장하지 못했습니다.',
                 },
             )
-            if (!response.ok) throw await requestError(response, '역할 동시 실행 한도를 저장하지 못했습니다.')
             onSaved(selectedLimit)
             setFeedback({
                 error: false,
@@ -971,7 +961,7 @@ function RoleParallelLimitCard({
         } catch (error) {
             setFeedback({
                 error: true,
-                text: error instanceof Error ? error.message : '역할 동시 실행 한도 저장 실패',
+                text: getErrorMessage(error, '역할 동시 실행 한도 저장 실패'),
             })
         } finally {
             setPending(false)
@@ -1123,12 +1113,12 @@ function RoleModelForm({
             const payload = parsedMaxTokens.value !== null
                 ? { model_id: modelId, max_tokens: parsedMaxTokens.value }
                 : { model_id: modelId }
-            const response = await fetch(`${settingsPath}/${encodeURIComponent(model.provider)}/test`, {
+            await requestVoid(`${settingsPath}/${encodeURIComponent(model.provider)}/test`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Office-Action': `${model.provider}-model-test` },
-                body: JSON.stringify(payload),
+                action: `${model.provider}-model-test`,
+                jsonBody: payload,
+                fallbackMessage: '모델 ID를 확인해 주세요.',
             })
-            if (!response.ok) throw await requestError(response, '모델 ID를 확인해 주세요.')
             const tokenNote = parsedMaxTokens.value !== null
                 ? ` · max_tokens ${parsedMaxTokens.value.toLocaleString()}`
                 : ''
@@ -1141,7 +1131,7 @@ function RoleModelForm({
             setTestFeedback({
                 slot,
                 error: true,
-                text: error instanceof Error ? error.message : '모델 응답 확인 실패',
+                text: getErrorMessage(error, '모델 응답 확인 실패'),
             })
         } finally {
             setTestingSlot(null)
@@ -1167,12 +1157,12 @@ function RoleModelForm({
             },
         }
         try {
-            const response = await fetch(`${settingsPath}/roles/${encodeURIComponent(role.role_id)}`, {
+            await requestVoid(`${settingsPath}/roles/${encodeURIComponent(role.role_id)}`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json', 'X-Office-Action': 'role-models-update' },
-                body: JSON.stringify(models),
+                action: 'role-models-update',
+                jsonBody: models,
+                fallbackMessage: '모델 ID를 확인해 주세요.',
             })
-            if (!response.ok) throw await requestError(response, '모델 ID를 확인해 주세요.')
             setPrimary(models.primary)
             setFallback(models.fallback)
             setPrimaryMaxTokensInput(formatMaxTokensDraft(models.primary.max_tokens))
@@ -1180,7 +1170,7 @@ function RoleModelForm({
             onSaved(models)
             setFeedback({ error: false, text: `${role.label} 모델 설정을 저장했습니다. 다음 작업부터 적용됩니다.` })
         } catch (error) {
-            setFeedback({ error: true, text: error instanceof Error ? error.message : '모델 설정 저장 실패' })
+            setFeedback({ error: true, text: getErrorMessage(error, '모델 설정 저장 실패') })
         } finally {
             setSaving(false)
             onSaving(false)

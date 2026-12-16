@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { requestJson } from '../../shared/api/apiClient'
 import type { TaskSummary } from './taskSummary'
 
 
@@ -34,13 +35,10 @@ export function useTaskSummaryCounts(enabled: boolean, revision: number): TaskSu
 
         async function loadSummary() {
             try {
-                const response = await fetch('/api/tasks?limit=100', {
+                const payload = await requestJson<unknown>('/api/tasks?limit=100', {
                     signal: controller.signal,
-                    cache: 'no-store',
+                    fallbackMessage: '작업 요약 조회 실패',
                 })
-                if (!response.ok) throw new Error('작업 요약 조회 실패')
-
-                const payload: unknown = await response.json()
                 if (!Array.isArray(payload)) throw new Error('작업 요약 응답 형식 오류')
 
                 let running = 0

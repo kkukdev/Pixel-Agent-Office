@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import { getErrorMessage, requestJson } from './apiClient'
+
 
 export type ActiveListState<T> =
     | { status: 'loading' }
@@ -32,19 +34,14 @@ export function useApiList<T>(url: string | null, refreshCount = 0): ListState<T
 
         async function load() {
             try {
-                const response = await fetch(targetUrl, { signal: controller.signal, cache: 'no-store' })
-
-                if (response.status === 401) {
-                    throw new Error('관리자 로그인이 필요합니다.')
-                }
-                if (response.status === 403) {
-                    throw new Error('관리자 권한이 필요합니다.')
-                }
-                if (!response.ok) {
-                    throw new Error('목록을 불러오지 못했습니다.')
-                }
-
-                const items: unknown = await response.json()
+                const items = await requestJson<unknown>(targetUrl, {
+                    signal: controller.signal,
+                    fallbackMessage: '목록을 불러오지 못했습니다.',
+                    statusMessages: {
+                        401: '관리자 로그인이 필요합니다.',
+                        403: '관리자 권한이 필요합니다.',
+                    },
+                })
                 if (!Array.isArray(items)) {
                     throw new Error('목록 응답 형식이 올바르지 않습니다.')
                 }
@@ -64,7 +61,7 @@ export function useApiList<T>(url: string | null, refreshCount = 0): ListState<T
                         url: targetUrl,
                         state: {
                             status: 'error',
-                            message: error instanceof Error ? error.message : '목록을 불러오지 못했습니다.',
+                            message: getErrorMessage(error, '목록을 불러오지 못했습니다.'),
                         },
                     })
                 }
