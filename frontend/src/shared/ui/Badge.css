@@ -1,3 +1,4 @@
+/* 공통 배지 기본 스타일 및 상태 톤 변형 */
 .ui-badge {
     display: inline-flex;
     align-items: center;
@@ -54,7 +55,7 @@
     color: #fecaca;
 }
 
-/* Role Identity Badges */
+/* 역할별 식별 배지 색상 */
 .ui-badge--role-pm {
     border-color: rgb(192 132 252 / 48%);
     background: rgb(192 132 252 / 14%);

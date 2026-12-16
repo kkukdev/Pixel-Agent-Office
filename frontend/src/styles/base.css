@@ -1,5 +1,5 @@
 /* ==========================================================================
- * Pixel Agent Office — Base Reset & Typography Defaults
+ * Pixel Agent Office — 기본 리셋 및 타이포그래피 기본값
  * ========================================================================== */
 
 *,
@@ -100,6 +100,7 @@ pre code {
     font-size: inherit;
 }
 
+/* 접근성 포커스 링·스크린 리더 전용·본문 건너뛰기 링크 */
 :focus-visible {
     outline: var(--focus-outline);
     outline-offset: var(--focus-offset);
@@ -138,7 +139,7 @@ pre code {
     transform: translateY(0);
 }
 
-/* Dark Studio Scrollbar */
+/* 다크 스튜디오 스크롤바 스타일 */
 * {
     scrollbar-width: thin;
     scrollbar-color: var(--brand-700) var(--bg-surface-recessed);
@@ -163,6 +164,7 @@ pre code {
     background: var(--brand-600);
 }
 
+/* 동작 축소 선호 설정 대응 */
 @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

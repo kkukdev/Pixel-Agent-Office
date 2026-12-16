@@ -1,3 +1,4 @@
+/* 상단 시스템 경고 배너 스택 레이아웃 */
 .system-status-banners {
     display: grid;
     gap: var(--space-2);

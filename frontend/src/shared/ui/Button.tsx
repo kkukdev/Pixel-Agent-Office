@@ -14,6 +14,12 @@ export interface ButtonProps extends ComponentPropsWithRef<'button'> {
 }
 
 
+/**
+ * 픽셀 베벨 스타일과 로딩 비활성화 처리를 제공하는 공통 버튼
+ *
+ * @param props 스타일 변형·크기·전체 너비·로딩 여부 및 기본 button 속성
+ * @returns 버튼 JSX 요소
+ */
 export function Button({
     variant = 'secondary',
     size = 'md',

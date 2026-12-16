@@ -1,3 +1,4 @@
+/* 알림 배너 기본 레이아웃 및 상태별 톤 스타일 */
 .ui-alert {
     display: flex;
     flex-wrap: wrap;

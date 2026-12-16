@@ -17,6 +17,12 @@ export interface ConfirmDialogProps {
 }
 
 
+/**
+ * 네이티브 `<dialog>` 기반 공통 확인 모달(열림 시 취소 버튼 우선 포커스, 닫힘 시 이전 포커스 복원)
+ *
+ * @param props 열림 상태·제목·설명·버튼 라벨·진행 중 상태 및 확인/취소 콜백
+ * @returns 확인 다이얼로그 요소 또는 닫힘 시 null
+ */
 export function ConfirmDialog({
     open,
     title,

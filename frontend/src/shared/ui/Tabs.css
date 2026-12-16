@@ -1,3 +1,4 @@
+/* 공통 탭 목록 컨테이너 및 기본 탭 버튼 스타일 */
 .ui-tabs {
     display: flex;
     flex-wrap: wrap;
@@ -67,7 +68,7 @@
     cursor: not-allowed;
 }
 
-/* Underline Variant */
+/* 언더라인 탭 변형 */
 .ui-tabs--underline .ui-tab {
     position: relative;
     margin-bottom: -1px;
@@ -82,7 +83,7 @@
     color: var(--text-primary);
 }
 
-/* Segmented Variant */
+/* 세그먼트 탭 변형 */
 .ui-tabs--segmented .ui-tab {
     min-height: 2rem;
     border-radius: var(--radius-pixel);
@@ -101,7 +102,7 @@
     color: #fde68a;
 }
 
-/* Pills Variant */
+/* 필 탭 변형 */
 .ui-tabs--pills .ui-tab {
     flex: 0 0 auto;
     min-height: 1.75rem;

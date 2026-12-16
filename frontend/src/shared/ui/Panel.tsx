@@ -18,6 +18,12 @@ export interface PanelProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
 }
 
 
+/**
+ * 헤더(제목·부제·우측 액션)와 본문 영역을 갖춘 공통 픽셀 스튜디오 패널
+ *
+ * @param props 시맨틱 태그·패널 변형·헤더 구성·본문 패딩 여부 및 HTML 속성
+ * @returns 패널 컨테이너 JSX 요소
+ */
 export function Panel({
     as: Component = 'section',
     variant = 'default',

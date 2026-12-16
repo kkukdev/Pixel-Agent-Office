@@ -1,3 +1,4 @@
+/* 전체 폭 섹션 뷰 컨테이너 및 헤더 스타일 */
 .section-view {
     display: grid;
     gap: var(--space-4);

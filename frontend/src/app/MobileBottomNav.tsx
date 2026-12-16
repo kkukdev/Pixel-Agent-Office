@@ -67,6 +67,12 @@ const NAV_ITEMS: readonly { tab: MobileNavTab; label: string }[] = [
 ]
 
 
+/**
+ * 모바일 뷰포트 하단에 고정되어 오피스·작업·리서치·설정 탭 전환과 승인/실행 배지를 표시하는 내비게이션 바
+ *
+ * @param props 활성 탭·승인 대기 건수·실행 중 건수 및 탭 선택 콜백
+ * @returns 모바일 하단 내비게이션 요소
+ */
 export function MobileBottomNav({
     activeTab,
     approvalCount,

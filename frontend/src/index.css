@@ -1,6 +1,6 @@
 /* ==========================================================================
- * Pixel Agent Office — Global Stylesheet Entry
- * Load order: design tokens -> base reset -> native controls
+ * Pixel Agent Office — 전역 스타일시트 진입점
+ * 로드 순서: 디자인 토큰 -> 기본 리셋 -> 네이티브 컨트롤
  * ========================================================================== */
 
 @import './styles/tokens.css';

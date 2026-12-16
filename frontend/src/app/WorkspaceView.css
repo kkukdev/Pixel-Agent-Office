@@ -1,3 +1,4 @@
+/* 메인 워크스페이스 오피스 스테이지 및 우측 도크 레이아웃 */
 .workspace-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -44,7 +45,7 @@
     gap: var(--space-1);
 }
 
-/* Tablet (768px ~ 1023px): Full-width stage above 2-column dock */
+/* 태블릿(768px ~ 1023px): 상단 전체 폭 스테이지와 하단 2열 도크 배치 */
 @media (min-width: 48rem) and (max-width: 63.99rem) {
     .workspace-dock {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -56,7 +57,7 @@
     }
 }
 
-/* Desktop (>= 1024px): Office Main Stage (Left) + Context Side Dock (Right) */
+/* 데스크톱(>= 1024px): 좌측 오피스 메인 스테이지와 우측 작업 도크 분할 */
 @media (min-width: 64rem) {
     .workspace-grid {
         grid-template-columns: minmax(0, 1.85fr) minmax(22.5rem, 27.5rem);
@@ -83,7 +84,7 @@
     }
 }
 
-/* Mobile (< 768px): Bottom navigation toggles Office vs Task Dashboard */
+/* 모바일(< 768px): 하단 내비게이션으로 오피스와 작업 대시보드 전환 */
 @media (width < 48rem) {
     .workspace-grid[data-mobile-view='office'] > .workspace-dock,
     .workspace-grid[data-mobile-view='dashboard'] > #office-view {
