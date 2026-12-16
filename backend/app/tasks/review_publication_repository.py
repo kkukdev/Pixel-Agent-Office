@@ -9,7 +9,7 @@ from sqlalchemy.engine import RowMapping
 
 from app.database import engine
 from app.integrations.github_review_publisher import GitHubReviewPublicationError, sync_pull_request_review
-from app.operational_log import trace_external_request
+from app.operational_log import log_event, trace_external_request
 from app.projects.repository_settings import AllowedRepository
 from app.tasks.external_execution_repository import (
     ExternalExecution,
@@ -163,6 +163,18 @@ def publish_review_report(
         try:
             return sync()
         except (httpx2.HTTPError, OSError, ValueError, KeyError) as error:
+            http_status = error.response.status_code if isinstance(error, httpx2.HTTPStatusError) else None
+            log_event(
+                "review_publication_reconcile_failed",
+                task_id=task_id,
+                project_id=project_id,
+                pull_number=pull_number,
+                service="github",
+                operation="reconcile_published_review",
+                publication_error="github_publish_unconfirmed",
+                error_type=type(error).__name__,
+                http_status=http_status,
+            )
             raise GitHubReviewPublicationError("github_publish_unconfirmed") from error
 
     try:
@@ -197,11 +209,42 @@ def publish_review_report(
         status = error.response.status_code
         denied = status in {401, 403} or (status == 422 and error.request.url.path.endswith("/access_tokens"))
         code = "github_publish_permission_denied" if denied else "github_publish_failed"
+        log_event(
+            "review_publication_failed",
+            task_id=task_id,
+            project_id=project_id,
+            pull_number=pull_number,
+            service="github",
+            operation="publish_pull_request_review",
+            publication_error=code,
+            error_type=type(error).__name__,
+            http_status=status,
+        )
         raise GitHubReviewPublicationError(code) from error
     except (httpx2.HTTPError, OSError, RuntimeError, ValueError, KeyError) as error:
+        log_event(
+            "review_publication_failed",
+            task_id=task_id,
+            project_id=project_id,
+            pull_number=pull_number,
+            service="github",
+            operation="publish_pull_request_review",
+            publication_error="github_publish_failed",
+            error_type=type(error).__name__,
+        )
         raise GitHubReviewPublicationError("github_publish_failed") from error
 
     if not confirm_external_execution(execution.execution_id, target_repo_id=target_repo_id, external_id=external_id):
+        log_event(
+            "review_publication_confirm_failed",
+            task_id=task_id,
+            project_id=project_id,
+            pull_number=pull_number,
+            service="github",
+            operation="confirm_external_execution",
+            publication_error="github_publish_unconfirmed",
+            status=execution.state,
+        )
         raise GitHubReviewPublicationError("github_publish_unconfirmed")
     return url
 

@@ -1,5 +1,6 @@
 """공급자 API 키, 모델 카탈로그, 역할 모델 및 동시 실행 한도 관리 라우터 모듈"""
 
+from time import monotonic
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -25,6 +26,7 @@ from app.integrations.llm_providers import (
     validate_provider_key,
 )
 from app.integrations.provider_secrets import save_provider_key
+from app.operational_log import log_event
 from app.provider_settings import (
     ModelId,
     ModelMaxTokens,
@@ -236,7 +238,16 @@ async def update_provider_key(
             "rate_limit": (429, "공급자 요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요."),
             "configuration": (503, "공급자 API 키 설정 파일에 저장할 수 없습니다."),
         }.get(error.code, (502, "공급자 응답을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."))
+        log_event(
+            "provider_key_update_failed",
+            provider=provider_id,
+            service="model_settings",
+            operation="provider_key_update",
+            error_code=error.code,
+            http_status=status_code,
+        )
         raise HTTPException(status_code=status_code, detail=detail) from None
+    log_event("provider_key_updated", provider=provider_id, service="model_settings", status="saved")
     return Response(status_code=204)
 
 
@@ -265,7 +276,16 @@ def delete_provider_key(
     try:
         save_provider_key(provider.api_key_env, "")
     except LLMProviderError as error:
+        log_event(
+            "provider_key_delete_failed",
+            provider=provider_id,
+            service="model_settings",
+            operation="provider_key_delete",
+            error_code=error.code,
+            http_status=503,
+        )
         raise HTTPException(status_code=503, detail=str(error)) from None
+    log_event("provider_key_deleted", provider=provider_id, service="model_settings", status="deleted")
     return Response(status_code=204)
 
 
@@ -321,6 +341,7 @@ def test_provider_model(
         raise HTTPException(status_code=404, detail="지원하는 LLM 공급자를 찾을 수 없습니다.")
     if action != f"{provider_id}-model-test":
         raise HTTPException(status_code=403, detail="모델 테스트 요청을 확인할 수 없습니다.")
+    started_at = monotonic()
     try:
         max_tokens = (
             request.max_tokens
@@ -336,7 +357,26 @@ def test_provider_model(
         )
     except LLMProviderError as error:
         status_code = {"configuration": 503, "rate_limit": 429}.get(error.code, 502)
+        log_event(
+            "provider_model_test_failed",
+            provider=provider_id,
+            model_id=request.model_id,
+            service=provider_id,
+            operation="model_probe",
+            error_code=error.code,
+            http_status=status_code,
+            elapsed_ms=round((monotonic() - started_at) * 1000),
+        )
         raise HTTPException(status_code=status_code, detail=str(error)) from None
+    log_event(
+        "provider_model_tested",
+        provider=provider_id,
+        model_id=request.model_id,
+        service=provider_id,
+        operation="model_probe",
+        status="ok",
+        elapsed_ms=round((monotonic() - started_at) * 1000),
+    )
     return Response(status_code=204)
 
 
@@ -370,7 +410,15 @@ def update_scheduler_settings(
             )
         )
     except SchedulerSettingsError as error:
+        log_event(
+            "scheduler_settings_update_failed",
+            service="model_settings",
+            operation="scheduler_settings_update",
+            error_type=type(error).__name__,
+            http_status=503,
+        )
         raise HTTPException(status_code=503, detail=str(error)) from None
+    log_event("scheduler_settings_updated", service="model_settings", status="saved")
     return Response(status_code=204)
 
 
@@ -400,7 +448,23 @@ def update_role_models(
             raise HTTPException(status_code=404, detail="오피스에 설정된 역할을 찾을 수 없습니다.")
         save_role_models(role_id, models)
     except (ProviderSettingsError, AgentSettingsError) as error:
+        log_event(
+            "role_models_update_failed",
+            role_id=role_id,
+            service="model_settings",
+            operation="role_models_update",
+            error_type=type(error).__name__,
+            http_status=503,
+        )
         raise HTTPException(status_code=503, detail=str(error)) from None
+    log_event(
+        "role_models_updated",
+        role_id=role_id,
+        provider=models.primary.provider,
+        model_id=models.primary.model_id,
+        service="model_settings",
+        status="saved",
+    )
     return Response(status_code=204)
 
 
@@ -432,9 +496,34 @@ def update_role_parallel_limit(
     try:
         save_role_parallel_limit(role_id, update.max_parallel_runs)
     except AgentRoleNotFoundError as error:
+        log_event(
+            "role_parallel_limit_update_failed",
+            role_id=role_id,
+            service="model_settings",
+            operation="role_parallel_limit_update",
+            error_type=type(error).__name__,
+            http_status=404,
+        )
         raise HTTPException(status_code=404, detail=str(error)) from None
     except AgentRoleLimitError as error:
+        log_event(
+            "role_parallel_limit_update_failed",
+            role_id=role_id,
+            service="model_settings",
+            operation="role_parallel_limit_update",
+            error_type=type(error).__name__,
+            http_status=422,
+        )
         raise HTTPException(status_code=422, detail=str(error)) from None
     except AgentSettingsError as error:
+        log_event(
+            "role_parallel_limit_update_failed",
+            role_id=role_id,
+            service="model_settings",
+            operation="role_parallel_limit_update",
+            error_type=type(error).__name__,
+            http_status=503,
+        )
         raise HTTPException(status_code=503, detail=str(error)) from None
+    log_event("role_parallel_limit_updated", role_id=role_id, service="model_settings", status="saved")
     return Response(status_code=204)

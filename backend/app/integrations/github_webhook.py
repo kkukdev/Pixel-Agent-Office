@@ -11,6 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ruamel.yaml.error import YAMLError
 
+from app.operational_log import log_event
 from app.projects.repository_settings import load_allowed_repositories
 from app.tasks.github_webhook_repository import record_pull_request_delivery
 
@@ -94,6 +95,14 @@ def _register_pull_request_delivery(delivery_id: str, payload: _PullRequestDeliv
     repository = next((item for item in repositories.values() if item.repo_id == payload.repository.id), None)
     # 미등록 저장소 또는 설치 ID 불일치 이벤트는 오류 없이 무시
     if repository is None or repository.installation_id != payload.installation.id:
+        log_event(
+            "webhook_ignored",
+            service="github",
+            operation="pull_request",
+            delivery_id=delivery_id,
+            pull_number=payload.number,
+            status="unregistered_repository",
+        )
         return
 
     policy = repository.auto_review
@@ -109,12 +118,22 @@ def _register_pull_request_delivery(delivery_id: str, payload: _PullRequestDeliv
         and (not authors or (pull.user is not None and pull.user.login.casefold() in authors))
         and required_labels <= {label.name.casefold() for label in pull.labels}
     )
-    record_pull_request_delivery(
+    outcome, task_id = record_pull_request_delivery(
         delivery_id=delivery_id,
         repository=repository,
         pull_number=payload.number,
         head_sha=pull.head.sha,
         should_review=should_review,
+    )
+    log_event(
+        "webhook_processed",
+        service="github",
+        operation="pull_request",
+        delivery_id=delivery_id,
+        project_id=repository.project_id,
+        pull_number=payload.number,
+        task_id=task_id,
+        status=outcome,
     )
 
 
@@ -149,6 +168,12 @@ async def receive_github_webhook(request: Request) -> Response:
 
     signatures = request.headers.getlist("X-Hub-Signature-256")
     if len(signatures) != 1 or re.fullmatch(r"sha256=[0-9a-f]{64}", signatures[0]) is None:
+        log_event(
+            "webhook_rejected",
+            service="github",
+            error_code="invalid_signature_header",
+            http_status=401,
+        )
         raise HTTPException(status_code=401, detail="GitHub 웹훅 서명을 확인할 수 없습니다.")
 
     # 파싱 전 수신 바이트 원문 그대로 스트리밍하며 HMAC-SHA256 서명 계산
@@ -159,6 +184,12 @@ async def receive_github_webhook(request: Request) -> Response:
     async for chunk in request.stream():
         payload_size += len(chunk)
         if payload_size > MAX_WEBHOOK_PAYLOAD_BYTES:
+            log_event(
+                "webhook_rejected",
+                service="github",
+                error_code="payload_too_large",
+                http_status=413,
+            )
             raise HTTPException(status_code=413, detail="GitHub 웹훅 본문이 너무 큽니다.")
         signature.update(chunk)
         if payload is not None:
@@ -166,15 +197,29 @@ async def receive_github_webhook(request: Request) -> Response:
 
     expected = f"sha256={signature.hexdigest()}"
     if not hmac.compare_digest(expected, signatures[0]):
+        log_event(
+            "webhook_rejected",
+            service="github",
+            error_code="invalid_signature",
+            http_status=401,
+        )
         raise HTTPException(status_code=401, detail="GitHub 웹훅 서명을 확인할 수 없습니다.")
 
     if len(events) != 1 or not events[0].strip():
         raise HTTPException(status_code=400, detail="GitHub 이벤트 헤더를 확인할 수 없습니다.")
 
     if events[0] == "ping":
+        log_event("webhook_received", service="github", operation="ping", status="ignored")
         return Response(status_code=204)
 
     if payload is None:
+        log_event(
+            "webhook_rejected",
+            service="github",
+            operation=events[0],
+            error_code="unsupported_event",
+            http_status=501,
+        )
         raise HTTPException(status_code=501, detail="아직 처리할 수 없는 GitHub 웹훅 이벤트입니다.")
 
     deliveries = request.headers.getlist("X-GitHub-Delivery")

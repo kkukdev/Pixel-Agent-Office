@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from app.agent_settings import AgentSettingsError, load_agent_settings
 from app.auth.github_auth import GitHubSession, require_github_session
 from app.integrations.github_review_publisher import GitHubReviewPublicationError
+from app.operational_log import log_event
 from app.projects.projects_router import ReviewableRepositories, get_reviewable_repositories
 from app.tasks.change_request_repository import (
     choose_change_follow_up,
@@ -176,6 +177,7 @@ def register_command_plan(
     plan = save_task_plan(str(task_id), request)
     if plan is None:
         raise HTTPException(status_code=409, detail="계획을 등록할 수 있는 대기 중인 PM 작업이 아닙니다.")
+    log_event("task_plan_created", task_id=str(task_id), role_id="pm", status="waiting_children")
     return plan
 
 
@@ -201,6 +203,7 @@ def decide_task_permission(
     if not decide_review_permission(str(task_id), str(request_id), decision=request.decision):
         raise HTTPException(status_code=409, detail="현재 처리할 수 있는 권한 요청이 아닙니다.")
 
+    log_event("permission_request_decided", task_id=str(task_id), status=request.decision)
     return Response(status_code=204)
 
 
@@ -226,6 +229,7 @@ def decide_task_change(
     if not decide_requirement_change(str(task_id), str(request_id), decision=request.decision):
         raise HTTPException(status_code=409, detail="현재 결정할 수 있는 변경안이 아닙니다.")
 
+    log_event("change_request_decided", task_id=str(task_id), status=request.decision)
     return Response(status_code=204)
 
 
@@ -251,6 +255,7 @@ def select_task_change_follow_up(
     if not choose_change_follow_up(str(task_id), str(request_id), follow_up=request.follow_up):
         raise HTTPException(status_code=409, detail="현재 후속 방향을 선택할 수 있는 변경안이 아닙니다.")
 
+    log_event("change_follow_up_selected", task_id=str(task_id), status=request.follow_up)
     return Response(status_code=204)
 
 
@@ -279,6 +284,7 @@ def change_task_priority(
     if result == "not_queued":
         raise HTTPException(status_code=409, detail="대기 중인 작업만 우선순위를 변경할 수 있습니다.")
 
+    log_event("task_priority_updated", task_id=str(task_id), status="queued")
     return Response(status_code=204)
 
 
@@ -347,6 +353,14 @@ def register_command(
         instruction=instruction,
         target_repo_id=target_repo_id,
         permission_mode=request.permission_mode,
+    )
+    log_event(
+        "command_task_created",
+        task_id=task_id,
+        role_id=role_id,
+        project_id=request.project_id,
+        operation=routing_mode,
+        status="queued",
     )
     return TaskSummary(task_id=UUID(task_id), target_repo_id=target_repo_id, status="queued")
 
@@ -433,6 +447,16 @@ async def publish_task_review(
             error.code,
             (502, "GitHub에 리뷰를 게시하지 못했습니다."),
         )
+        log_event(
+            "manual_review_publish_failed",
+            task_id=str(task_id),
+            project_id=repository.project_id,
+            pull_number=target.pull_number,
+            service="github",
+            operation="manual_publish",
+            publication_error=error.code,
+            http_status=status_code,
+        )
         raise HTTPException(status_code=status_code, detail=detail) from None
 
     saved = save_manual_review_publication_result(
@@ -442,6 +466,15 @@ async def publish_task_review(
         base_sha=base_sha,
         head_sha=head_sha,
         github_url=github_url,
+    )
+    log_event(
+        "manual_review_published",
+        task_id=str(task_id),
+        project_id=repository.project_id,
+        pull_number=target.pull_number,
+        service="github",
+        operation="manual_publish",
+        status=saved["mode"],
     )
     return ReviewPublication(
         mode=saved["mode"],
