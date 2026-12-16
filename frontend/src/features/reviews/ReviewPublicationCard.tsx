@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { ApiError, getErrorMessage, requestJson } from '../../shared/api/apiClient'
+import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { AlertBanner, Badge, Button, ConfirmDialog } from '../../shared/ui'
 import {
     isValidReviewPublication,
@@ -73,9 +74,26 @@ export function ReviewPublicationCard({
             }
 
             setConfirmPublishOpen(false)
+            logClientEvent('review_manual_publish_succeeded', {
+                area: 'reviews',
+                action: 'task-review-publish',
+                taskId,
+                status: published.mode,
+            })
             onPublished(published)
             setPublishFeedback({ status: 'saved', message: 'GitHub PR에 리뷰 보고서를 게시했습니다.' })
         } catch (error) {
+            logClientEvent(
+                'review_manual_publish_failed',
+                {
+                    area: 'reviews',
+                    action: 'task-review-publish',
+                    taskId,
+                    status: error instanceof ApiError ? error.status : undefined,
+                    errorCode: classifyClientError(error),
+                },
+                'warn',
+            )
             if (error instanceof ApiError && (error.status === 409 || error.status === 502)) {
                 onNeedRefresh()
             }

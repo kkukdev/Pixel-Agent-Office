@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react'
 
 import { getErrorMessage, requestVoid } from '../../shared/api/apiClient'
+import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { AlertBanner, Badge, Button, Panel } from '../../shared/ui'
 import {
     MODEL_SETTINGS_PATH,
@@ -151,6 +152,10 @@ export function SchedulerLimitsPanel({
             })
             setMaxConcurrentInput(String(parsedGlobal.value))
             setRows(normalizedRows)
+            logClientEvent('scheduler_limits_saved', {
+                area: 'settings',
+                status: parsedGlobal.value,
+            })
             onSaved({
                 maxConcurrentTasks: parsedGlobal.value,
                 providerModelLimits,
@@ -160,6 +165,14 @@ export function SchedulerLimitsPanel({
                 text: '전역 및 모델별 동시 실행 한도를 저장했습니다. 새 작업 점유부터 바로 적용됩니다.',
             })
         } catch (error) {
+            logClientEvent(
+                'scheduler_limits_save_failed',
+                {
+                    area: 'settings',
+                    errorCode: classifyClientError(error),
+                },
+                'warn',
+            )
             setFeedback({
                 error: true,
                 text: getErrorMessage(error, '동시 실행 한도 저장 실패'),

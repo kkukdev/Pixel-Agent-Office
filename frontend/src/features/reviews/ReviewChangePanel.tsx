@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { ApiError, getErrorMessage, requestVoid } from '../../shared/api/apiClient'
+import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { Badge, Button } from '../../shared/ui'
 import {
     ReviewDecisionCard,
@@ -115,8 +116,25 @@ export function ReviewChangePanel({
                 },
             })
 
+            logClientEvent('change_decision_saved', {
+                area: 'reviews',
+                action: isDecision ? 'task-change-decision' : 'task-change-follow-up',
+                taskId,
+                status: action,
+            })
             onProcessed({ status: 'saved', message: '변경안에 대한 결정을 저장했습니다.' })
         } catch (error) {
+            logClientEvent(
+                'change_decision_failed',
+                {
+                    area: 'reviews',
+                    action,
+                    taskId,
+                    status: error instanceof ApiError ? error.status : undefined,
+                    errorCode: classifyClientError(error),
+                },
+                'warn',
+            )
             if (error instanceof ApiError && error.status === 409) {
                 onProcessed({ status: 'error', message: '변경안의 상태가 바뀌었습니다. 최신 상태를 확인해 주세요.' })
                 return

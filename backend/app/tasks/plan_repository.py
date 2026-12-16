@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.database import engine
+from app.operational_log import log_event
 from app.tasks.permission_repository import expire_task_grants
 from app.tasks.task_history import record_task_status_change
 from app.tasks.task_repository import insert_command_task
@@ -211,6 +212,7 @@ def _block_failed_dependents(connection: Connection, parent_task_id: str) -> Non
     ).scalars().all()
     for task_id in blocked_ids:
         record_task_status_change(connection, task_id, "waiting_dependencies", "blocked")
+        log_event("pm_step_blocked", task_id=task_id, status="blocked", error_code="prerequisite_failed")
 
 
 def _enqueue_ready_steps(connection: Connection, parent_task_id: str) -> None:
@@ -273,6 +275,13 @@ def _finalize_parent_if_complete(connection: Connection, parent_task_id: str) ->
     )
     expire_task_grants(connection, parent_task_id)
     record_task_status_change(connection, parent_task_id, "waiting_children", status)
+    log_event(
+        "pm_plan_completed",
+        task_id=parent_task_id,
+        role_id="pm",
+        status=status,
+        error_code="pm_step_failed" if status == "failed" else None,
+    )
 
 
 def advance_task_plan(connection: Connection, parent_task_id: str) -> None:

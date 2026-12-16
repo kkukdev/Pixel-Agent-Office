@@ -15,7 +15,7 @@ from app.integrations.llm_providers import (
     resolve_llm_timeout_seconds,
     resolve_model_max_tokens,
 )
-from app.operational_log import log_event
+from app.operational_log import log_event, trace_external_request
 from app.provider_settings import ModelReference, resolve_role_models
 from app.tasks.command_repository import (
     ClaimedCommandTask,
@@ -124,17 +124,24 @@ def _generate_plan(
     )
     _ensure_command_lease(task_id, lease_token, timeout_seconds)
 
-    response = complete_model_text(
-        model.provider, model.model_id,
-        messages=[
-            {"role": "system", "content": _PM_PLAN_SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": dumps({"instruction": instruction, "available_roles": available_roles}, ensure_ascii=False),
-            },
-        ],
-        max_tokens=max_tokens, direct=True, timeout_seconds=timeout_seconds, task_id=task_id,
-    )
+    with trace_external_request(
+        task_id,
+        model.provider,
+        "generate_pm_plan",
+        provider=model.provider,
+        model_id=model.model_id,
+    ):
+        response = complete_model_text(
+            model.provider, model.model_id,
+            messages=[
+                {"role": "system", "content": _PM_PLAN_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": dumps({"instruction": instruction, "available_roles": available_roles}, ensure_ascii=False),
+                },
+            ],
+            max_tokens=max_tokens, direct=True, timeout_seconds=timeout_seconds, task_id=task_id,
+        )
     cleaned_response = _strip_markdown_code_fence(response)
 
     try:
@@ -263,7 +270,16 @@ def execute_claimed_command_task(
     role_id = claimed.role_id
     role = claimed.role
     worker = f"command:{role_id}"
-    log_event("task_claimed", worker=worker, task_id=task.task_id, status="running")
+    log_event(
+        "task_claimed",
+        worker=worker,
+        task_id=task.task_id,
+        role_id=role_id,
+        provider=claimed.model_runner.model.provider,
+        model_id=claimed.model_runner.model.model_id,
+        operation=task.routing_mode,
+        status="running",
+    )
 
     plan = None
     result = None
@@ -287,10 +303,17 @@ def execute_claimed_command_task(
                     selected.provider, selected.max_tokens, default=DIRECT_COMMAND_DEFAULT_MAX_TOKENS
                 )
                 _ensure_command_lease(task.task_id, task.lease_token, timeout_seconds)
-                return complete_model_text(
-                    selected.provider, selected.model_id, messages,
-                    max_tokens=max_tokens, timeout_seconds=timeout_seconds, task_id=task.task_id,
-                )
+                with trace_external_request(
+                    task.task_id,
+                    selected.provider,
+                    "generate_direct_command",
+                    provider=selected.provider,
+                    model_id=selected.model_id,
+                ):
+                    return complete_model_text(
+                        selected.provider, selected.model_id, messages,
+                        max_tokens=max_tokens, timeout_seconds=timeout_seconds, task_id=task.task_id,
+                    )
 
             result = claimed.model_runner.run(run_direct_command)
     except LLMProviderError as error:
@@ -307,7 +330,26 @@ def execute_claimed_command_task(
         error_code=error_code,
         retryable=retryable,
     )
-    log_event("task_outcome", worker=worker, task_id=task.task_id, status=status, error_code=error_code)
+    if plan is not None and status == "waiting_children":
+        log_event(
+            "pm_plan_created",
+            worker=worker,
+            task_id=task.task_id,
+            role_id="pm",
+            provider=claimed.model_runner.model.provider,
+            model_id=claimed.model_runner.model.model_id,
+            status="waiting_children",
+        )
+    log_event(
+        "task_outcome",
+        worker=worker,
+        task_id=task.task_id,
+        role_id=role_id,
+        provider=claimed.model_runner.model.provider,
+        model_id=claimed.model_runner.model.model_id,
+        status=status,
+        error_code=error_code,
+    )
     return task.task_id, status
 
 

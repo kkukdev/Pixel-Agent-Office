@@ -6,6 +6,7 @@ import { OfficeLegendPopover, OfficeSeatTooltip, OfficeViewportHud } from './Off
 import { createOfficeLayout, OFFICE_MAP_SIZE } from '../../engine/world/createOfficeLayout'
 import type { OfficeControls } from '../../engine/world/createOfficeLayout'
 import type { OfficeSeatHover } from '../../engine/world/officeSeat'
+import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import './OfficeCanvas.css'
 
 
@@ -67,6 +68,7 @@ export function OfficeCanvas({
         }
 
         async function mountCanvas() {
+            const startedAt = performance.now()
             try {
                 await app.init({
                     ...OFFICE_MAP_SIZE,
@@ -114,6 +116,12 @@ export function OfficeCanvas({
                 viewportRef.current = viewport
 
                 app.render()
+                logClientEvent('office_canvas_ready', {
+                    area: 'office',
+                    seatCount: seatOptions.length,
+                    status: 'ready',
+                    elapsedMs: Math.round(performance.now() - startedAt),
+                })
                 onOfficeReadyRef.current({
                     seatOptions,
                     applySeatAssignments: (assignments) => {
@@ -147,7 +155,15 @@ export function OfficeCanvas({
                     initialized = false
                 }
 
-                console.error('오피스 좌석을 불러오지 못했습니다.', error)
+                logClientEvent(
+                    'office_canvas_init_failed',
+                    {
+                        area: 'office',
+                        elapsedMs: Math.round(performance.now() - startedAt),
+                        errorCode: classifyClientError(error),
+                    },
+                    'error',
+                )
                 setLoadFailed(true)
             }
         }

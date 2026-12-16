@@ -1,10 +1,14 @@
 """Pixel Agent Office FastAPI 애플리케이션 조립 진입점"""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.auth.github_auth import github_auth_router
 from app.integrations.github_webhook import github_webhook_router
 from app.office_router import office_router
+from app.operational_log import configure_api_logging, log_event
 from app.operations_router import operations_router
 from app.projects.projects_router import (
     ReviewableRepositories,
@@ -17,7 +21,18 @@ from app.tasks.task_schemas import _extract_task_summary_fields
 from app.tasks.tasks_router import tasks_router
 
 
-app = FastAPI(title="Pixel Agent Office API")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """FastAPI 서버 기동·종료 수명주기에서 운영 로거 초기화 및 기동 이벤트 기록"""
+    configure_api_logging()
+    log_event("api_started", service="api", status="ready")
+    try:
+        yield
+    finally:
+        log_event("api_stopped", service="api", status="stopped")
+
+
+app = FastAPI(title="Pixel Agent Office API", lifespan=_lifespan)
 
 app.include_router(office_router)
 app.include_router(tasks_router)

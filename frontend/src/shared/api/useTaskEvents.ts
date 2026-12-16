@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import { logClientEvent } from '../log/clientLog'
+
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
 
@@ -19,6 +21,7 @@ export function useTaskEvents(enabled: boolean) {
 
         const source = new EventSource('/api/events')
         let refreshTimer: number | undefined
+        let hasConnectedOnce = false
 
         // 초기 스냅샷과 연달아 도착한 이벤트를 한 번의 조회로 처리
         function scheduleRefresh() {
@@ -31,12 +34,21 @@ export function useTaskEvents(enabled: boolean) {
         }
 
         source.onopen = () => {
+            const eventName = hasConnectedOnce ? 'sse_reconnected' : 'sse_connected'
+            hasConnectedOnce = true
             setLiveStatus('connected')
+            logClientEvent(eventName, { area: 'sse', path: '/api/events', status: 'connected' })
             scheduleRefresh()
         }
         source.onerror = () => {
-            setLiveStatus(
-                source.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting',
+            const nextStatus: ConnectionStatus = source.readyState === EventSource.CLOSED
+                ? 'disconnected'
+                : 'reconnecting'
+            setLiveStatus(nextStatus)
+            logClientEvent(
+                'sse_connection_error',
+                { area: 'sse', path: '/api/events', status: nextStatus },
+                nextStatus === 'disconnected' ? 'error' : 'warn',
             )
         }
         source.addEventListener('task_snapshot', scheduleRefresh)
@@ -46,6 +58,7 @@ export function useTaskEvents(enabled: boolean) {
             source.close()
             window.clearTimeout(refreshTimer)
             setLiveStatus('connecting')
+            logClientEvent('sse_closed', { area: 'sse', path: '/api/events', status: 'closed' })
         }
     }, [enabled])
 

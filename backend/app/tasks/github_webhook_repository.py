@@ -1,10 +1,15 @@
 """GitHub 웹훅 전달 이력 멱등 저장 및 자동 PR 리뷰 중복 등록 방지 저장소 모듈"""
 
+from typing import Literal
+
 from sqlalchemy import text
 
 from app.database import engine
 from app.projects.repository_settings import AllowedRepository
 from app.tasks.task_repository import insert_review_task
+
+
+WebhookDeliveryOutcome = Literal["queued", "duplicate_delivery", "policy_skipped", "duplicate_head"]
 
 
 def record_pull_request_delivery(
@@ -14,8 +19,12 @@ def record_pull_request_delivery(
     pull_number: int,
     head_sha: str,
     should_review: bool,
-) -> None:
-    """웹훅 전달 ID 기록 및 동일 HEAD·정책 중복 제외 후 자동 PR 리뷰 작업 단일 트랜잭션 생성"""
+) -> tuple[WebhookDeliveryOutcome, str | None]:
+    """웹훅 전달 ID 기록 및 동일 HEAD·정책 중복 제외 후 자동 PR 리뷰 작업 단일 트랜잭션 생성
+
+    Returns:
+        `(처리 결과 코드, 생성된 작업 ID 또는 None)` 튜플
+    """
     event = {
         "delivery_id": delivery_id,
         "repo_id": repository.repo_id,
@@ -35,8 +44,10 @@ def record_pull_request_delivery(
             """),
             event,
         ).scalar_one_or_none()
-        if receipt is None or not should_review:
-            return
+        if receipt is None:
+            return "duplicate_delivery", None
+        if not should_review:
+            return "policy_skipped", None
 
         policy = repository.auto_review
         policy_version, policy_snapshot = policy.snapshot()
@@ -51,7 +62,7 @@ def record_pull_request_delivery(
             versioned_event,
         ).scalar_one_or_none()
         if exists is not None:
-            return
+            return "duplicate_head", None
 
         task_id = insert_review_task(
             connection, repository.repo_id, pull_number, permission_mode=policy.permission_mode,
@@ -64,3 +75,4 @@ def record_pull_request_delivery(
             """),
             {**versioned_event, "task_id": task_id, "policy_snapshot": policy_snapshot},
         )
+        return "queued", task_id

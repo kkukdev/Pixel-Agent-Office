@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 
 import { getErrorMessage, requestVoid } from '../../shared/api/apiClient'
+import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { AlertBanner, Badge, Button } from '../../shared/ui'
 import { MODEL_SETTINGS_PATH, type RoleSettings } from './modelSettingsValidation'
 
@@ -49,12 +50,26 @@ export function RoleParallelLimitCard({
                     fallbackMessage: '역할 동시 실행 한도를 저장하지 못했습니다.',
                 },
             )
+            logClientEvent('role_parallel_limit_saved', {
+                area: 'settings',
+                roleId: role.role_id,
+                status: selectedLimit,
+            })
             onSaved(selectedLimit)
             setFeedback({
                 error: false,
                 text: `${role.label} 역할의 동시 실행 한도를 ${selectedLimit}건으로 저장했습니다.`,
             })
         } catch (error) {
+            logClientEvent(
+                'role_parallel_limit_save_failed',
+                {
+                    area: 'settings',
+                    roleId: role.role_id,
+                    errorCode: classifyClientError(error),
+                },
+                'warn',
+            )
             setFeedback({
                 error: true,
                 text: getErrorMessage(error, '역할 동시 실행 한도 저장 실패'),

@@ -1,7 +1,8 @@
 """헬스체크, 오피스 에이전트·좌석 상태 조회 및 작업 SSE 스트림 라우터 모듈"""
 
-from asyncio import sleep
+from asyncio import CancelledError, sleep
 from collections.abc import AsyncIterator
+from time import monotonic
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.agent_settings import AgentSettings, AgentSettingsError, load_agent_settings
 from app.auth.github_auth import require_github_session
+from app.operational_log import log_event
 from app.tasks.task_leases import LeasedOfficeSeat, read_leased_office_seats
 from app.tasks.task_query_repository import (
     count_active_reviews,
@@ -111,6 +113,8 @@ async def stream_task_events(
     Yields:
         `task_snapshot` 또는 `task_status_changed` SSE 이벤트
     """
+    started_at = monotonic()
+    close_status = "client_closed"
     try:
         oldest_id, newest_id, tasks = await run_in_threadpool(read_task_snapshot)
         require_github_session(request)
@@ -118,6 +122,7 @@ async def stream_task_events(
         # 최초 연결이거나 보관 범위를 벗어난 커서이면 전체 스냅샷 재전송
         if last_event_id is None or not oldest_id - 1 <= last_event_id <= newest_id:
             cursor = newest_id
+            log_event("sse_connected", service="sse", operation="stream_task_events", status="snapshot")
             yield ServerSentEvent(
                 event="task_snapshot",
                 id=str(cursor),
@@ -130,6 +135,7 @@ async def stream_task_events(
             )
         else:
             cursor = last_event_id
+            log_event("sse_connected", service="sse", operation="stream_task_events", status="resumed")
 
         while True:
             events = await run_in_threadpool(list_task_status_events, cursor)
@@ -151,4 +157,16 @@ async def stream_task_events(
                 await sleep(1)
     except HTTPException:
         # 스트림 연결 중 로그아웃 또는 세션 만료 시 전송 종료
+        close_status = "session_expired"
         return
+    except CancelledError:
+        close_status = "client_disconnected"
+        raise
+    finally:
+        log_event(
+            "sse_disconnected",
+            service="sse",
+            operation="stream_task_events",
+            status=close_status,
+            elapsed_ms=round((monotonic() - started_at) * 1000),
+        )

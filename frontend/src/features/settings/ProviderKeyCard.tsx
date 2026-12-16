@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 
 import { getErrorMessage, requestVoid } from '../../shared/api/apiClient'
+import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { AlertBanner, Badge, Button, ConfirmDialog } from '../../shared/ui'
 import { MODEL_SETTINGS_PATH, type ProviderSettings } from './modelSettingsValidation'
 import './ProviderKeyCard.css'
@@ -54,6 +55,14 @@ export function ProviderKeyCard({
                 fallbackMessage: 'API 키를 변경하지 못했습니다.',
             })
             setConfirmDeleteOpen(false)
+            logClientEvent(
+                method === 'PUT' ? 'provider_key_saved' : 'provider_key_deleted',
+                {
+                    area: 'settings',
+                    provider: provider.provider_id,
+                    status: method === 'PUT' ? 'saved' : 'deleted',
+                },
+            )
             onSaved(method === 'PUT')
             setFeedback({
                 error: false,
@@ -63,6 +72,16 @@ export function ProviderKeyCard({
             })
         } catch (error) {
             setConfirmDeleteOpen(false)
+            logClientEvent(
+                'provider_key_change_failed',
+                {
+                    area: 'settings',
+                    action: method === 'PUT' ? 'provider-key-update' : 'provider-key-delete',
+                    provider: provider.provider_id,
+                    errorCode: classifyClientError(error),
+                },
+                'warn',
+            )
             setFeedback({ error: true, text: getErrorMessage(error, 'API 키 변경 실패') })
         } finally {
             setPending(null)

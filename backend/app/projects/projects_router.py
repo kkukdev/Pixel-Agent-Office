@@ -15,6 +15,7 @@ from app.integrations.github_pull_requests import (
     list_open_pull_requests,
     pull_request_exists,
 )
+from app.operational_log import log_event
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.tasks.task_repository import create_review_task
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
@@ -202,7 +203,17 @@ def register_review(
 
     try:
         exists = pull_request_exists(repository, request.pull_number)
-    except httpx2.HTTPError:
+    except httpx2.HTTPError as error:
+        http_status = error.response.status_code if isinstance(error, httpx2.HTTPStatusError) else None
+        log_event(
+            "review_registration_failed",
+            project_id=project_id,
+            pull_number=request.pull_number,
+            service="github",
+            operation="pull_request_exists",
+            error_type=type(error).__name__,
+            http_status=http_status,
+        )
         raise HTTPException(
             status_code=502,
             detail="GitHub에서 PR을 확인할 수 없습니다.",
@@ -213,6 +224,14 @@ def register_review(
 
     task_id = create_review_task(
         repository.repo_id, request.pull_number, permission_mode=request.permission_mode
+    )
+    log_event(
+        "review_task_created",
+        task_id=task_id,
+        project_id=project_id,
+        pull_number=request.pull_number,
+        role_id="developer",
+        status="queued",
     )
 
     return ReviewAccepted(task_id=UUID(task_id))

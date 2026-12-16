@@ -13,6 +13,8 @@ import httpx2
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
+from app.operational_log import log_event
+
 
 github_auth_router = APIRouter(prefix="/api/auth/github")
 
@@ -140,6 +142,13 @@ def _exchange_code_and_fetch_user(
             return access_token, user_response.json()
     except (httpx2.HTTPError, ValueError) as exc:
         status = exc.response.status_code if isinstance(exc, httpx2.HTTPStatusError) else None
+        log_event(
+            "auth_oauth_failed",
+            service="github",
+            operation=stage,
+            error_type=type(exc).__name__,
+            http_status=status,
+        )
         logging.getLogger("uvicorn.error").warning(
             "GitHub 인증 실패 stage=%s error=%s status=%s",
             stage,
@@ -193,6 +202,7 @@ def start_github_login() -> RedirectResponse:
             **cookie_options,  # type: ignore[arg-type]
         )
 
+    log_event("auth_login_started", service="github", operation="oauth_authorize")
     return response
 
 
@@ -222,9 +232,23 @@ def github_callback(
     expected_state = request.cookies.get(OAUTH_STATE_COOKIE, "")
     verifier = request.cookies.get(OAUTH_VERIFIER_COOKIE, "")
     if not code or not verifier or not state or not expected_state:
+        log_event(
+            "auth_login_rejected",
+            service="github",
+            operation="oauth_callback",
+            error_code="missing_oauth_params",
+            http_status=400,
+        )
         raise HTTPException(status_code=400, detail="GitHub 로그인을 다시 시작해 주세요.")
 
     if not compare_digest(state.encode(), expected_state.encode()):
+        log_event(
+            "auth_login_rejected",
+            service="github",
+            operation="oauth_callback",
+            error_code="invalid_oauth_state",
+            http_status=400,
+        )
         raise HTTPException(status_code=400, detail="GitHub 로그인 요청을 확인할 수 없습니다.")
 
     client_secret = os.getenv("GITHUB_APP_CLIENT_SECRET", "").strip()
@@ -244,6 +268,13 @@ def github_callback(
         raise HTTPException(status_code=502, detail="GitHub 사용자 ID를 확인할 수 없습니다.")
 
     if str(user["id"]) != admin_id:
+        log_event(
+            "auth_login_rejected",
+            service="github",
+            operation="oauth_callback",
+            error_code="unauthorized_user",
+            http_status=403,
+        )
         raise HTTPException(status_code=403, detail="등록된 GitHub 관리자 계정으로 로그인해 주세요.")
 
     login = user.get("login")
@@ -272,6 +303,7 @@ def github_callback(
     for name in (OAUTH_STATE_COOKIE, OAUTH_VERIFIER_COOKIE):
         response.delete_cookie(name, path=CALLBACK_PATH)
 
+    log_event("auth_login_succeeded", service="github", operation="oauth_callback", status="signed_in")
     return response
 
 
@@ -287,11 +319,17 @@ def _find_github_session(request: Request) -> GitHubSession | None:
     session = getattr(request.app.state, "github_session", None)
     session_id = request.cookies.get(SESSION_COOKIE, "")
 
-    if (
-        session is None
-        or session.expires_at <= monotonic()
-        or not compare_digest(session_id.encode(), session.session_id.encode())
-    ):
+    if session is None or not compare_digest(session_id.encode(), session.session_id.encode()):
+        return None
+
+    if session.expires_at <= monotonic():
+        log_event(
+            "auth_session_expired",
+            service="github",
+            operation="session_check",
+            error_code="session_expired",
+            http_status=401,
+        )
         return None
 
     return session
@@ -354,6 +392,7 @@ def logout_github(request: Request) -> Response:
     if _find_github_session(request) is not None:
         request.app.state.github_session = None
 
+    log_event("auth_logout_succeeded", service="github", operation="logout", status="signed_out")
     response = Response(status_code=204, headers={"Cache-Control": "no-store"})
     response.delete_cookie(
         SESSION_COOKIE,
