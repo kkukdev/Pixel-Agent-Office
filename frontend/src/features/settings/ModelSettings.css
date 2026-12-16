@@ -1,7 +1,17 @@
-/* 모델 설정 화면 공통 레이아웃 · 폼 필드 · 프리셋 칩 · 저장 바 */
+/* 모델 설정 화면 공통 레이아웃 · 하위 탭 · 폼 필드 · 프리셋 칩 · 저장 바 */
 .model-settings-layout {
     display: grid;
     gap: var(--space-4);
+}
+
+.model-settings-subnav {
+    min-width: 0;
+}
+
+.model-settings-tabpanel {
+    display: grid;
+    gap: var(--space-4);
+    min-width: 0;
 }
 
 .model-settings-loading {

@@ -16,11 +16,30 @@ _REVIEW_ACTION_MODES: dict[str, tuple[PermissionMode, ...]] = {
     "github.read_pull_request_diff": ("A", "B", "C"),
     "github.read_pull_request_files": ("A", "B", "C"),
     "github.publish_pull_request_review": ("B", "C"),
+    "web.search": ("A", "B", "C"),
     "nvidia.generate_review": ("A", "B", "C"),
     "openai.generate_review": ("A", "B", "C"),
     "gemini.generate_review": ("A", "B", "C"),
     "exaone.generate_review": ("A", "B", "C"),
 }
+
+# 역할 명령·정기 리서치 등 공용 작업에 허용된 외부 도구 권한 모드 매핑
+_GENERAL_ACTION_MODES: dict[str, tuple[PermissionMode, ...]] = {
+    "web.search": ("A", "B", "C"),
+}
+
+
+def require_web_search_permission(permission_mode: PermissionMode) -> None:
+    """웹 검색(`web.search`) 행동이 작업의 권한 모드에서 허용되는지 검증
+
+    Args:
+        permission_mode: 작업에 지정된 권한 모드(`A`, `B`, `C`)
+
+    Raises:
+        ReviewToolPermissionError: 해당 권한 모드에서 웹 검색이 허용되지 않을 때 발생
+    """
+    if permission_mode not in _GENERAL_ACTION_MODES.get("web.search", ()):
+        raise ReviewToolPermissionError("작업의 권한 모드에서 웹 검색을 사용할 수 없습니다.")
 
 
 def require_review_tool_permission(

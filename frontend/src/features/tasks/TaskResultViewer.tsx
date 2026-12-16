@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
-import { AlertBanner, Button, Tabs, type TabOption } from '../../shared/ui'
+import { AlertBanner, Badge, Button, Tabs, type TabOption } from '../../shared/ui'
+import { extractResultSources } from './resultSources'
 import './TaskResultViewer.css'
 
 
@@ -106,10 +107,17 @@ export function TaskResultViewer({ markdown }: { markdown: string }) {
         }
     }
 
+    const { bodyMarkdown, sources } = extractResultSources(markdown)
+
     return (
         <section className="task-result-viewer" aria-labelledby="task-result-heading">
             <header className="task-result-header">
-                <h3 id="task-result-heading" className="task-result-title">작업 결과</h3>
+                <div className="task-result-title-group">
+                    <h3 id="task-result-heading" className="task-result-title">작업 결과</h3>
+                    {sources.length > 0 && (
+                        <Badge tone="creative" mono>웹 검색 출처 {sources.length}건</Badge>
+                    )}
+                </div>
                 <div className="task-result-controls">
                     <Tabs
                         variant="segmented"
@@ -130,15 +138,42 @@ export function TaskResultViewer({ markdown }: { markdown: string }) {
 
             <div className="task-result-body">
                 {viewMode === 'rendered' ? (
-                    <div className="task-result-markdown">
-                        <Markdown
-                            remarkPlugins={[remarkGfm]}
-                            urlTransform={sanitizeUrl}
-                            components={markdownComponents}
-                        >
-                            {markdown}
-                        </Markdown>
-                    </div>
+                    <>
+                        {bodyMarkdown && (
+                            <div className="task-result-markdown">
+                                <Markdown
+                                    remarkPlugins={[remarkGfm]}
+                                    urlTransform={sanitizeUrl}
+                                    components={markdownComponents}
+                                >
+                                    {bodyMarkdown}
+                                </Markdown>
+                            </div>
+                        )}
+                        {sources.length > 0 && (
+                            <aside className="task-result-sources" aria-label="웹 검색 참고 출처">
+                                <header className="task-result-sources-header">
+                                    <h4 className="task-result-sources-title">참고 출처</h4>
+                                    <span className="task-result-sources-count">{sources.length}개 링크</span>
+                                </header>
+                                <ul className="task-result-sources-list">
+                                    {sources.map((source) => (
+                                        <li key={source.url} className="task-result-source-item">
+                                            <a
+                                                href={source.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="task-result-source-link"
+                                            >
+                                                <span className="task-result-source-title">{source.title}</span>
+                                                <span className="task-result-source-host">{source.hostname} ↗</span>
+                                            </a>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </aside>
+                        )}
+                    </>
                 ) : (
                     <pre className="task-result-raw">{markdown}</pre>
                 )}

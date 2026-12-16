@@ -10,6 +10,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Connection
 
 from app.database import engine
+from app.search_settings import WebSearchMode
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
@@ -29,6 +30,10 @@ class ResearchScheduleDefinition(BaseModel):
         default=None, ge=1, le=1439, strict=True, description="전달 목표 시각보다 먼저 시작할 분. 전달 목표의 기본값은 30분",
     )
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
+    web_search_mode: WebSearchMode | None = Field(
+        default=None,
+        description="정기 리서치 웹 검색 모드(auto/on/off, 생략 시 역할 기본값 적용)",
+    )
     enabled: bool = Field(default=True, strict=True, description="새 회차를 생성할지 여부")
     recovery_window_minutes: int = Field(
         default=60, ge=0, le=1440, strict=True,
@@ -106,7 +111,7 @@ class ResearchScheduleRun(BaseModel):
 
 _SCHEDULE_COLUMNS = """
     schedule_id, instruction, time_mode, local_time, utc_offset_minutes, lead_minutes,
-    permission_mode, enabled, recovery_window_minutes, max_retries, created_at
+    permission_mode, web_search_mode, enabled, recovery_window_minutes, max_retries, created_at
 """
 
 
@@ -122,11 +127,11 @@ def create_research_schedule(request: ResearchScheduleRequest) -> ResearchSchedu
             text(f"""
                 INSERT INTO research_schedules (
                     schedule_id, instruction, time_mode, local_time, utc_offset_minutes,
-                    lead_minutes, permission_mode, enabled, recovery_window_minutes, max_retries
+                    lead_minutes, permission_mode, web_search_mode, enabled, recovery_window_minutes, max_retries
                 )
                 VALUES (
                     :schedule_id, :instruction, :time_mode, :local_time, :utc_offset_minutes,
-                    :lead_minutes, :permission_mode, :enabled, :recovery_window_minutes, :max_retries
+                    :lead_minutes, :permission_mode, :web_search_mode, :enabled, :recovery_window_minutes, :max_retries
                 )
                 RETURNING {_SCHEDULE_COLUMNS}
             """),

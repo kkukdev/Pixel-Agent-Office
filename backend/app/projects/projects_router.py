@@ -17,6 +17,7 @@ from app.integrations.github_pull_requests import (
 )
 from app.operational_log import log_event
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
+from app.search_settings import WebSearchMode
 from app.tasks.task_repository import create_review_task
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
@@ -46,6 +47,10 @@ class ReviewRequest(BaseModel):
     permission_mode: PermissionMode = Field(
         default=DEFAULT_PERMISSION_MODE,
         description="리뷰 작업에 저장할 권한 모드",
+    )
+    web_search_mode: WebSearchMode | None = Field(
+        default=None,
+        description="PR 리뷰 작업 웹 검색 모드(auto/on/off, 생략 시 역할 기본값 적용)",
     )
 
 
@@ -223,7 +228,10 @@ def register_review(
         raise HTTPException(status_code=404, detail="해당 PR을 찾을 수 없습니다.")
 
     task_id = create_review_task(
-        repository.repo_id, request.pull_number, permission_mode=request.permission_mode
+        repository.repo_id,
+        request.pull_number,
+        permission_mode=request.permission_mode,
+        web_search_mode=request.web_search_mode,
     )
     log_event(
         "review_task_created",

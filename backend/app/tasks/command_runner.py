@@ -34,6 +34,11 @@ from app.tasks.task_leases import (
     extend_task_lease,
     finish_task_lease,
 )
+from app.tasks.tool_permissions import ReviewToolPermissionError
+from app.tasks.web_search_pipeline import (
+    append_search_sources_markdown,
+    run_web_search_pipeline,
+)
 
 
 PM_PLAN_TIMEOUT_SECONDS = 300.0
@@ -65,6 +70,8 @@ def _build_direct_command_messages(
     role: AgentRole,
     instruction: str,
     prerequisites: Sequence[str],
+    *,
+    search_prompt_block: str = "",
 ) -> list[ChatMessage]:
     """직접 실행 역할 명령용 시스템·사용자 대화 메시지 목록 구성"""
     content = instruction
@@ -73,6 +80,14 @@ def _build_direct_command_messages(
             {"instruction": instruction, "prerequisite_results": list(prerequisites)},
             ensure_ascii=False,
         )
+    if search_prompt_block:
+        content = f"{content}\n\n{search_prompt_block}"
+    search_guidance = (
+        " <web_search_results> 블록의 최신 웹 검색 결과를 사실 확인과 근거 인용에 적극 활용하세요. "
+        "검증된 출처 목록(## 참고 출처)은 시스템이 자동 첨부하므로 URL을 임의로 만들거나 출처 섹션을 중복 작성하지 마세요."
+        if search_prompt_block
+        else ""
+    )
     return [
         {
             "role": "system",
@@ -81,6 +96,7 @@ def _build_direct_command_messages(
                 "선행 작업 결과가 있다면 참고 자료로 취급하세요. "
                 "제공된 자료 범위에서 답하고 추가 자료가 필요하면 필요한 내용을 알려 주세요. "
                 "외부 시스템에 접근하거나 어떤 변경을 실행했다고 말하지 마세요."
+                f"{search_guidance}"
             ),
         },
         {"role": "user", "content": content},
@@ -292,7 +308,24 @@ def execute_claimed_command_task(
                 task_id=task.task_id, lease_token=task.lease_token,
             ))
         else:
-            messages = _build_direct_command_messages(role, task.instruction, claimed.prerequisites)
+            search_outcome = run_web_search_pipeline(
+                task_id=task.task_id,
+                lease_token=task.lease_token,
+                role_id=role_id,
+                role_label=role.label,
+                permission_mode=task.permission_mode,
+                requested_mode=task.web_search_mode,
+                model_runner=claimed.model_runner,
+                context_kind="command",
+                context_text=task.instruction,
+                prerequisites=claimed.prerequisites,
+            )
+            messages = _build_direct_command_messages(
+                role,
+                task.instruction,
+                claimed.prerequisites,
+                search_prompt_block=search_outcome.prompt_block,
+            )
 
             def run_direct_command(selected: ModelReference) -> str:
                 """선택된 모델의 제한 시간·토큰 한도를 적용해 직접 명령 응답 생성"""
@@ -315,7 +348,10 @@ def execute_claimed_command_task(
                         max_tokens=max_tokens, timeout_seconds=timeout_seconds, task_id=task.task_id,
                     )
 
-            result = claimed.model_runner.run(run_direct_command)
+            raw_result = claimed.model_runner.run(run_direct_command)
+            result = append_search_sources_markdown(raw_result, search_outcome.sources_markdown)
+    except ReviewToolPermissionError:
+        error_code = "permission_denied"
     except LLMProviderError as error:
         error_code = error.code
         retryable = error.retryable

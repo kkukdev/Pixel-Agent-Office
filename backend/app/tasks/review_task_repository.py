@@ -8,6 +8,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Connection
 
 from app.agent_settings import AgentRole
+from app.search_settings import WebSearchMode
 from app.tasks.scheduler_settings import DEFAULT_MAX_CONCURRENT_TASKS
 from app.tasks.task_leases import (
     AVAILABLE_LEASE_SEAT,
@@ -34,6 +35,7 @@ class ClaimedReviewTask:
     permission_mode: PermissionMode
     expected_head_sha: str | None = None
     expected_installation_id: int | None = None
+    web_search_mode: WebSearchMode | None = None
 
 
 class ReviewLeaseLostError(TaskLeaseLostError):
@@ -133,7 +135,7 @@ def _claim_review_task(
                     FROM github_review_runs AS r
                     WHERE r.task_id = tasks.task_id
                 )
-            RETURNING task_id, target_repo_id, permission_mode
+            RETURNING task_id, target_repo_id, permission_mode, web_search_mode
         """).bindparams(bindparam("allowed_repo_ids", expanding=True)),
         {
             "task_id": task_id,
@@ -190,6 +192,7 @@ def _claim_review_task(
         permission_mode=task["permission_mode"],
         expected_head_sha=review["head_sha"],
         expected_installation_id=review["installation_id"],
+        web_search_mode=task["web_search_mode"],
     )
 
 

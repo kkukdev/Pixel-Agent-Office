@@ -7,9 +7,11 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.agent_settings import AgentRole
+from app.search_settings import WebSearchMode
 from app.tasks.task_history import record_task_status_change
 from app.tasks.task_leases import AVAILABLE_LEASE_SEAT, RUN_SLOT_AVAILABLE, TASK_LEASE_SECONDS, seat_candidates
 from app.tasks.task_repository import CommandRoutingMode
+from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
 @dataclass(frozen=True)
@@ -21,6 +23,8 @@ class ClaimedCommandTask:
     instruction: str
     routing_mode: CommandRoutingMode
     parent_task_id: str | None
+    permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
+    web_search_mode: WebSearchMode | None = None
 
 
 def claim_next_command_task(
@@ -71,7 +75,8 @@ def claim_next_command_task(
                 AND status = (SELECT status FROM next_command)
                 AND ({RUN_SLOT_AVAILABLE})
                 AND (:seat_candidates IS NULL OR EXISTS (SELECT 1 FROM free_seat))
-            RETURNING task_id, parent_task_id, (SELECT status FROM next_command) AS previous_status
+            RETURNING task_id, parent_task_id, permission_mode, web_search_mode,
+                      (SELECT status FROM next_command) AS previous_status
         """),
         {
             "lease_token": lease_token,
@@ -103,6 +108,8 @@ def claim_next_command_task(
         instruction=command["instruction"],
         routing_mode=command["routing_mode"],
         parent_task_id=row["parent_task_id"],
+        permission_mode=row["permission_mode"],
+        web_search_mode=row["web_search_mode"],
     )
 
 

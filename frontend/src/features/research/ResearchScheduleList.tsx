@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { getErrorMessage } from '../../shared/api/apiClient'
 import { useApiList } from '../../shared/api/useApiList'
 import { AlertBanner, Badge, Button, ConfirmDialog, EmptyState, Panel } from '../../shared/ui'
+import { formatWebSearchModeLabel } from '../tasks/webSearchMode'
 import { ResearchRunTimeline } from './ResearchRunTimeline'
 import {
     RESEARCH_SCHEDULES_PATH,
@@ -155,6 +156,9 @@ export function ResearchScheduleList({
                                             </Badge>
                                             <Badge tone={schedule.permission_mode === 'C' ? 'warning' : 'neutral'}>
                                                 모드 {schedule.permission_mode}
+                                            </Badge>
+                                            <Badge tone={schedule.web_search_mode === 'on' ? 'creative' : 'neutral'}>
+                                                웹 검색: {formatWebSearchModeLabel(schedule.web_search_mode)}
                                             </Badge>
                                         </div>
                                     </div>

@@ -48,6 +48,10 @@ from app.tasks.review_task_repository import (
     save_review_checkpoint,
 )
 from app.tasks.tool_permissions import ReviewToolPermissionError, require_review_tool_permission
+from app.tasks.web_search_pipeline import (
+    append_search_sources_markdown,
+    run_web_search_pipeline,
+)
 
 
 DEFAULT_REVIEW_TIMEOUT_SECONDS = 600.0
@@ -113,6 +117,7 @@ def _review_text(
     base_sha: str,
     head_sha: str,
     max_tokens: int = 2048,
+    search_prompt_block: str = "",
 ) -> str:
     """동일 입력 체크포인트 재사용 및 신규 LLM 리뷰 응답 부분 저장"""
     provider = LLM_PROVIDERS[model.provider]
@@ -123,9 +128,18 @@ def _review_text(
         target_repo_id=task.target_repo_id,
         requested_repo_id=requested_repo_id,
     )
+    system_prompt = _REVIEW_SYSTEM_PROMPT
+    user_content = changes
+    if search_prompt_block:
+        system_prompt = (
+            f"{_REVIEW_SYSTEM_PROMPT}\n\n"
+            "참고로 제공된 <web_search_results> 블록은 최신 공식 문서·버전·보안 권고 검증 용도로만 활용하세요. "
+            "검증된 출처 목록(## 참고 출처)은 시스템이 자동 첨부하므로 URL을 임의로 만들거나 출처 섹션을 중복 작성하지 마세요."
+        )
+        user_content = f"{changes}\n\n{search_prompt_block}"
     messages: list[ChatMessage] = [
-        {"role": "system", "content": _REVIEW_SYSTEM_PROMPT},
-        {"role": "user", "content": changes},
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_content},
     ]
     input_fingerprint = _build_review_input_fingerprint(
         model,
@@ -320,6 +334,20 @@ def _generate_batched_review_report(
     batches = build_review_batches(files)
     if not batches:
         raise ReviewBatchError("empty_diff", "리뷰할 변경 내용이 없습니다.")
+    file_names = ", ".join(item.filename for item in files.files[:50])
+    search_outcome = run_web_search_pipeline(
+        task_id=task.task_id,
+        lease_token=task.lease_token,
+        role_id="developer",
+        role_label="Developer",
+        permission_mode=task.permission_mode,
+        requested_mode=task.web_search_mode,
+        model_runner=model_runner,
+        context_kind="review",
+        context_text=f"변경 파일: {file_names}\n\n{batches[0]}",
+        target_repo_id=task.target_repo_id,
+        requested_repo_id=repository.repo_id,
+    )
     sections = [
         f"## PR #{task.pull_number} 리뷰",
         f"- Base: `{files.base_sha}`",
@@ -331,9 +359,11 @@ def _generate_batched_review_report(
         review = model_runner.run(lambda model: _review_text(
             task, model, batch, requested_repo_id=repository.repo_id,
             part_index=index, base_sha=files.base_sha, head_sha=files.head_sha,
+            search_prompt_block=search_outcome.prompt_block,
         ))
         sections.append(f"### 묶음 {index}/{len(batches)}\n\n{review}")
-    return ReviewReport(files.base_sha, files.head_sha, "\n\n".join(sections))
+    report = append_search_sources_markdown("\n\n".join(sections), search_outcome.sources_markdown)
+    return ReviewReport(files.base_sha, files.head_sha, report)
 
 
 def _generate_review_report(task: ClaimedReviewTask, repository: AllowedRepository, model_runner: TaskModelRunner) -> ReviewReport:
@@ -361,15 +391,30 @@ def _generate_review_report(task: ClaimedReviewTask, repository: AllowedReposito
 
     if not pull_request.diff.strip():
         raise ReviewBatchError("empty_diff", "리뷰할 변경 내용이 없습니다.")
+    search_outcome = run_web_search_pipeline(
+        task_id=task.task_id,
+        lease_token=task.lease_token,
+        role_id="developer",
+        role_label="Developer",
+        permission_mode=task.permission_mode,
+        requested_mode=task.web_search_mode,
+        model_runner=model_runner,
+        context_kind="review",
+        context_text=pull_request.diff,
+        target_repo_id=task.target_repo_id,
+        requested_repo_id=repository.repo_id,
+    )
     review = model_runner.run(lambda model: _review_text(
         task, model, pull_request.diff, requested_repo_id=repository.repo_id, part_index=0,
         base_sha=pull_request.base_sha, head_sha=pull_request.head_sha, max_tokens=4096,
+        search_prompt_block=search_outcome.prompt_block,
     ))
     report = (
         f"## PR #{task.pull_number} 리뷰\n\n"
         f"- Base: `{pull_request.base_sha}`\n"
         f"- Head: `{pull_request.head_sha}`\n\n{review}"
     )
+    report = append_search_sources_markdown(report, search_outcome.sources_markdown)
     return ReviewReport(pull_request.base_sha, pull_request.head_sha, report)
 
 

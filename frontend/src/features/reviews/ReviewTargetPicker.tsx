@@ -5,6 +5,8 @@ import { useApiList } from '../../shared/api/useApiList'
 import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { AlertBanner, Button } from '../../shared/ui'
 import { PermissionModeSelector, type PermissionMode } from '../tasks/PermissionModeSelector'
+import { useWebSearchDefaults, type WebSearchMode } from '../tasks/webSearchMode'
+import { WebSearchModeSelector } from '../tasks/WebSearchModeSelector'
 import './ReviewTargetPicker.css'
 
 
@@ -89,15 +91,20 @@ export function ReviewTargetPicker({
     const [projectId, setProjectId] = useState('')
     const [pullNumber, setPullNumber] = useState('')
     const [permissionMode, setPermissionMode] = useState<PermissionMode>('B')
+    const [webSearchOverride, setWebSearchOverride] = useState<WebSearchMode | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
     const [lastRegistered, setLastRegistered] = useState<RegisteredReview | null>(null)
     const [submitError, setSubmitError] = useState('')
+    const searchDefaults = useWebSearchDefaults()
+    const roleDefaultSearchMode = searchDefaults.defaultForRole('developer')
+    const webSearchMode = webSearchOverride ?? roleDefaultSearchMode
 
     const projects = state.status === 'ready' ? state.items : []
 
     function changePull(value: string) {
         setPullNumber(value)
         setPermissionMode('B')
+        setWebSearchOverride(null)
         setSubmitError('')
     }
 
@@ -117,7 +124,11 @@ export function ReviewTargetPicker({
                 {
                     method: 'POST',
                     action: 'review-create',
-                    jsonBody: { pull_number: number, permission_mode: permissionMode },
+                    jsonBody: {
+                        pull_number: number,
+                        permission_mode: permissionMode,
+                        web_search_mode: webSearchMode,
+                    },
                     expectedStatus: 202,
                     fallbackMessage: '리뷰 요청을 등록하지 못했습니다.',
                     statusMessages: {
@@ -133,6 +144,7 @@ export function ReviewTargetPicker({
             setLastRegistered({ taskId: result.task_id, projectId, pullNumber: number })
             setPullNumber('')
             setPermissionMode('B')
+            setWebSearchOverride(null)
             logClientEvent('review_request_submitted', {
                 area: 'reviews',
                 projectId,
@@ -200,6 +212,14 @@ export function ReviewTargetPicker({
             <PermissionModeSelector
                 value={permissionMode}
                 onChange={setPermissionMode}
+                disabled={!projectId || !pullNumber || isSubmitting}
+            />
+
+            <WebSearchModeSelector
+                value={webSearchMode}
+                onChange={setWebSearchOverride}
+                roleDefault={roleDefaultSearchMode}
+                hasConfiguredProvider={searchDefaults.hasConfiguredProvider}
                 disabled={!projectId || !pullNumber || isSubmitting}
             />
 

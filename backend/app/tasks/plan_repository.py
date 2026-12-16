@@ -150,7 +150,7 @@ def attach_task_plan(
                 AND NOT EXISTS (
                     SELECT 1 FROM tasks AS child WHERE child.parent_task_id = tasks.task_id
                 )
-            RETURNING target_repo_id, permission_mode
+            RETURNING target_repo_id, permission_mode, web_search_mode
         """),
         {"task_id": parent_task_id, "previous_status": previous_status, "lease_token": lease_token},
     ).mappings().one_or_none()
@@ -167,6 +167,7 @@ def attach_task_plan(
             instruction=step.instruction,
             target_repo_id=parent["target_repo_id"],
             permission_mode=parent["permission_mode"],
+            web_search_mode=parent["web_search_mode"],
             parent_task_id=parent_task_id,
             status="waiting_dependencies" if step.depends_on else "queued",
         )
