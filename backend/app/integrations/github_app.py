@@ -3,7 +3,9 @@
 import os
 from collections.abc import Generator
 from contextlib import contextmanager
+from importlib import import_module
 from time import time
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import httpx2
@@ -227,23 +229,59 @@ def _open_project(
         yield client, repository_path, auth_headers
 
 
-# 기존 import 호환을 위한 PR 조회·리뷰 게시 심볼 재노출
-from app.integrations.github_pull_requests import (  # noqa: E402
-    PullRequestDiff,
-    PullRequestFile,
-    PullRequestFiles,
-    PullRequestHeadChangedError,
-    PullRequestSummary,
-    list_open_pull_requests,
-    pull_request_exists,
-    read_pull_request_diff,
-    read_pull_request_files,
-)
-from app.integrations.github_review_publisher import (  # noqa: E402
-    GitHubReviewPublicationError,
-    sanitize_review_markdown,
-    sync_pull_request_review,
-)
+if TYPE_CHECKING:
+    from app.integrations.github_pull_requests import (
+        PullRequestDiff,
+        PullRequestFile,
+        PullRequestFiles,
+        PullRequestHeadChangedError,
+        PullRequestSummary,
+        list_open_pull_requests,
+        pull_request_exists,
+        read_pull_request_diff,
+        read_pull_request_files,
+    )
+    from app.integrations.github_review_publisher import (
+        GitHubReviewPublicationError,
+        sanitize_review_markdown,
+        sync_pull_request_review,
+    )
+
+# 기존 import 호환을 위한 PR 조회·리뷰 게시 심볼 지연 재노출 매핑(순환 임포트 방지)
+_COMPAT_EXPORTS: dict[str, str] = {
+    "PullRequestDiff": "app.integrations.github_pull_requests",
+    "PullRequestFile": "app.integrations.github_pull_requests",
+    "PullRequestFiles": "app.integrations.github_pull_requests",
+    "PullRequestHeadChangedError": "app.integrations.github_pull_requests",
+    "PullRequestSummary": "app.integrations.github_pull_requests",
+    "list_open_pull_requests": "app.integrations.github_pull_requests",
+    "pull_request_exists": "app.integrations.github_pull_requests",
+    "read_pull_request_diff": "app.integrations.github_pull_requests",
+    "read_pull_request_files": "app.integrations.github_pull_requests",
+    "GitHubReviewPublicationError": "app.integrations.github_review_publisher",
+    "sanitize_review_markdown": "app.integrations.github_review_publisher",
+    "sync_pull_request_review": "app.integrations.github_review_publisher",
+}
+
+
+def __getattr__(name: str) -> Any:
+    """하위 호환 재노출 심볼을 최초 접근 시 지연 임포트해 반환
+
+    Args:
+        name: 조회할 모듈 속성 이름
+
+    Returns:
+        대상 통합 모듈에서 가져온 심볼 객체
+
+    Raises:
+        AttributeError: 정의되지 않은 속성을 조회할 때 발생
+    """
+    module_path = _COMPAT_EXPORTS.get(name)
+    if module_path is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(module_path), name)
+    globals()[name] = value
+    return value
 
 __all__ = [
     "GitHubResourceId",
