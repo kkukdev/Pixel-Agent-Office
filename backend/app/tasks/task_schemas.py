@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.projects.repository_settings import ReviewPublishMode
+from app.search_settings import WebSearchMode
 from app.tasks.change_request_repository import ChangeDecision, ChangeFollowUp
 from app.tasks.task_repository import CommandRoutingMode
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
@@ -34,6 +35,10 @@ class CommandRequest(BaseModel):
     )
     project_id: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]*$")
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
+    web_search_mode: WebSearchMode | None = Field(
+        default=None,
+        description="웹 검색 모드(auto/on/off, 생략 시 역할 기본값 적용)",
+    )
 
 
 def _format_utc_iso(value: Any) -> str | None:
@@ -164,6 +169,7 @@ class TaskDetail(TaskSummary):
     parent_task_id: UUID | None = Field(default=None, description="계획에서 생성된 하위 작업의 부모 작업 ID")
     priority: int
     permission_mode: PermissionMode
+    web_search_mode: WebSearchMode | None = None
     command: TaskCommand | None = None
     pending_permission_request: PendingPermissionRequest | None = None
     change_request: RequirementChangeRequest | None = None

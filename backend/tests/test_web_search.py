@@ -12,19 +12,47 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import httpx2
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
 
 BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import operational_log, search_settings  # noqa: E402
+from app import database as app_database, operational_log, search_settings  # noqa: E402
+from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
 from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.integrations import provider_secrets, web_search  # noqa: E402
+from app.integrations.github_pull_requests import PullRequestDiff  # noqa: E402
 from app.main import app  # noqa: E402
+from app.projects.projects_router import get_reviewable_repositories  # noqa: E402
+from app.projects.repository_settings import AllowedRepository  # noqa: E402
+from app.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.tasks import (  # noqa: E402
+    command_runner,
+    plan_repository,
+    research_schedule_repository,
+    research_scheduler,
+    review_publication_repository,
+    review_runner,
+    task_leases,
+    task_repository,
+    web_search_pipeline,
+)
+from app.tasks.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
+from app.tasks.scheduler_settings import SchedulerSettings  # noqa: E402
+from app.tasks.tool_permissions import (  # noqa: E402
+    ReviewToolPermissionError,
+    require_review_tool_permission,
+    require_web_search_permission,
+)
 from app.integrations.web_search import (  # noqa: E402
     MAX_SNIPPET_LENGTH,
     SearchResult,
@@ -425,6 +453,400 @@ class SearchSettingsRouterTests(unittest.TestCase):
                 after_delete = self.client.get("/api/search-settings").json()
                 tavily_after = next(p for p in after_delete["providers"] if p["provider_id"] == "tavily")
                 self.assertFalse(tavily_after["key_configured"])
+
+
+class WebSearchPipelineIntegrationTests(unittest.TestCase):
+    """모델 독립적 2단계 웹 검색 파이프라인(명령·리서치·PR 리뷰·권한·폴백) 통합 단위 테스트"""
+
+    def setUp(self) -> None:
+        self._stack = ExitStack()
+        self.addCleanup(self._stack.close)
+
+        temp_dir = self._stack.enter_context(tempfile.TemporaryDirectory())
+        self.temp_path = pathlib.Path(temp_dir)
+        self.db_path = self.temp_path / "pipeline.db"
+        self.secrets_path = self.temp_path / "providers.env"
+        self.search_config_path = self.temp_path / "search.yaml"
+        self.secrets_path.write_text("TAVILY_API_KEY=fake-tavily-pipeline-key\n", encoding="utf-8")
+
+        alembic_config = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
+        alembic_config.set_main_option("sqlalchemy.url", f"sqlite:///{self.db_path}")
+        alembic_command.upgrade(alembic_config, "head")
+
+        # alembic.ini의 fileConfig가 로거 핸들러를 초기화하므로 마이그레이션 이후에 핸들러 부착
+        self._previous_handlers = list(operational_log.logger.handlers)
+        self._previous_level = operational_log.logger.level
+        self._previous_disabled = operational_log.logger.disabled
+        self._previous_propagate = operational_log.logger.propagate
+        self.handler = _MemoryLogHandler()
+        operational_log.logger.handlers[:] = [self.handler]
+        operational_log.logger.setLevel(logging.INFO)
+        operational_log.logger.disabled = False
+        operational_log.logger.propagate = False
+        self._stack.callback(self._restore_logger)
+
+        self.engine = create_engine(f"sqlite:///{self.db_path}", future=True)
+
+        @event.listens_for(self.engine, "connect")
+        def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+        self._stack.callback(self.engine.dispose)
+
+        for module in (
+            app_database,
+            command_runner,
+            plan_repository,
+            research_schedule_repository,
+            research_scheduler,
+            review_publication_repository,
+            review_runner,
+            task_leases,
+            task_repository,
+        ):
+            self._stack.enter_context(patch.object(module, "engine", self.engine))
+
+        self._stack.enter_context(patch.object(provider_secrets, "PROVIDER_SECRETS_PATH", self.secrets_path))
+        self._stack.enter_context(patch.object(search_settings, "SEARCH_SETTINGS_PATH", self.search_config_path))
+
+        self.agent_settings = AgentSettings(
+            roles=[
+                AgentRole(
+                    role_id="researcher",
+                    label="Researcher",
+                    max_parallel_runs=1,
+                    seats=[AgentSeat(seat_id="office-upper-row-1-right", appearance=2)],
+                ),
+                AgentRole(
+                    role_id="developer",
+                    label="Developer",
+                    max_parallel_runs=1,
+                    seats=[AgentSeat(seat_id="office-lower-row-1-left", appearance=3)],
+                ),
+                AgentRole(
+                    role_id="planner",
+                    label="Planner",
+                    max_parallel_runs=1,
+                    seats=[AgentSeat(seat_id="office-upper-row-1-left", appearance=1)],
+                ),
+            ]
+        )
+        self.scheduler = SchedulerSettings(max_concurrent_tasks=4)
+        self.repository = AllowedRepository(
+            project_id="demo-project",
+            repo_id=5010,
+            installation_id=6010,
+            review_publish_mode="internal",
+        )
+        self._stack.enter_context(patch.object(command_runner, "load_agent_settings", return_value=self.agent_settings))
+        self._stack.enter_context(patch.object(command_runner, "load_scheduler_settings", return_value=self.scheduler))
+        self._stack.enter_context(patch.object(review_runner, "load_agent_settings", return_value=self.agent_settings))
+        self._stack.enter_context(patch.object(review_runner, "load_scheduler_settings", return_value=self.scheduler))
+        self._stack.enter_context(
+            patch.object(review_runner, "load_allowed_repositories", return_value={"demo-project": self.repository})
+        )
+
+        app.dependency_overrides[require_github_session] = lambda: GitHubSession(
+            session_id="sess-pipeline-test",
+            access_token="fake-oauth-token",
+            login="admin",
+            expires_at=9999999999.0,
+        )
+        app.dependency_overrides[get_reviewable_repositories] = lambda: {"demo-project": self.repository}
+        self._stack.callback(app.dependency_overrides.clear)
+        self.client = TestClient(app)
+
+    def _restore_logger(self) -> None:
+        operational_log.logger.handlers[:] = self._previous_handlers
+        operational_log.logger.setLevel(self._previous_level)
+        operational_log.logger.disabled = self._previous_disabled
+        operational_log.logger.propagate = self._previous_propagate
+
+    def test_web_search_permission_policy_and_api_mode_persistence(self) -> None:
+        """web.search 권한 정책 검증과 명령·리뷰·정기 리서치 API의 web_search_mode 저장 확인"""
+        for mode in ("A", "B", "C"):
+            require_web_search_permission(mode)
+            require_review_tool_permission(
+                "web.search",
+                permission_mode=mode,
+                target_repo_id=5010,
+                requested_repo_id=5010,
+            )
+        with self.assertRaises(ReviewToolPermissionError):
+            require_review_tool_permission(
+                "web.search",
+                permission_mode="B",
+                target_repo_id=5010,
+                requested_repo_id=9999,
+            )
+
+        with patch("app.tasks.tasks_router.load_agent_settings", return_value=self.agent_settings):
+            cmd_resp = self.client.post(
+                "/api/tasks/commands",
+                headers={"X-Office-Action": "task-command-create"},
+                json={
+                    "role_id": "planner",
+                    "instruction": "최신 웹 표준 정리",
+                    "web_search_mode": "on",
+                },
+            )
+        self.assertEqual(cmd_resp.status_code, 202)
+        cmd_id = cmd_resp.json()["task_id"]
+        cmd_detail = self.client.get(f"/api/tasks/{cmd_id}")
+        self.assertEqual(cmd_detail.status_code, 200)
+        self.assertEqual(cmd_detail.json()["web_search_mode"], "on")
+
+        with patch("app.projects.projects_router.pull_request_exists", return_value=True):
+            rev_resp = self.client.post(
+                "/api/projects/demo-project/reviews",
+                headers={"X-Office-Action": "review-create"},
+                json={"pull_number": 42, "web_search_mode": "auto"},
+            )
+        self.assertEqual(rev_resp.status_code, 202)
+        rev_id = rev_resp.json()["task_id"]
+        rev_detail = self.client.get(f"/api/tasks/{rev_id}")
+        self.assertEqual(rev_detail.status_code, 200)
+        self.assertEqual(rev_detail.json()["web_search_mode"], "auto")
+
+        now = datetime.now(UTC) + timedelta(minutes=2)
+        local_time = (now + timedelta(hours=9)).strftime("%H:%M")
+        schedule = research_schedule_repository.create_research_schedule(
+            ResearchScheduleRequest(
+                instruction="매일 보안 권고 요약",
+                time_mode="start_at",
+                local_time=local_time,
+                utc_offset_minutes=540,
+                web_search_mode="off",
+            )
+        )
+        self.assertEqual(schedule.web_search_mode, "off")
+        created = research_scheduler.enqueue_due_research_runs(now=now + timedelta(seconds=30))
+        self.assertEqual(created, 1)
+        runs = research_schedule_repository.list_research_schedule_runs(str(schedule.schedule_id), 10, 0)
+        assert runs is not None and len(runs) == 1
+        sched_detail = self.client.get(f"/api/tasks/{runs[0].task_id}")
+        self.assertEqual(sched_detail.status_code, 200)
+        self.assertEqual(sched_detail.json()["web_search_mode"], "off")
+
+    def test_command_runner_two_step_pipeline_injects_results_and_appends_sources(self) -> None:
+        """비검색 LLM(EXAONE)에서도 2단계 파이프라인으로 웹 검색 참고 자료 주입 및 출처 첨부 수행"""
+        task_id = task_repository.create_command_task(
+            role_id="researcher",
+            routing_mode="direct",
+            instruction="2026년 Python 3.14 주요 변경점 정리",
+            target_repo_id=None,
+        )
+        exaone_models = RoleModels(
+            primary=ModelReference(provider="exaone", model_id="k-exaone_v2.5")
+        )
+        captured_final_messages: list[list[dict[str, str]]] = []
+        searched_queries: list[str] = []
+
+        def fake_plan_llm(_provider, _model_id, _messages, **_kwargs) -> str:
+            return '```json\n{"should_search": true, "queries": ["Python 3.14 release highlights", "Python 3.14 PEP changes"]}\n```'
+
+        def fake_search(query: str, **_kwargs) -> WebSearchResponse:
+            searched_queries.append(query)
+            return WebSearchResponse(
+                provider="tavily",
+                query=query,
+                results=(
+                    SearchResult(
+                        title="What's New In Python 3.14",
+                        url="https://docs.python.org/3.14/whatsnew/3.14.html",
+                        snippet="Free-threaded Python updates and template strings",
+                        published_date="2026-01-15",
+                    ),
+                ),
+            )
+
+        def fake_final_llm(_provider, _model_id, messages, **_kwargs) -> str:
+            captured_final_messages.append(messages)
+            return "### Python 3.14 핵심 정리\n\n템플릿 문자열과 자유 스레드 개선이 포함됐습니다."
+
+        with (
+            patch.object(command_runner, "resolve_role_models", return_value=exaone_models),
+            patch.object(command_runner, "enqueue_due_research_runs", return_value=0),
+            patch.object(web_search_pipeline, "complete_model_text", side_effect=fake_plan_llm),
+            patch.object(web_search_pipeline, "search_web", side_effect=fake_search),
+            patch.object(command_runner, "complete_model_text", side_effect=fake_final_llm),
+        ):
+            outcome = command_runner.run_next_command_task(role_id="researcher")
+
+        self.assertEqual(outcome, (task_id, "completed"))
+        self.assertEqual(searched_queries, ["Python 3.14 release highlights", "Python 3.14 PEP changes"])
+        self.assertEqual(len(captured_final_messages), 1)
+        user_msg = captured_final_messages[0][1]["content"]
+        self.assertIn("<web_search_results>", user_msg)
+        self.assertIn("https://docs.python.org/3.14/whatsnew/3.14.html", user_msg)
+
+        row = task_repository.get_task(task_id)
+        assert row is not None
+        result_markdown = row["result_markdown"]
+        self.assertIn("### Python 3.14 핵심 정리", result_markdown)
+        self.assertIn("## 참고 출처", result_markdown)
+        self.assertIn("- [What's New In Python 3.14](https://docs.python.org/3.14/whatsnew/3.14.html)", result_markdown)
+        events = [record["event"] for record in self.handler.records]
+        self.assertIn("web_search_completed", events)
+
+    def test_command_runner_auto_not_needed_off_and_missing_key_safe_fallback(self) -> None:
+        """auto 미필요·off 비활성·키 미설정·검색 오류 시 모두 작업이 중단되지 않고 안전 폴백"""
+        models = RoleModels(primary=ModelReference(provider="nvidia", model_id="meta/llama-3.3-70b-instruct"))
+
+        # 1) auto 모드에서 LLM이 검색 불필요 판단
+        auto_id = task_repository.create_command_task(
+            role_id="planner",
+            routing_mode="direct",
+            instruction="단순 내부 문서 개요 작성",
+            target_repo_id=None,
+            web_search_mode="auto",
+        )
+        with (
+            patch.object(command_runner, "resolve_role_models", return_value=models),
+            patch.object(
+                web_search_pipeline,
+                "complete_model_text",
+                return_value='{"should_search": false, "queries": []}',
+            ),
+            patch.object(web_search_pipeline, "search_web") as mocked_search,
+            patch.object(command_runner, "complete_model_text", return_value="개요 작성 완료"),
+        ):
+            self.assertEqual(command_runner.run_next_command_task(role_id="planner"), (auto_id, "completed"))
+        mocked_search.assert_not_called()
+
+        # 2) off 모드에서는 1단계 LLM 호출조차 생략
+        off_id = task_repository.create_command_task(
+            role_id="researcher",
+            routing_mode="direct",
+            instruction="내부 요약",
+            target_repo_id=None,
+            web_search_mode="off",
+        )
+        with (
+            patch.object(command_runner, "resolve_role_models", return_value=models),
+            patch.object(command_runner, "enqueue_due_research_runs", return_value=0),
+            patch.object(web_search_pipeline, "complete_model_text") as mocked_plan,
+            patch.object(command_runner, "complete_model_text", return_value="검색 없이 완료"),
+        ):
+            self.assertEqual(command_runner.run_next_command_task(role_id="researcher"), (off_id, "completed"))
+        mocked_plan.assert_not_called()
+
+        # 3) 검색 키가 전혀 없을 때 안전 폴백(1단계 LLM 호출 생략 + web_search_skipped 로그)
+        self.secrets_path.write_text("", encoding="utf-8")
+        no_key_id = task_repository.create_command_task(
+            role_id="researcher",
+            routing_mode="direct",
+            instruction="최신 동향 조사",
+            target_repo_id=None,
+            web_search_mode="on",
+        )
+        with (
+            patch.object(command_runner, "resolve_role_models", return_value=models),
+            patch.object(command_runner, "enqueue_due_research_runs", return_value=0),
+            patch.object(web_search_pipeline, "complete_model_text") as mocked_plan_no_key,
+            patch.object(command_runner, "complete_model_text", return_value="키 미설정 폴백 응답"),
+        ):
+            self.assertEqual(command_runner.run_next_command_task(role_id="researcher"), (no_key_id, "completed"))
+        mocked_plan_no_key.assert_not_called()
+        self.assertTrue(
+            any(r["event"] == "web_search_skipped" and r.get("status") == "skipped_no_key" for r in self.handler.records)
+        )
+
+        # 4) 검색 API 호출 실패 시 안전 폴백(web_search_failed 로그 후 최종 답변 정상 생성)
+        self.secrets_path.write_text("TAVILY_API_KEY=fake-tavily-pipeline-key\n", encoding="utf-8")
+        err_id = task_repository.create_command_task(
+            role_id="researcher",
+            routing_mode="direct",
+            instruction="최신 릴리즈 확인",
+            target_repo_id=None,
+            web_search_mode="on",
+        )
+        with (
+            patch.object(command_runner, "resolve_role_models", return_value=models),
+            patch.object(command_runner, "enqueue_due_research_runs", return_value=0),
+            patch.object(
+                web_search_pipeline,
+                "complete_model_text",
+                return_value='{"should_search": true, "queries": ["latest release"]}',
+            ),
+            patch.object(
+                web_search_pipeline,
+                "search_web",
+                side_effect=WebSearchError("timeout", "시간 초과", retryable=True),
+            ),
+            patch.object(command_runner, "complete_model_text", return_value="검색 실패 후 폴백 응답"),
+        ):
+            self.assertEqual(command_runner.run_next_command_task(role_id="researcher"), (err_id, "completed"))
+        self.assertTrue(
+            any(r["event"] == "web_search_failed" and r.get("error_code") == "timeout" for r in self.handler.records)
+        )
+
+    def test_review_runner_two_step_pipeline_and_off_fallback(self) -> None:
+        """PR 리뷰에서 2단계 웹 검색 결과 주입·출처 첨부 및 off 모드 생략 동작 검증"""
+        models = RoleModels(primary=ModelReference(provider="nvidia", model_id="meta/llama-3.3-70b-instruct"))
+        fake_diff = PullRequestDiff(
+            base_sha="1" * 40,
+            head_sha="2" * 40,
+            diff="diff --git a/requirements.txt b/requirements.txt\n+fastapi==0.115.0\n",
+        )
+
+        # 1) web_search_mode="on" 리뷰: 검색 결과 주입 + 참고 출처 첨부
+        on_task_id = task_repository.create_review_task(5010, 77, permission_mode="B", web_search_mode="on")
+        captured_review_messages: list[list[dict[str, str]]] = []
+
+        def fake_review_llm(_provider, _model_id, messages, **_kwargs) -> str:
+            captured_review_messages.append(messages)
+            return "PR 요약\n\n## 🔍 주요 변경사항 요약\n1. FastAPI 업그레이드"
+
+        fake_search_resp = WebSearchResponse(
+            provider="brave",
+            query="FastAPI 0.115 release notes",
+            results=(
+                SearchResult(
+                    title="FastAPI Release Notes",
+                    url="https://fastapi.tiangolo.com/release-notes/",
+                    snippet="FastAPI 0.115 introduces Pydantic model query parameters",
+                ),
+            ),
+        )
+        with (
+            patch.object(review_runner, "resolve_role_models", return_value=models),
+            patch.object(review_runner, "read_pull_request_diff", return_value=fake_diff),
+            patch.object(
+                web_search_pipeline,
+                "complete_model_text",
+                return_value='{"should_search": true, "queries": ["FastAPI 0.115 release notes"]}',
+            ),
+            patch.object(web_search_pipeline, "search_web", return_value=fake_search_resp),
+            patch.object(review_runner, "complete_model_text", side_effect=fake_review_llm),
+        ):
+            status = review_runner.run_review_task(on_task_id, "demo-project")
+
+        self.assertEqual(status, "completed")
+        self.assertEqual(len(captured_review_messages), 1)
+        self.assertIn("<web_search_results>", captured_review_messages[0][1]["content"])
+        on_row = task_repository.get_task(on_task_id)
+        assert on_row is not None
+        self.assertIn("## 참고 출처", on_row["result_markdown"])
+        self.assertIn("https://fastapi.tiangolo.com/release-notes/", on_row["result_markdown"])
+
+        # 2) web_search_mode="off" 리뷰: 검색 생략 및 정상 완료
+        off_task_id = task_repository.create_review_task(5010, 78, permission_mode="B", web_search_mode="off")
+        with (
+            patch.object(review_runner, "resolve_role_models", return_value=models),
+            patch.object(review_runner, "read_pull_request_diff", return_value=fake_diff),
+            patch.object(web_search_pipeline, "complete_model_text") as mocked_review_plan,
+            patch.object(review_runner, "complete_model_text", return_value="검색 생략 리뷰"),
+        ):
+            off_status = review_runner.run_review_task(off_task_id, "demo-project")
+
+        self.assertEqual(off_status, "completed")
+        mocked_review_plan.assert_not_called()
+        off_row = task_repository.get_task(off_task_id)
+        assert off_row is not None
+        self.assertNotIn("## 참고 출처", off_row["result_markdown"])
 
 
 if __name__ == "__main__":

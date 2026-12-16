@@ -94,6 +94,7 @@ def enqueue_due_research_runs(now: datetime | None = None) -> int:
                 instruction=schedule.instruction,
                 target_repo_id=None,
                 permission_mode=schedule.permission_mode,
+                web_search_mode=schedule.web_search_mode,
             )
             connection.execute(
                 text("""

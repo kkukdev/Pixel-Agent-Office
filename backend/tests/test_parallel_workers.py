@@ -31,11 +31,13 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app import database as app_database  # noqa: E402
 from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
+from app.integrations import provider_secrets  # noqa: E402
 from app.operational_log import worker_run_id  # noqa: E402
 from app.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
+    research_schedule_repository,
     research_scheduler,
     review_runner,
     task_leases,
@@ -234,12 +236,16 @@ class ParallelWorkersDbTests(unittest.TestCase):
         for module in (
             app_database,
             command_runner,
+            research_schedule_repository,
             research_scheduler,
             review_runner,
             task_leases,
             task_repository,
         ):
             self._stack.enter_context(patch.object(module, "engine", self.test_engine))
+        empty_secrets = pathlib.Path(self._tmpdir.name) / "providers.env"
+        empty_secrets.write_text("", encoding="utf-8")
+        self._stack.enter_context(patch.object(provider_secrets, "PROVIDER_SECRETS_PATH", empty_secrets))
 
         self.repo = AllowedRepository(
             project_id=PROJECT_ID,

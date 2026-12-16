@@ -353,6 +353,7 @@ def register_command(
         instruction=instruction,
         target_repo_id=target_repo_id,
         permission_mode=request.permission_mode,
+        web_search_mode=request.web_search_mode,
     )
     log_event(
         "command_task_created",

@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.database import engine
+from app.search_settings import WebSearchMode
 from app.tasks.review_task_repository import (
     REVIEW_LEASE_SECONDS,
     ClaimedReviewTask,
@@ -37,6 +38,7 @@ def _insert_task(
     target_repo_id: int | None,
     *,
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+    web_search_mode: WebSearchMode | None = None,
     parent_task_id: str | None = None,
     status: InitialTaskStatus = "queued",
 ) -> str:
@@ -50,6 +52,7 @@ def _insert_task(
                 parent_task_id,
                 target_repo_id,
                 permission_mode,
+                web_search_mode,
                 status
             )
             VALUES (
@@ -57,6 +60,7 @@ def _insert_task(
                 :parent_task_id,
                 :target_repo_id,
                 :permission_mode,
+                :web_search_mode,
                 :status
             )
         """),
@@ -65,6 +69,7 @@ def _insert_task(
             "parent_task_id": parent_task_id,
             "target_repo_id": target_repo_id,
             "permission_mode": permission_mode,
+            "web_search_mode": web_search_mode,
             "status": status,
         },
     )
@@ -96,10 +101,17 @@ def create_review_task(
     pull_number: int,
     *,
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+    web_search_mode: WebSearchMode | None = None,
 ) -> str:
     """작업·최초 상태 이력·PR 리뷰 대상을 단일 트랜잭션으로 저장"""
     with engine.begin() as connection:
-        return insert_review_task(connection, target_repo_id, pull_number, permission_mode=permission_mode)
+        return insert_review_task(
+            connection,
+            target_repo_id,
+            pull_number,
+            permission_mode=permission_mode,
+            web_search_mode=web_search_mode,
+        )
 
 
 def insert_review_task(
@@ -108,9 +120,15 @@ def insert_review_task(
     pull_number: int,
     *,
     permission_mode: PermissionMode,
+    web_search_mode: WebSearchMode | None = None,
 ) -> str:
     """수동 등록과 웹훅 공통으로 열려 있는 트랜잭션에 PR 리뷰 작업 행 추가"""
-    task_id = _insert_task(connection, target_repo_id, permission_mode=permission_mode)
+    task_id = _insert_task(
+        connection,
+        target_repo_id,
+        permission_mode=permission_mode,
+        web_search_mode=web_search_mode,
+    )
     connection.execute(
         text("""
             INSERT INTO github_review_runs (task_id, pull_number)
@@ -128,6 +146,7 @@ def create_command_task(
     instruction: str,
     target_repo_id: int | None,
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+    web_search_mode: WebSearchMode | None = None,
 ) -> str:
     """역할 명령·대기 작업·최초 상태 이력을 단일 트랜잭션으로 저장"""
     with engine.begin() as connection:
@@ -138,6 +157,7 @@ def create_command_task(
             instruction=instruction,
             target_repo_id=target_repo_id,
             permission_mode=permission_mode,
+            web_search_mode=web_search_mode,
         )
 
 
@@ -149,6 +169,7 @@ def insert_command_task(
     instruction: str,
     target_repo_id: int | None,
     permission_mode: PermissionMode,
+    web_search_mode: WebSearchMode | None = None,
     parent_task_id: str | None = None,
     status: InitialTaskStatus = "queued",
 ) -> str:
@@ -157,6 +178,7 @@ def insert_command_task(
         connection,
         target_repo_id,
         permission_mode=permission_mode,
+        web_search_mode=web_search_mode,
         parent_task_id=parent_task_id,
         status=status,
     )
