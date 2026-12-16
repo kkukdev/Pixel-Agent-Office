@@ -28,20 +28,6 @@ x-backend: &backend
   user: "${OFFICE_UID:-1000}:${OFFICE_GID:-1000}"
   init: true
 
-x-worker: &worker
-  <<: *backend
-  restart: unless-stopped
-  stop_grace_period: 2m
-  depends_on:
-    migrate:
-      condition: service_completed_successfully
-  volumes:
-    - *office-data
-    - <<: *office-config
-      read_only: true
-    - <<: *office-secrets
-      read_only: true
-
 services:
   migrate:
     <<: *backend
@@ -82,69 +68,22 @@ services:
       retries: 3
       start_period: 10s
 
-  review-worker:
-    <<: *worker
+  worker:
+    <<: *backend
+    restart: unless-stopped
+    stop_grace_period: 2m
     environment:
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
-    command: ["python", "-m", "app.tasks.review_worker", "--watch"]
-
-  developer-worker:
-    <<: *worker
-    command:
-      [
-        "python",
-        "-m",
-        "app.tasks.command_worker",
-        "--role",
-        "developer",
-        "--watch",
-      ]
-
-  pm-worker:
-    <<: *worker
-    command:
-      ["python", "-m", "app.tasks.command_worker", "--role", "pm", "--watch"]
-
-  planner-worker:
-    <<: *worker
-    command:
-      [
-        "python",
-        "-m",
-        "app.tasks.command_worker",
-        "--role",
-        "planner",
-        "--watch",
-      ]
-
-  researcher-worker:
-    <<: *worker
-    command:
-      [
-        "python",
-        "-m",
-        "app.tasks.command_worker",
-        "--role",
-        "researcher",
-        "--watch",
-      ]
-
-  qa-worker:
-    <<: *worker
-    command:
-      ["python", "-m", "app.tasks.command_worker", "--role", "qa", "--watch"]
-
-  editor-worker:
-    <<: *worker
-    command:
-      [
-        "python",
-        "-m",
-        "app.tasks.command_worker",
-        "--role",
-        "editor",
-        "--watch",
-      ]
+    command: ["python", "-m", "app.tasks.unified_worker", "--watch"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - *office-data
+      - <<: *office-config
+        read_only: true
+      - <<: *office-secrets
+        read_only: true
 
   web:
     image: pixel-agent-office-web:local
