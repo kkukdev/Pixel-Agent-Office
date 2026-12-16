@@ -3,6 +3,7 @@
  */
 
 import type { TaskKind } from '../tasks/taskSummary'
+import type { WebSearchMode } from '../tasks/webSearchMode'
 import type { RequirementChangeRequest } from './ReviewChangePanel'
 import type { PendingPermissionRequest } from './ReviewPermissionPanel'
 
@@ -21,6 +22,7 @@ export type ReviewTask = {
     status: string
     priority: number
     permission_mode: string
+    web_search_mode?: WebSearchMode | null
     task_kind?: TaskKind | null
     role_id?: string | null
     summary?: string | null
@@ -46,6 +48,7 @@ export type TaskFeedback = {
 const VALID_TASK_KINDS = new Set<string>(['review', 'command', 'research', 'task'])
 const VALID_PUBLICATION_MODES = new Set<string>(['internal', 'github', 'both'])
 const VALID_PERMISSION_MODES = new Set<string>(['A', 'B', 'C'])
+const VALID_WEB_SEARCH_MODES = new Set<string>(['auto', 'on', 'off'])
 const VALID_ROUTING_MODES = new Set<string>(['direct', 'orchestrated'])
 const VALID_CHANGE_STATUSES = new Set<string>(['pending', 'approved', 'denied'])
 const VALID_CHANGE_FOLLOW_UPS = new Set<string>(['explore_alternatives', 'pm_replan', 'stop'])
@@ -93,6 +96,7 @@ export function isValidReviewTask(value: unknown, expectedTaskId: string): value
         || typeof task.status !== 'string'
         || !Number.isSafeInteger(task.priority)
         || !VALID_PERMISSION_MODES.has(task.permission_mode)
+        || (task.web_search_mode != null && !VALID_WEB_SEARCH_MODES.has(task.web_search_mode))
         || (task.task_kind != null && !VALID_TASK_KINDS.has(task.task_kind))
         || (task.role_id != null && typeof task.role_id !== 'string')
         || (task.summary != null && typeof task.summary !== 'string')

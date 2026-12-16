@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import { getErrorMessage } from '../../shared/api/apiClient'
 import { AlertBanner, Badge, Button, Panel, Tabs, type TabOption } from '../../shared/ui'
 import { PermissionModeSelector } from '../tasks/PermissionModeSelector'
+import { useWebSearchDefaults, type WebSearchMode } from '../tasks/webSearchMode'
+import { WebSearchModeSelector } from '../tasks/WebSearchModeSelector'
 import {
     RESEARCH_SCHEDULES_PATH,
     saveResearchSchedule,
@@ -33,10 +35,14 @@ export function ResearchScheduleForm({ onRegistered }: { onRegistered: (schedule
     const [recoveryWindow, setRecoveryWindow] = useState('60')
     const [maxRetries, setMaxRetries] = useState('2')
     const [permissionMode, setPermissionMode] = useState<PermissionMode>('B')
+    const [webSearchOverride, setWebSearchOverride] = useState<WebSearchMode | null>(null)
     const [confirmAutonomous, setConfirmAutonomous] = useState(false)
     const [isSaving, setIsSaving] = useState(false)
     const [feedback, setFeedback] = useState<{ error: boolean; message: string } | null>(null)
     const pending = useRef<AbortController | null>(null)
+    const searchDefaults = useWebSearchDefaults()
+    const roleDefaultSearchMode = searchDefaults.defaultForRole('researcher')
+    const webSearchMode = webSearchOverride ?? roleDefaultSearchMode
 
     useEffect(() => () => pending.current?.abort(), [])
 
@@ -56,6 +62,7 @@ export function ResearchScheduleForm({ onRegistered }: { onRegistered: (schedule
                 recovery_window_minutes: Number(recoveryWindow),
                 max_retries: Number(maxRetries),
                 permission_mode: permissionMode,
+                web_search_mode: webSearchMode,
                 confirm_autonomous: permissionMode === 'C' && confirmAutonomous,
             }, controller.signal)
             if (controller.signal.aborted) return
@@ -209,6 +216,14 @@ export function ResearchScheduleForm({ onRegistered }: { onRegistered: (schedule
                             setPermissionMode(nextMode)
                             setConfirmAutonomous(false)
                         }}
+                    />
+
+                    <WebSearchModeSelector
+                        value={webSearchMode}
+                        onChange={setWebSearchOverride}
+                        roleDefault={roleDefaultSearchMode}
+                        hasConfiguredProvider={searchDefaults.hasConfiguredProvider}
+                        disabled={isSaving}
                     />
 
                     {permissionMode === 'C' && (

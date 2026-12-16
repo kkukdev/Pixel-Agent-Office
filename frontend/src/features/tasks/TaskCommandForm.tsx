@@ -5,6 +5,8 @@ import { getErrorMessage, requestJson } from '../../shared/api/apiClient'
 import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { AlertBanner, Button } from '../../shared/ui'
 import { PermissionModeSelector, type PermissionMode } from './PermissionModeSelector'
+import { useWebSearchDefaults, type WebSearchMode } from './webSearchMode'
+import { WebSearchModeSelector } from './WebSearchModeSelector'
 
 
 /**
@@ -22,10 +24,16 @@ export function TaskCommandForm({
 }) {
     const [instruction, setInstruction] = useState('')
     const [permissionMode, setPermissionMode] = useState<PermissionMode>('B')
+    const [webSearchOverride, setWebSearchOverride] = useState<{ roleId: string | null | undefined; mode: WebSearchMode } | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
     const [feedback, setFeedback] = useState<{ error: boolean; message: string } | null>(null)
     const pendingRequest = useRef<AbortController | null>(null)
     const roleId = selectedSeat?.roleId
+    const searchDefaults = useWebSearchDefaults()
+    const roleDefaultSearchMode = searchDefaults.defaultForRole(roleId)
+    const webSearchMode = webSearchOverride && webSearchOverride.roleId === roleId
+        ? webSearchOverride.mode
+        : roleDefaultSearchMode
 
     useEffect(() => () => pendingRequest.current?.abort(), [])
 
@@ -38,6 +46,12 @@ export function TaskCommandForm({
         setIsSubmitting(true)
         setFeedback(null)
         try {
+            // PM 자동 계획에서 사용자가 별도 지정하지 않았으면 생략해 각 하위 역할의 기본 검색 정책 유지
+            const explicitPmMode = webSearchOverride && webSearchOverride.roleId === 'pm'
+                ? webSearchOverride.mode
+                : undefined
+            const requestedWebSearchMode = roleId === 'pm' ? explicitPmMode : webSearchMode
+
             const payload = await requestJson<{ task_id?: unknown }>('/api/tasks/commands', {
                 method: 'POST',
                 action: 'task-command-create',
@@ -47,6 +61,7 @@ export function TaskCommandForm({
                     // PM 역할은 하위 계획 생성(orchestrated), 그 외 역할은 단독 실행(direct)으로 라우팅
                     routing_mode: roleId === 'pm' ? 'orchestrated' : 'direct',
                     permission_mode: permissionMode,
+                    ...(requestedWebSearchMode ? { web_search_mode: requestedWebSearchMode } : {}),
                 },
                 expectedStatus: 202,
                 signal: controller.signal,
@@ -132,6 +147,14 @@ export function TaskCommandForm({
                 value={permissionMode}
                 onChange={setPermissionMode}
                 disabled={isSubmitting}
+            />
+
+            <WebSearchModeSelector
+                value={webSearchMode}
+                onChange={(mode) => setWebSearchOverride({ roleId, mode })}
+                roleDefault={roleId ? roleDefaultSearchMode : undefined}
+                hasConfiguredProvider={searchDefaults.hasConfiguredProvider}
+                disabled={!roleId || isSubmitting}
             />
 
             <Button

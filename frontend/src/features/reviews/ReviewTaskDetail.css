@@ -94,6 +94,13 @@
     font-family: var(--font-mono);
 }
 
+.task-detail-search-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+}
+
 /* 명령 원문 블록 */
 .task-detail-instruction-box {
     display: grid;

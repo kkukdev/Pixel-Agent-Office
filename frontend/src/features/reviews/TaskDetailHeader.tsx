@@ -6,6 +6,8 @@ import {
     statusLabels,
     taskKindLabels,
 } from '../tasks/taskStatusLabels'
+import { extractResultSources } from '../tasks/resultSources'
+import { formatWebSearchModeLabel } from '../tasks/webSearchMode'
 import { resolveTaskHeading, type ReviewTask } from './reviewTaskValidation'
 
 
@@ -80,6 +82,12 @@ export function TaskDetailHeader({
     const routingLabel = task.command
         ? (task.command.routing_mode === 'orchestrated' ? 'PM 자동 계획' : '직접 역할 명령')
         : null
+    const sourceCount = task.result_markdown ? extractResultSources(task.result_markdown).sources.length : 0
+    const webSearchBadgeTone = task.web_search_mode === 'on'
+        ? 'creative'
+        : task.web_search_mode === 'auto'
+            ? 'brand'
+            : 'neutral'
 
     return (
         <header className="task-detail-hero">
@@ -122,6 +130,17 @@ export function TaskDetailHeader({
                         <Badge tone={permissionMeta?.tone ?? 'neutral'}>
                             {permissionMeta?.label ?? `모드 ${task.permission_mode}`}
                         </Badge>
+                    </dd>
+                </div>
+                <div className="task-detail-meta-item">
+                    <dt>웹 검색</dt>
+                    <dd className="task-detail-search-meta">
+                        <Badge tone={webSearchBadgeTone}>
+                            {formatWebSearchModeLabel(task.web_search_mode)}
+                        </Badge>
+                        {sourceCount > 0 && (
+                            <Badge tone="creative" mono>출처 {sourceCount}건</Badge>
+                        )}
                     </dd>
                 </div>
                 <div className="task-detail-meta-item">

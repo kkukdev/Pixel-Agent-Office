@@ -1,4 +1,5 @@
 import { apiFetch, createApiError, requestVoid } from '../../shared/api/apiClient'
+import type { WebSearchMode } from '../tasks/webSearchMode'
 
 
 export const RESEARCH_SCHEDULES_PATH = '/api/research-schedules'
@@ -17,6 +18,7 @@ export type ResearchSchedule = {
     recovery_window_minutes: number
     max_retries: number
     permission_mode: PermissionMode
+    web_search_mode?: WebSearchMode | null
     enabled: boolean
 }
 
