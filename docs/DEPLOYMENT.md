@@ -9,7 +9,18 @@ Docker Compose로 Pixel Agent Office를 설치하고 Cloudflare Tunnel을 통해
 - 리뷰할 저장소에 설치할 GitHub App과 오피스에 로그인할 관리자 GitHub 계정
 - 작업에 사용할 LLM 공급자의 API 키
 
-Nginx는 프런트엔드를 제공하고 `/api/`와 SSE를 FastAPI로 전달합니다. API와 워커는 같은 백엔드 이미지를 사용하고, 서버에 저장된 SQLite와 설정 파일을 공유합니다. 같은 Docker 호스트에서 별도로 실행한 `cloudflared`가 오피스 Nginx에 연결합니다.
+Nginx는 프런트엔드를 제공하고 `/api/`와 SSE를 FastAPI로 전달합니다. API와 통합 워커는 같은 백엔드 이미지를 사용하고, 서버에 저장된 SQLite와 설정 파일을 공유합니다. 같은 Docker 호스트에서 별도로 실행한 `cloudflared`가 오피스 Nginx에 연결합니다.
+
+## 컨테이너 구성과 역할 (4개 서비스)
+
+`compose.yaml`은 역할별로 분리된 **4개 서비스**(상시 실행 3개 + 일회성 초기화 1개)로 구성됩니다.
+
+| 서비스 | 실행 형태 | 존재 의의 및 담당 역할 |
+| --- | --- | --- |
+| **`migrate`** | 일회성 (`Exited 0`) | `api`와 `worker` 기동 전 Alembic DB 스키마 마이그레이션을 1회 안전하게 적용 |
+| **`api`** | 상시 실행 | FastAPI REST API, SSE 실시간 스트림, GitHub OAuth 세션, 웹훅 서명 검증 및 설정·시크릿 저장 |
+| **`worker`** | 상시 실행 | `unified_worker` 단일 스레드 풀로 PR 리뷰, `config/agents.yaml` 전체 역할 명령, 정기 리서치 회차를 공정 라운드로빈 병렬 처리(`config/`·`secrets/` 읽기 전용 격리) |
+| **`web`** | 상시 실행 | 빌드된 React 정적 에셋 서빙, `/api/`·SSE 리버스 프록시(8080) 및 웹훅 전용 엔드포인트(8081) 노출 |
 
 ## 저장소와 운영 파일 준비
 
@@ -42,9 +53,9 @@ chmod 600 .env
 
 ### 작업 실행 설정
 
-LLM API 키는 첫 로그인 후 관리자 화면에서 등록할 수 있습니다. 파일로 미리 준비하려면 [`secrets/providers.env.example`](../secrets/providers.env.example)을 참고해 `secrets/providers.env`를 만들고 `chmod 600 secrets/providers.env`을 적용합니다. 역할별 모델 설정이 없으면 기본 공급자는 NVIDIA입니다.
+LLM API 키와 웹 검색 API 키(Tavily·Brave, 선택 사항)는 첫 로그인 후 관리자 설정 화면에서 등록할 수 있습니다. 파일로 미리 준비하려면 [`secrets/providers.env.example`](../secrets/providers.env.example)을 참고해 `secrets/providers.env`를 만들고 `chmod 600 secrets/providers.env`을 적용합니다. 역할별 모델 설정이 없으면 기본 공급자는 NVIDIA입니다.
 
-역할·스케줄러·공급자 설정을 파일에서 관리하려면 `config/`의 예제 파일을 참고합니다. `config/agents.yaml`에서 역할 ID를 바꾼 경우, 해당 워커의 `command_worker --role` 인수도 같은 값으로 맞춥니다.
+역할·스케줄러·공급자·웹 검색 설정을 파일에서 관리하려면 `config/`의 예제 파일을 참고합니다. 통합 워커(`worker`)는 `config/agents.yaml`에 정의된 전체 역할을 동적으로 읽어 처리하므로 역할을 조정해도 `compose.yaml` 명령을 수정할 필요가 없습니다.
 
 ## Cloudflare Tunnel과 Access 연결
 
@@ -107,22 +118,22 @@ Cloudflare Access 인증을 마친 뒤 GitHub 연결 전에는 브라우저에�
 
 운영 호스트에서 관리자 GitHub 로그인을 마친 뒤 `/api/operations/status`를 열어 작업 큐 상태를 확인합니다. `review`는 PR 리뷰 큐이고, `command:researcher`처럼 `command:`로 시작하는 큐는 역할별 명령을 처리합니다. 응답에는 상태별 작업 수, 유효·만료 임대 수, 전체 동시 실행 한도가 표시됩니다.
 
-워커 컨테이너의 기동 상태는 서버의 프로젝트 디렉터리에서 확인합니다. 대기 작업을 조사할 때는 작업 상세의 UUID로 로그를 검색합니다. 역할별 명령은 해당 역할의 워커 서비스 이름을 사용합니다.
+통합 워커 컨테이너(`worker`)의 기동 상태와 로그는 서버의 프로젝트 디렉터리에서 한 번에 확인합니다. 특정 작업을 조사할 때는 작업 상세의 UUID로 로그를 검색합니다.
 
 ```bash
 docker compose ps -a
 task_id='작업 상세에 표시된 UUID'
-docker compose logs --no-color --since=30m review-worker | grep -F "$task_id"
+docker compose logs --no-color --since=30m worker | grep -F "$task_id"
 ```
 
-`task_claimed`는 작업을 가져온 시점, `task_outcome`은 결과 또는 대기 상태를 저장한 시점, `task_requeued`는 만료 임대를 복구한 시점입니다. `external_request_*` 이벤트에서 공급자, 호출 종류, 소요 시간과 실패 유형을 확인합니다. 작업 로그의 `run_id`로 해당 워커의 시작과 종료, 재시작 전후의 실행을 구분할 수 있습니다. 작업 프롬프트, PR 변경 내용, 응답 본문과 자격 증명은 워커 이벤트 필드에 포함하지 않습니다.
+특정 역할 로그만 좁혀 보고 싶을 때는 `command:researcher` 또는 `"worker": "review"` 패턴으로 필터링할 수 있습니다. `task_claimed`는 작업을 가져온 시점, `task_outcome`은 결과 또는 대기 상태를 저장한 시점, `task_requeued`는 만료 임대를 복구한 시점입니다. `external_request_*` 이벤트에서 공급자, 호출 종류, 소요 시간과 실패 유형을 확인합니다. 작업 로그의 `run_id`로 워커의 시작과 종료, 재시작 전후의 실행을 구분할 수 있습니다. 작업 프롬프트, PR 변경 내용, 응답 본문과 자격 증명은 워커 이벤트 필드에 포함하지 않습니다.
 
 ## 업데이트와 데이터 유지
 
-실행 중인 작업이 끝난 것을 확인한 후 새 소스로 업데이트합니다. 이미지부터 만들어 놓고 기존 서비스를 정지하면, 새 마이그레이션 실행 중에 이전 워커가 DB에 접근하는 일을 피할 수 있습니다.
+실행 중인 작업이 끝난 것을 확인한 후 새 소스로 업데이트합니다. 이미지부터 만들어 놓고 기존 서비스를 정지하면, 새 마이그레이션 실행 중에 이전 워커가 DB에 접근하는 일을 피할 수 있습니다. 기존 10개 컨테이너 구성에서 4개 컨테이너 구성으로 전환할 때도 `--remove-orphans` 옵션이 이전 개별 워커 컨테이너를 함께 정리합니다.
 
 ```bash
-docker compose build --pull && docker compose stop && docker compose up -d
+docker compose build --pull && docker compose stop && docker compose up -d --remove-orphans
 docker compose ps -a
 ```
 

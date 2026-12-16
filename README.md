@@ -43,8 +43,9 @@
 - **정기 리서치 예약 및 재시도 타임라인**
     - `지정 시각 시작` 또는 `전달 목표 시각 + 사전 시작(분)` 방식으로 매일 반복되는 기술·보안 리서치를 예약합니다.
     - 누락 복구 유예 시간과 지수 백오프 자동 재시도(최대 5회), 회차별 전달 상태(`정시 완료`·`지연 완료`·`목표 시각 지남`·`미전달`)와 시도 타임라인을 추적합니다.
-- **멀티 LLM 공급자 및 동시 실행 한도 제어**
-    - **NVIDIA Build**, **OpenAI**, **Google Gemini**, **EXAONE** 4종 공급자를 지원하며, 관리자 화면에서 API 키 검증·저장, 모델 카탈로그 조회, 단문 응답 테스트를 수행합니다.
+- **멀티 LLM 공급자, 웹 검색 및 동시 실행 한도 제어**
+    - **NVIDIA Build**, **OpenAI**, **Google Gemini**, **EXAONE** 4종 공급자를 지원하며, 하위 탭으로 정리된 관리자 설정 화면에서 API 키 검증·저장, 모델 카탈로그 조회, 단문 응답 테스트를 수행합니다.
+    - **Tavily · Brave Search API** 기반 모델 독립적 2단계 웹 검색 파이프라인을 제공해, 모든 모델에서 최신 문서를 검색하고 검증된 참고 출처(`## 참고 출처`)를 결과에 자동 첨부합니다.
     - 역할별 주 모델·예비 모델(자동 폴백)·`max_tokens`와 오피스 전역(`max_concurrent_tasks`)·모델별·역할별(0~배정 좌석 수) 동시 실행 한도를 워커 재시작 없이 실시간 반영합니다.
 - **권한 경계(A/B/C), 장애 복구 및 구조화 운영 로그**
     - 작업별 권한 모드 `A(승인형)` · `B(반자율형, 기본)` · `C(자율형)`을 지원하며, 임시 도구 권한 요청과 요구사항 변경안(승인·거절 후 대안 탐색/PM 재계획/중단)을 웹에서 결정할 수 있습니다.
@@ -71,11 +72,12 @@ flowchart LR
     Edge --> Web["web (Nginx 정적 UI + /api 프록시)"]
     Web --> API["api (FastAPI REST / SSE / Webhook)"]
     API <--> DB["SQLite (WAL 영속 큐 · 임대 · 이력)"]
-    DB <--> Workers["병렬 워커 (review-worker / 역할별 command-worker)"]
+    DB <--> Worker["worker (단일 통합 병렬 워커 · 리뷰 · 전 역할 명령 · 정기 리서치)"]
     API <--> GitHub["GitHub App (OAuth · PR · Webhook)"]
-    Workers <--> GitHub
+    Worker <--> GitHub
     API <--> LLM["LLM 공급자 (NVIDIA · OpenAI · Gemini · EXAONE)"]
-    Workers <--> LLM
+    Worker <--> LLM
+    Worker <--> Search["웹 검색 (Tavily · Brave Search API)"]
 ```
 
 ## 기술 스택
@@ -87,6 +89,7 @@ flowchart LR
 | 데이터 저장  | SQLite (WAL, `busy_timeout=5000`)                   | 영속 작업 큐, 실행 임대, 예약·시도 이력, 웹훅 멱등성  |
 | 실시간 통신  | Server-Sent Events (SSE)                            | 작업 상태 변경 및 오피스 캐릭터 상태 실시간 동기화    |
 | AI 모델      | NVIDIA Build, OpenAI, Google Gemini, EXAONE         | 역할별 주·예비 모델 호출, 폴백, `max_tokens` 제어     |
+| 웹 검색      | Tavily API, Brave Search API                        | 전 모델 공용 2단계 웹 검색, 폴백 및 출처 링크 첨부    |
 | GitHub 연동  | GitHub App (OAuth PKCE, 설치 토큰, Webhook)         | 단일 관리자 인증, 단일 저장소 한정 PR 리뷰·게시       |
 | 배포 및 보안 | Docker Compose, Nginx, Cloudflare Tunnel·Access     | Linux `linux/amd64` 셀프호스팅 및 외부 접근 보호      |
 
@@ -123,17 +126,14 @@ uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-실제 작업 처리를 확인하려면 별도 터미널의 `backend/` 디렉토리에서 필요한 워커를 `--watch` 모드로 실행합니다.
+실제 작업 처리를 확인하려면 별도 터미널의 `backend/` 디렉토리에서 통합 워커를 `--watch` 모드로 실행합니다. 단일 프로세스로 PR 리뷰·전 역할 명령·정기 리서치를 모두 공정 라운드로빈 병렬 처리합니다.
 
 ```bash
-# PR 리뷰 워커
-uv run python -m app.tasks.review_worker --watch
-
-# 역할별 명령 워커 (pm, planner, researcher, developer, qa, editor)
-uv run python -m app.tasks.command_worker --role pm --watch
-uv run python -m app.tasks.command_worker --role developer --watch
-uv run python -m app.tasks.command_worker --role researcher --watch
+# 통합 워커 실행 (PR 리뷰 + 전체 역할 명령 + 정기 리서치)
+uv run python -m app.tasks.unified_worker --watch
 ```
+
+> 특정 레인만 단독으로 디버깅할 때는 기존 개별 진입점(`review_worker --watch`, `command_worker --role <역할> --watch`)도 그대로 사용할 수 있습니다.
 
 ### 3. 프런트엔드 개발 서버 실행 (`frontend/` 디렉토리)
 
@@ -185,14 +185,14 @@ Pixel-Agent-Office/
 
 ## 서버 배포
 
-Linux `linux/amd64` 서버에서 Docker Compose와 Cloudflare Tunnel·Access로 운영할 수 있습니다. 최초 설치 및 보안 설정 절차는 [서버 배포 가이드](docs/DEPLOYMENT.md)를 참고해 주세요.
+Linux `linux/amd64` 서버에서 **4개 서비스(`migrate` 일회성 + `api` + `worker` + `web`)** Docker Compose 구성과 Cloudflare Tunnel·Access로 운영할 수 있습니다. 각 컨테이너의 역할과 최초 설치 절차는 [서버 배포 가이드](docs/DEPLOYMENT.md)를 참고해 주세요.
 
 ```bash
 # 최신 main 반영 후 전체 이미지 재빌드 및 안전 재기동
 git pull origin main
 docker compose build --pull
 docker compose stop
-docker compose up -d
+docker compose up -d --remove-orphans
 ```
 
 ## 문서
