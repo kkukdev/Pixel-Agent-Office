@@ -392,6 +392,8 @@ class UnifiedWorkerTests(unittest.TestCase):
             instruction="대기 보존 작업",
             target_repo_id=None,
         )
+        # 동일 초에 생성된 UUID 정렬 순서에 무관하게 first_id가 먼저 점유되도록 우선순위 지정
+        task_repository.update_queued_task_priority(first_id, 10)
 
         started = threading.Event()
         release = threading.Event()

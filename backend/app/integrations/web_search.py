@@ -1,7 +1,7 @@
 """Tavily·Brave Search API 웹 검색 연동, 결과 정제 및 자동 폴백 모듈"""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -20,6 +20,7 @@ from app.search_settings import (
 
 
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
+TAVILY_EXTRACT_URL = "https://api.tavily.com/extract"
 BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
 
 MAX_QUERY_LENGTH = 400
@@ -27,10 +28,14 @@ MAX_URL_LENGTH = 2048
 MAX_TITLE_LENGTH = 180
 MAX_SNIPPET_LENGTH = 500
 MAX_PUBLISHED_DATE_LENGTH = 40
+MIN_EXTRACT_PARTIAL_CHARS = 40
 PROBE_SEARCH_QUERY = "Python programming language"
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _WHITESPACE_RE = re.compile(r"\s+")
+_INLINE_WHITESPACE_RE = re.compile(r"[ \t]+")
+_PARAGRAPH_SPLIT_RE = re.compile(r"\n{2,}")
+_TOKEN_RE = re.compile(r"[A-Za-z0-9가-힣][A-Za-z0-9가-힣._/-]{1,}")
 _CLOSING_TAG_RE = re.compile(r"</\s*web_search_results\s*>", re.IGNORECASE)
 
 
@@ -60,6 +65,15 @@ class WebSearchResponse:
     provider: SearchProviderId
     query: str
     results: tuple[SearchResult, ...]
+
+
+@dataclass(frozen=True)
+class ExtractedContent:
+    """Tavily 본문 추출 및 예산 절단을 거친 단일 URL 본문 항목"""
+
+    url: str
+    content: str
+    truncated: bool = False
 
 
 def sanitize_search_url(raw_url: object) -> str | None:
@@ -101,6 +115,125 @@ def sanitize_search_text(raw_text: object, *, max_length: int) -> str:
     if len(normalized) <= max_length:
         return normalized
     return normalized[: max_length - 1].rstrip() + "…"
+
+
+def _sanitize_extract_paragraphs(raw_content: object) -> list[str]:
+    """추출 본문에서 제어 문자 제거, 경계 태그 무력화 및 문단 단위 정규화 수행"""
+    if not isinstance(raw_content, str):
+        return []
+    normalized_newlines = raw_content.replace("\r\n", "\n").replace("\r", "\n")
+    without_controls = _CONTROL_CHARS_RE.sub(" ", normalized_newlines)
+    safe_text = _CLOSING_TAG_RE.sub("[/web_search_results]", without_controls)
+
+    paragraphs: list[str] = []
+    for raw_block in _PARAGRAPH_SPLIT_RE.split(safe_text):
+        cleaned_lines = [
+            _INLINE_WHITESPACE_RE.sub(" ", line).strip()
+            for line in raw_block.split("\n")
+        ]
+        joined = "\n".join(line for line in cleaned_lines if line)
+        if joined:
+            paragraphs.append(joined)
+    return paragraphs
+
+
+def _extract_focus_keywords(focus_terms: Sequence[str]) -> tuple[str, ...]:
+    """검색 쿼리·지시 문구에서 본문 문단 우선 선별용 소문자 키워드 추출"""
+    seen: set[str] = set()
+    keywords: list[str] = []
+    for term in focus_terms:
+        if not isinstance(term, str):
+            continue
+        for match in _TOKEN_RE.findall(term.lower()):
+            if match not in seen:
+                seen.add(match)
+                keywords.append(match)
+    return tuple(keywords)
+
+
+def _clamp_with_ellipsis(text: str, max_chars: int) -> str:
+    """문자열을 지정 길이 이하로 안전하게 절단하고 말줄임표 부여"""
+    if max_chars <= 0:
+        return ""
+    if len(text) <= max_chars:
+        return text
+    if max_chars == 1:
+        return "…"
+    return text[: max_chars - 1].rstrip() + "…"
+
+
+def trim_extracted_content(
+    raw_content: object,
+    *,
+    max_chars: int,
+    focus_terms: Sequence[str] = (),
+) -> tuple[str, bool]:
+    """추출 본문을 도입 문단 + 키워드 관련 문단 우선 전략으로 지정 예산 이내 절단
+
+    Args:
+        raw_content: 외부 추출 API에서 수신한 원본 본문 문자열
+        max_chars: 허용 최대 문자 수
+        focus_terms: 관련 문단 가중치 산출용 검색 쿼리·주제어 목록
+
+    Returns:
+        `(정제·절단된 본문 문자열, 절단 발생 여부)` 튜플
+    """
+    if max_chars <= 0:
+        return "", False
+
+    paragraphs = _sanitize_extract_paragraphs(raw_content)
+    if not paragraphs:
+        return "", False
+
+    full_text = "\n\n".join(paragraphs)
+    if len(full_text) <= max_chars:
+        return full_text, False
+
+    if len(paragraphs[0]) >= max_chars:
+        return _clamp_with_ellipsis(paragraphs[0], max_chars), True
+
+    # 첫 도입 문단은 항상 보존하고 남은 예산에 키워드 적중도가 높은 문단을 우선 배치
+    selected_indices: list[int] = [0]
+    used_chars = len(paragraphs[0])
+    keywords = _extract_focus_keywords(focus_terms)
+
+    def _score_paragraph(index: int) -> tuple[int, int]:
+        if not keywords:
+            return (0, -index)
+        lowered = paragraphs[index].lower()
+        hits = sum(1 for keyword in keywords if keyword in lowered)
+        return (hits, -index)
+
+    remaining_indices = sorted(range(1, len(paragraphs)), key=_score_paragraph, reverse=True)
+    overflow_candidate: int | None = None
+    # 절단 표시("…") 부착 여유분 1자를 예약해 예산 초과 방지
+    budget_with_suffix = max(1, max_chars - 1)
+
+    for index in remaining_indices:
+        candidate_len = len(paragraphs[index]) + 2
+        if used_chars + candidate_len <= budget_with_suffix:
+            selected_indices.append(index)
+            used_chars += candidate_len
+        elif overflow_candidate is None:
+            overflow_candidate = index
+
+    selected_indices.sort()
+    chosen_blocks = [paragraphs[index] for index in selected_indices]
+
+    # 남은 예산이 충분하면 가장 관련도 높은 미포함 문단의 앞부분을 추가 발췌
+    remaining_budget = max_chars - used_chars - 2
+    if overflow_candidate is not None and remaining_budget >= MIN_EXTRACT_PARTIAL_CHARS:
+        excerpt = _clamp_with_ellipsis(paragraphs[overflow_candidate], remaining_budget)
+        if excerpt:
+            insert_pos = sum(1 for idx in selected_indices if idx < overflow_candidate)
+            chosen_blocks.insert(insert_pos, excerpt)
+            assembled = "\n\n".join(chosen_blocks)
+            return _clamp_with_ellipsis(assembled, max_chars), True
+
+    assembled = "\n\n".join(chosen_blocks)
+    if len(assembled) < max_chars and not assembled.endswith("…"):
+        return f"{assembled}…", True
+    return _clamp_with_ellipsis(assembled, max_chars), True
 
 
 def _normalize_query(query: str) -> str:
@@ -430,16 +563,149 @@ def search_web(
     raise last_error
 
 
-def format_search_results_for_prompt(responses: Sequence[WebSearchResponse]) -> str:
-    """외부 웹 검색 결과를 프롬프트 인젝션 경계 태그로 감싼 참고 자료 텍스트 생성
+def extract_web_contents(
+    urls: Sequence[str],
+    *,
+    settings: SearchSettings | None = None,
+    focus_terms: Sequence[str] = (),
+    max_urls: int | None = None,
+    max_chars_per_url: int | None = None,
+    total_max_chars: int | None = None,
+    timeout_seconds: float | None = None,
+    task_id: str | None = None,
+) -> dict[str, ExtractedContent]:
+    """Tavily `/extract` API로 지정 URL 본문을 일괄 추출하고 URL별·총량 예산 내로 정제
+
+    Args:
+        urls: 본문을 추출할 우선순위 정렬 URL 목록
+        settings: 적용할 `SearchSettings`(미지정 시 `config/search.yaml` 로드)
+        focus_terms: 긴 본문 절단 시 우선 보존할 검색 쿼리·주제어 목록
+        max_urls: 추출 대상 최대 URL 수 재정의
+        max_chars_per_url: URL 1건당 최대 본문 문자 수 재정의
+        total_max_chars: 전체 추출 본문 합산 최대 문자 수 재정의
+        timeout_seconds: 요청 제한 시간(초) 재정의
+        task_id: 운영 로그 외부 요청 추적에 연결할 작업 ID(선택)
+
+    Returns:
+        정제된 URL을 키로 하는 `ExtractedContent` 사전
+
+    Raises:
+        WebSearchError: Tavily API 키 미설정, 인증 실패, 한도 초과, 타임아웃 또는 통신 오류 시 발생
+    """
+    resolved_settings = load_search_settings() if settings is None else settings
+    resolved_max_urls = resolved_settings.extract_max_urls if max_urls is None else max_urls
+    resolved_per_url = (
+        resolved_settings.extract_max_chars_per_url
+        if max_chars_per_url is None
+        else max_chars_per_url
+    )
+    resolved_total = (
+        resolved_settings.extract_total_max_chars
+        if total_max_chars is None
+        else total_max_chars
+    )
+    resolved_timeout = float(
+        resolved_settings.timeout_seconds if timeout_seconds is None else timeout_seconds
+    )
+
+    target_urls: list[str] = []
+    seen_urls: set[str] = set()
+    for raw_url in urls:
+        safe_url = sanitize_search_url(raw_url)
+        if safe_url is None or safe_url in seen_urls:
+            continue
+        seen_urls.add(safe_url)
+        target_urls.append(safe_url)
+        if len(target_urls) >= resolved_max_urls:
+            break
+
+    if not target_urls or resolved_per_url <= 0 or resolved_total <= 0:
+        return {}
+
+    api_key = read_search_provider_key("tavily")
+    if not api_key:
+        spec = SEARCH_PROVIDERS["tavily"]
+        raise WebSearchError("configuration", f"{spec.api_key_env}를 설정해 주세요.")
+
+    trace_ctx = (
+        trace_external_request(task_id, "web_search:tavily", "web_extract", provider="tavily")
+        if task_id is not None
+        else nullcontext()
+    )
+    with trace_ctx:
+        try:
+            response = httpx2.post(
+                TAVILY_EXTRACT_URL,
+                headers={
+                    "Accept": "application/json",
+                    "Authorization": f"Bearer {api_key}",
+                },
+                json={"urls": target_urls},
+                timeout=resolved_timeout,
+            )
+        except httpx2.TimeoutException:
+            raise WebSearchError("timeout", "Tavily 본문 추출 응답 시간이 초과됐습니다.", retryable=True) from None
+        except httpx2.RequestError:
+            raise WebSearchError("connection", "Tavily 본문 추출 API에 연결할 수 없습니다.", retryable=True) from None
+
+        payload = _check_http_response(response, provider_label="Tavily")
+        if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+            raise WebSearchError("invalid_response", "Tavily 본문 추출 결과 목록을 확인할 수 없습니다.")
+
+    raw_by_url: dict[str, object] = {}
+    for entry in payload["results"]:
+        if not isinstance(entry, dict):
+            continue
+        safe_url = sanitize_search_url(entry.get("url"))
+        if safe_url is None or safe_url in raw_by_url:
+            continue
+        raw_body = entry.get("raw_content")
+        if not isinstance(raw_body, str) or not raw_body.strip():
+            raw_body = entry.get("content")
+        raw_by_url[safe_url] = raw_body
+
+    extracted: dict[str, ExtractedContent] = {}
+    remaining_total = resolved_total
+    for target_url in target_urls:
+        if remaining_total <= 0:
+            break
+        raw_body = raw_by_url.get(target_url)
+        if raw_body is None:
+            continue
+        url_budget = min(resolved_per_url, remaining_total)
+        trimmed, truncated = trim_extracted_content(
+            raw_body,
+            max_chars=url_budget,
+            focus_terms=focus_terms,
+        )
+        if not trimmed:
+            continue
+        extracted[target_url] = ExtractedContent(
+            url=target_url,
+            content=trimmed,
+            truncated=truncated,
+        )
+        remaining_total -= len(trimmed)
+
+    return extracted
+
+
+def format_search_results_for_prompt(
+    responses: Sequence[WebSearchResponse],
+    *,
+    extracted_by_url: Mapping[str, ExtractedContent] | None = None,
+) -> str:
+    """외부 웹 검색 결과와 선택적 추출 본문을 프롬프트 인젝션 경계 태그로 감싼 참고 자료 텍스트 생성
 
     Args:
         responses: 쿼리별로 수집된 `WebSearchResponse` 목록
+        extracted_by_url: URL별 정제 추출 본문 사전(미포함 또는 실패 URL은 스니펫 유지)
 
     Returns:
         LLM 프롬프트에 안전하게 주입할 참고 자료 문자열(결과가 없으면 빈 문자열)
     """
     blocks: list[str] = []
+    rendered_extract_urls: set[str] = set()
     for response in responses:
         if not response.results:
             continue
@@ -448,7 +714,19 @@ def format_search_results_for_prompt(responses: Sequence[WebSearchResponse]) -> 
             date_suffix = f" ({item.published_date})" if item.published_date else ""
             lines.append(f"{idx}. {item.title}{date_suffix}")
             lines.append(f"   URL: {item.url}")
-            if item.snippet:
+            extracted_item = (
+                extracted_by_url.get(item.url)
+                if extracted_by_url is not None and item.url not in rendered_extract_urls
+                else None
+            )
+            if extracted_item is not None and extracted_item.content:
+                rendered_extract_urls.add(item.url)
+                indented_body = "\n".join(
+                    f"   {body_line}" for body_line in extracted_item.content.splitlines()
+                )
+                lines.append("   본문 발췌:")
+                lines.append(indented_body)
+            elif item.snippet:
                 lines.append(f"   요약: {item.snippet}")
         blocks.append("\n".join(lines))
 
