@@ -26,6 +26,10 @@ interface SearchSettingsSnapshot {
     provider_order: SearchProviderId[]
     max_results: number
     timeout_seconds: number
+    extract_enabled: boolean
+    extract_max_urls: number
+    extract_max_chars_per_url: number
+    extract_total_max_chars: number
     roles: RoleSearchPolicy[]
 }
 
@@ -39,6 +43,9 @@ interface SearchTestResult {
 const SEARCH_SETTINGS_PATH = '/api/search-settings'
 const MAX_RESULTS_PRESETS = [3, 5, 8, 10] as const
 const TIMEOUT_PRESETS = [5, 10, 15, 20] as const
+const EXTRACT_MAX_URLS_PRESETS = [1, 2, 3, 5] as const
+const EXTRACT_CHARS_PER_URL_PRESETS = [1500, 3000, 5000] as const
+const EXTRACT_TOTAL_CHARS_PRESETS = [6000, 10000, 16000] as const
 const MODE_OPTIONS: readonly { value: WebSearchMode; label: string }[] = [
     { value: 'on', label: '항상' },
     { value: 'auto', label: '자동' },
@@ -288,6 +295,10 @@ export function WebSearchSettingsPanel() {
     const [primaryProvider, setPrimaryProvider] = useState<SearchProviderId>('tavily')
     const [maxResults, setMaxResults] = useState(5)
     const [timeoutSeconds, setTimeoutSeconds] = useState(10)
+    const [extractEnabled, setExtractEnabled] = useState(true)
+    const [extractMaxUrls, setExtractMaxUrls] = useState(3)
+    const [extractMaxCharsPerUrl, setExtractMaxCharsPerUrl] = useState(3000)
+    const [extractTotalMaxChars, setExtractTotalMaxChars] = useState(10000)
     const [roleDefaults, setRoleDefaults] = useState<Record<string, WebSearchMode>>({})
     const [busyKey, setBusyKey] = useState(false)
     const [savingPolicy, setSavingPolicy] = useState(false)
@@ -307,6 +318,10 @@ export function WebSearchSettingsPanel() {
                 setPrimaryProvider(data.provider_order[0] ?? 'tavily')
                 setMaxResults(data.max_results)
                 setTimeoutSeconds(data.timeout_seconds)
+                setExtractEnabled(data.extract_enabled)
+                setExtractMaxUrls(data.extract_max_urls)
+                setExtractMaxCharsPerUrl(data.extract_max_chars_per_url)
+                setExtractTotalMaxChars(data.extract_total_max_chars)
                 setRoleDefaults(
                     Object.fromEntries(data.roles.map((role) => [role.role_id, role.default_mode])),
                 )
@@ -347,6 +362,10 @@ export function WebSearchSettingsPanel() {
                     provider_order: providerOrder,
                     max_results: maxResults,
                     timeout_seconds: timeoutSeconds,
+                    extract_enabled: extractEnabled,
+                    extract_max_urls: extractMaxUrls,
+                    extract_max_chars_per_url: extractMaxCharsPerUrl,
+                    extract_total_max_chars: extractTotalMaxChars,
                     role_defaults: roleDefaults,
                 },
                 fallbackMessage: '웹 검색 정책을 저장하지 못했습니다.',
@@ -356,6 +375,10 @@ export function WebSearchSettingsPanel() {
                 provider_order: providerOrder,
                 max_results: maxResults,
                 timeout_seconds: timeoutSeconds,
+                extract_enabled: extractEnabled,
+                extract_max_urls: extractMaxUrls,
+                extract_max_chars_per_url: extractMaxCharsPerUrl,
+                extract_total_max_chars: extractTotalMaxChars,
                 roles: current.roles.map((role) => ({
                     ...role,
                     default_mode: roleDefaults[role.role_id] ?? role.default_mode,
@@ -487,6 +510,107 @@ export function WebSearchSettingsPanel() {
                                         ))}
                                     </div>
                                 </div>
+                            </div>
+
+                            <div className="web-search-policy-grid">
+                                <div className="settings-field">
+                                    <span className="settings-field-label">상위 결과 본문 추출 (Tavily /extract)</span>
+                                    <div className="model-max-tokens-presets" role="group" aria-label="본문 추출 사용 여부">
+                                        <button
+                                            type="button"
+                                            className="model-preset-chip"
+                                            aria-pressed={extractEnabled}
+                                            onClick={() => {
+                                                setExtractEnabled(true)
+                                                setPolicyFeedback(null)
+                                            }}
+                                        >
+                                            사용
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="model-preset-chip"
+                                            aria-pressed={!extractEnabled}
+                                            onClick={() => {
+                                                setExtractEnabled(false)
+                                                setPolicyFeedback(null)
+                                            }}
+                                        >
+                                            끄기
+                                        </button>
+                                    </div>
+                                    <p className="settings-field-hint">
+                                        상위 검색 결과 페이지의 실제 본문을 발췌해 정확도를 높입니다. Tavily 키 미등록·추출 실패 시 스니펫으로 자동 폴백됩니다.
+                                    </p>
+                                </div>
+
+                                {extractEnabled && (
+                                    <>
+                                        <div className="settings-field">
+                                            <span className="settings-field-label">최대 추출 URL 수</span>
+                                            <div className="model-max-tokens-presets" role="group" aria-label="최대 추출 URL 수">
+                                                {EXTRACT_MAX_URLS_PRESETS.map((preset) => (
+                                                    <button
+                                                        key={preset}
+                                                        type="button"
+                                                        className="model-preset-chip"
+                                                        aria-pressed={extractMaxUrls === preset}
+                                                        onClick={() => {
+                                                            setExtractMaxUrls(preset)
+                                                            setPolicyFeedback(null)
+                                                        }}
+                                                    >
+                                                        {preset}건
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        <div className="settings-field">
+                                            <span className="settings-field-label">URL당 본문 최대 길이</span>
+                                            <div className="model-max-tokens-presets" role="group" aria-label="URL당 본문 최대 길이">
+                                                {EXTRACT_CHARS_PER_URL_PRESETS.map((preset) => (
+                                                    <button
+                                                        key={preset}
+                                                        type="button"
+                                                        className="model-preset-chip"
+                                                        aria-pressed={extractMaxCharsPerUrl === preset}
+                                                        onClick={() => {
+                                                            setExtractMaxCharsPerUrl(preset)
+                                                            if (extractTotalMaxChars < preset) {
+                                                                setExtractTotalMaxChars(preset)
+                                                            }
+                                                            setPolicyFeedback(null)
+                                                        }}
+                                                    >
+                                                        {preset.toLocaleString()}자
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        <div className="settings-field">
+                                            <span className="settings-field-label">전체 본문 총량 예산</span>
+                                            <div className="model-max-tokens-presets" role="group" aria-label="전체 본문 총량 예산">
+                                                {EXTRACT_TOTAL_CHARS_PRESETS.map((preset) => (
+                                                    <button
+                                                        key={preset}
+                                                        type="button"
+                                                        className="model-preset-chip"
+                                                        disabled={preset < extractMaxCharsPerUrl}
+                                                        aria-pressed={extractTotalMaxChars === preset}
+                                                        onClick={() => {
+                                                            setExtractTotalMaxChars(preset)
+                                                            setPolicyFeedback(null)
+                                                        }}
+                                                    >
+                                                        {preset.toLocaleString()}자
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </>
+                                )}
                             </div>
 
                             <div className="settings-field">

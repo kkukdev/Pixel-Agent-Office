@@ -4,7 +4,7 @@ from time import monotonic
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.agent_settings import AgentSettingsError, load_agent_settings
@@ -20,6 +20,10 @@ from app.integrations.web_search import (
 from app.operational_log import log_event
 from app.provider_settings import RoleId
 from app.search_settings import (
+    DEFAULT_EXTRACT_ENABLED,
+    DEFAULT_EXTRACT_MAX_CHARS_PER_URL,
+    DEFAULT_EXTRACT_MAX_URLS,
+    DEFAULT_EXTRACT_TOTAL_MAX_CHARS,
     SEARCH_PROVIDERS,
     SearchProviderId,
     SearchSettings,
@@ -59,6 +63,10 @@ class SearchSettingsView(BaseModel):
     provider_order: list[SearchProviderId]
     max_results: int
     timeout_seconds: int
+    extract_enabled: bool
+    extract_max_urls: int
+    extract_max_chars_per_url: int
+    extract_total_max_chars: int
     roles: list[RoleSearchPolicyView]
 
 
@@ -88,13 +96,25 @@ class SearchTestResultView(BaseModel):
 
 
 class SearchPolicyUpdate(BaseModel):
-    """웹 검색 공급자 우선순위, 결과 수·타임아웃 및 역할별 기본 모드 저장 요청 모델"""
+    """웹 검색 공급자 우선순위, 결과 수·타임아웃·본문 추출 및 역할별 기본 모드 저장 요청 모델"""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     provider_order: list[SearchProviderId] = Field(min_length=1)
     max_results: int = Field(ge=1, le=10)
     timeout_seconds: int = Field(ge=3, le=30)
+    extract_enabled: bool = Field(default=DEFAULT_EXTRACT_ENABLED)
+    extract_max_urls: int = Field(default=DEFAULT_EXTRACT_MAX_URLS, ge=1, le=5)
+    extract_max_chars_per_url: int = Field(
+        default=DEFAULT_EXTRACT_MAX_CHARS_PER_URL,
+        ge=500,
+        le=8000,
+    )
+    extract_total_max_chars: int = Field(
+        default=DEFAULT_EXTRACT_TOTAL_MAX_CHARS,
+        ge=2000,
+        le=24000,
+    )
     role_defaults: dict[RoleId, WebSearchMode] = Field(default_factory=dict)
 
     @field_validator("provider_order")
@@ -104,6 +124,13 @@ class SearchPolicyUpdate(BaseModel):
         if len(set(value)) != len(value):
             raise ValueError("검색 공급자 우선순위에 중복 항목을 넣을 수 없습니다.")
         return value
+
+    @model_validator(mode="after")
+    def validate_extract_budget(self) -> "SearchPolicyUpdate":
+        """전체 본문 추출 예산이 단일 URL 최대 길이 이상인지 검증"""
+        if self.extract_total_max_chars < self.extract_max_chars_per_url:
+            raise ValueError("전체 본문 추출 최대 문자 수는 URL당 최대 문자 수 이상이어야 합니다.")
+        return self
 
 
 def _require_search_provider(provider_id: str) -> SearchProviderId:
@@ -145,6 +172,10 @@ def read_search_settings() -> SearchSettingsView:
         provider_order=list(settings.provider_order),
         max_results=settings.max_results,
         timeout_seconds=settings.timeout_seconds,
+        extract_enabled=settings.extract_enabled,
+        extract_max_urls=settings.extract_max_urls,
+        extract_max_chars_per_url=settings.extract_max_chars_per_url,
+        extract_total_max_chars=settings.extract_total_max_chars,
         roles=[
             RoleSearchPolicyView(
                 role_id=role.role_id,
@@ -350,6 +381,10 @@ def update_search_policy(
                 provider_order=tuple(update.provider_order),
                 max_results=update.max_results,
                 timeout_seconds=update.timeout_seconds,
+                extract_enabled=update.extract_enabled,
+                extract_max_urls=update.extract_max_urls,
+                extract_max_chars_per_url=update.extract_max_chars_per_url,
+                extract_total_max_chars=update.extract_total_max_chars,
                 role_defaults=update.role_defaults,
             )
         )

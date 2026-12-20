@@ -608,7 +608,7 @@ class SearchSettingsRouterTests(unittest.TestCase):
                 self.assertEqual(tested.json()["result_count"], 1)
                 self.assertEqual(tested.json()["sample_titles"], ["Python Official"])
 
-                # 정책 저장 및 미등록 역할 거부
+                # 정책 저장 및 미등록 역할·본문 예산 위반 거부
                 bad_role = self.client.put(
                     "/api/search-settings/policy",
                     headers={"X-Office-Action": "search-policy-update"},
@@ -621,6 +621,22 @@ class SearchSettingsRouterTests(unittest.TestCase):
                 )
                 self.assertEqual(bad_role.status_code, 422)
 
+                bad_extract_budget = self.client.put(
+                    "/api/search-settings/policy",
+                    headers={"X-Office-Action": "search-policy-update"},
+                    json={
+                        "provider_order": ["brave", "tavily"],
+                        "max_results": 6,
+                        "timeout_seconds": 12,
+                        "extract_enabled": True,
+                        "extract_max_urls": 3,
+                        "extract_max_chars_per_url": 5000,
+                        "extract_total_max_chars": 3000,
+                        "role_defaults": {"researcher": "on"},
+                    },
+                )
+                self.assertEqual(bad_extract_budget.status_code, 422)
+
                 saved_policy = self.client.put(
                     "/api/search-settings/policy",
                     headers={"X-Office-Action": "search-policy-update"},
@@ -628,6 +644,10 @@ class SearchSettingsRouterTests(unittest.TestCase):
                         "provider_order": ["brave", "tavily"],
                         "max_results": 6,
                         "timeout_seconds": 12,
+                        "extract_enabled": False,
+                        "extract_max_urls": 5,
+                        "extract_max_chars_per_url": 4000,
+                        "extract_total_max_chars": 16000,
                         "role_defaults": {"researcher": "on", "developer": "auto", "pm": "off"},
                     },
                 )
@@ -636,6 +656,10 @@ class SearchSettingsRouterTests(unittest.TestCase):
                 refreshed = self.client.get("/api/search-settings").json()
                 self.assertEqual(refreshed["provider_order"], ["brave", "tavily"])
                 self.assertEqual(refreshed["max_results"], 6)
+                self.assertFalse(refreshed["extract_enabled"])
+                self.assertEqual(refreshed["extract_max_urls"], 5)
+                self.assertEqual(refreshed["extract_max_chars_per_url"], 4000)
+                self.assertEqual(refreshed["extract_total_max_chars"], 16000)
                 tavily_view = next(p for p in refreshed["providers"] if p["provider_id"] == "tavily")
                 self.assertTrue(tavily_view["key_configured"])
 
@@ -861,20 +885,36 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
             captured_final_messages.append(messages)
             return "### Python 3.14 핵심 정리\n\n템플릿 문자열과 자유 스레드 개선이 포함됐습니다."
 
+        extracted_calls: list[list[str]] = []
+
+        def fake_extract(urls, **_kwargs) -> dict[str, ExtractedContent]:
+            extracted_calls.append(list(urls))
+            return {
+                "https://docs.python.org/3.14/whatsnew/3.14.html": ExtractedContent(
+                    url="https://docs.python.org/3.14/whatsnew/3.14.html",
+                    content="Python 3.14 정식 본문: PEP 750 템플릿 문자열과 자유 스레드 개선 상세 내용",
+                    truncated=False,
+                )
+            }
+
         with (
             patch.object(command_runner, "resolve_role_models", return_value=exaone_models),
             patch.object(command_runner, "enqueue_due_research_runs", return_value=0),
             patch.object(web_search_pipeline, "complete_model_text", side_effect=fake_plan_llm),
             patch.object(web_search_pipeline, "search_web", side_effect=fake_search),
+            patch.object(web_search_pipeline, "extract_web_contents", side_effect=fake_extract),
             patch.object(command_runner, "complete_model_text", side_effect=fake_final_llm),
         ):
             outcome = command_runner.run_next_command_task(role_id="researcher")
 
         self.assertEqual(outcome, (task_id, "completed"))
         self.assertEqual(searched_queries, ["Python 3.14 release highlights", "Python 3.14 PEP changes"])
+        self.assertEqual(extracted_calls, [["https://docs.python.org/3.14/whatsnew/3.14.html"]])
         self.assertEqual(len(captured_final_messages), 1)
         user_msg = captured_final_messages[0][1]["content"]
         self.assertIn("<web_search_results>", user_msg)
+        self.assertIn("본문 발췌:", user_msg)
+        self.assertIn("PEP 750 템플릿 문자열", user_msg)
         self.assertIn("https://docs.python.org/3.14/whatsnew/3.14.html", user_msg)
 
         row = task_repository.get_task(task_id)
@@ -987,7 +1027,7 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
             diff="diff --git a/requirements.txt b/requirements.txt\n+fastapi==0.115.0\n",
         )
 
-        # 1) web_search_mode="on" 리뷰: 검색 결과 주입 + 참고 출처 첨부
+        # 1) web_search_mode="on" 리뷰: 본문 추출 오류 시에도 스니펫 안전 폴백 + 참고 출처 첨부
         on_task_id = task_repository.create_review_task(5010, 77, permission_mode="B", web_search_mode="on")
         captured_review_messages: list[list[dict[str, str]]] = []
 
@@ -1015,6 +1055,11 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
                 return_value='{"should_search": true, "queries": ["FastAPI 0.115 release notes"]}',
             ),
             patch.object(web_search_pipeline, "search_web", return_value=fake_search_resp),
+            patch.object(
+                web_search_pipeline,
+                "extract_web_contents",
+                side_effect=WebSearchError("timeout", "추출 시간 초과", retryable=True),
+            ),
             patch.object(review_runner, "complete_model_text", side_effect=fake_review_llm),
         ):
             status = review_runner.run_review_task(on_task_id, "demo-project")
@@ -1022,6 +1067,10 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
         self.assertEqual(status, "completed")
         self.assertEqual(len(captured_review_messages), 1)
         self.assertIn("<web_search_results>", captured_review_messages[0][1]["content"])
+        self.assertIn("요약: FastAPI 0.115 introduces Pydantic model query parameters", captured_review_messages[0][1]["content"])
+        self.assertTrue(
+            any(r["event"] == "web_extract_failed" and r.get("error_code") == "timeout" for r in self.handler.records)
+        )
         on_row = task_repository.get_task(on_task_id)
         assert on_row is not None
         self.assertIn("## 참고 출처", on_row["result_markdown"])
@@ -1042,6 +1091,33 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
         off_row = task_repository.get_task(off_task_id)
         assert off_row is not None
         self.assertNotIn("## 참고 출처", off_row["result_markdown"])
+
+    def test_select_top_extract_urls_interleaves_queries_and_deduplicates(self) -> None:
+        """다중 쿼리 결과에서 순위 교차 순서로 중복 없이 최대 추출 URL 선별"""
+        responses = [
+            WebSearchResponse(
+                provider="tavily",
+                query="q1",
+                results=(
+                    SearchResult(title="A1", url="https://example.com/a1", snippet=""),
+                    SearchResult(title="A2", url="https://example.com/a2", snippet=""),
+                ),
+            ),
+            WebSearchResponse(
+                provider="tavily",
+                query="q2",
+                results=(
+                    SearchResult(title="B1", url="https://example.com/b1", snippet=""),
+                    SearchResult(title="Dup", url="https://example.com/a1", snippet=""),
+                    SearchResult(title="B2", url="https://example.com/b2", snippet=""),
+                ),
+            ),
+        ]
+        selected = web_search_pipeline._select_top_extract_urls(responses, max_urls=3)
+        self.assertEqual(
+            selected,
+            ["https://example.com/a1", "https://example.com/b1", "https://example.com/a2"],
+        )
 
 
 if __name__ == "__main__":

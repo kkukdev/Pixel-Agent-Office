@@ -13,12 +13,15 @@ from app.integrations.llm_providers import (
 )
 from app.integrations.web_search import (
     MAX_QUERY_LENGTH,
+    ExtractedContent,
     WebSearchError,
     WebSearchResponse,
+    extract_web_contents,
     format_search_results_for_prompt,
     format_search_sources_markdown,
     has_any_search_provider_key,
     sanitize_search_text,
+    search_provider_has_key,
     search_web,
 )
 from app.operational_log import log_event, trace_external_request
@@ -53,8 +56,34 @@ class WebSearchPipelineResult:
     status: WebSearchPipelineStatus
     queries: tuple[str, ...] = ()
     responses: tuple[WebSearchResponse, ...] = ()
+    extracted_count: int = 0
     prompt_block: str = ""
     sources_markdown: str = ""
+
+
+def _select_top_extract_urls(
+    responses: Sequence[WebSearchResponse],
+    *,
+    max_urls: int,
+) -> list[str]:
+    """다중 쿼리 검색 결과에서 순위 교차(rank-interleaved) 방식으로 상위 고유 URL 선별"""
+    if max_urls <= 0:
+        return []
+    max_depth = max((len(response.results) for response in responses), default=0)
+    selected: list[str] = []
+    seen: set[str] = set()
+    for rank in range(max_depth):
+        for response in responses:
+            if rank >= len(response.results):
+                continue
+            url = response.results[rank].url
+            if url in seen:
+                continue
+            seen.add(url)
+            selected.append(url)
+            if len(selected) >= max_urls:
+                return selected
+    return selected
 
 
 def resolve_effective_web_search_mode(
@@ -321,7 +350,37 @@ def run_web_search_pipeline(
         if response.results:
             responses.append(response)
 
-    prompt_block = format_search_results_for_prompt(responses)
+    extracted_by_url: dict[str, ExtractedContent] = {}
+    if (
+        responses
+        and resolved_settings.extract_enabled
+        and search_provider_has_key("tavily")
+    ):
+        candidate_urls = _select_top_extract_urls(
+            responses,
+            max_urls=resolved_settings.extract_max_urls,
+        )
+        if candidate_urls:
+            try:
+                extracted_by_url = extract_web_contents(
+                    candidate_urls,
+                    settings=resolved_settings,
+                    focus_terms=queries,
+                    task_id=task_id,
+                )
+            except WebSearchError as error:
+                log_event(
+                    "web_extract_failed",
+                    task_id=task_id,
+                    role_id=role_id,
+                    error_code=error.code,
+                    status="failed",
+                )
+
+    prompt_block = format_search_results_for_prompt(
+        responses,
+        extracted_by_url=extracted_by_url,
+    )
     sources_markdown = format_search_sources_markdown(responses)
     status: WebSearchPipelineStatus = "searched" if responses else "failed"
     log_event("web_search_completed", task_id=task_id, role_id=role_id, status=status)
@@ -330,6 +389,7 @@ def run_web_search_pipeline(
         status=status,
         queries=queries,
         responses=tuple(responses),
+        extracted_count=len(extracted_by_url),
         prompt_block=prompt_block,
         sources_markdown=sources_markdown,
     )
