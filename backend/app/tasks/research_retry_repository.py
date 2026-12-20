@@ -21,6 +21,7 @@ def finish_research_attempt(
     result_markdown: str | None,
     error_code: str | None,
     retryable: bool,
+    search_trace_json: str | None = None,
 ) -> Literal["completed", "failed", "waiting_retry"] | None:
     """정기 리서치 회차 시도 횟수 증가, 지수 백오프 재시도 예약 또는 최종 종료 처리
 
@@ -57,13 +58,15 @@ def finish_research_attempt(
         updated = connection.execute(
             text("""
                 UPDATE tasks
-                SET status = 'waiting_retry', lease_token = NULL, lease_expires_at = NULL,
+                SET status = 'waiting_retry',
+                    search_trace_json = :search_trace_json,
+                    lease_token = NULL, lease_expires_at = NULL,
                     lease_model = NULL, lease_seat = NULL
                 WHERE task_id = :task_id AND status = 'running'
                     AND lease_token = :lease_token AND lease_expires_at > unixepoch()
                 RETURNING task_id
             """),
-            lease,
+            {**lease, "search_trace_json": search_trace_json},
         ).scalar_one_or_none()
         if updated is None:
             raise TaskLeaseLostError("리서치 실행 임대를 잃어 재시도를 저장하지 못했습니다.")
@@ -78,6 +81,7 @@ def finish_research_attempt(
         if not finish_task_lease(
             connection, task_id, lease_token=lease_token, task_kind="direct",
             result_markdown=result_markdown, error_code=error_code,
+            search_trace_json=search_trace_json,
         ):
             raise TaskLeaseLostError("리서치 실행 임대를 잃어 결과를 저장하지 못했습니다.")
         outcome = "completed" if error_code is None else "failed"

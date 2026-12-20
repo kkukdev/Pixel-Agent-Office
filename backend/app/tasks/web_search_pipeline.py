@@ -117,6 +117,13 @@ class WebSearchTrace:
         }
 
 
+def serialize_search_trace(trace: WebSearchTrace | None) -> str | None:
+    """웹 검색 조사 과정 요약을 DB 저장용 JSON 문자열로 직렬화"""
+    if trace is None:
+        return None
+    return json.dumps(trace.to_dict(), ensure_ascii=False, separators=(",", ":"))
+
+
 @dataclass(frozen=True)
 class WebSearchPipelineResult:
     """다회전 웹 검색 파이프라인 실행 결과 및 프롬프트·출처·과정 요약 산출물"""

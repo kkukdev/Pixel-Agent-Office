@@ -5,13 +5,14 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.projects.repository_settings import ReviewPublishMode
 from app.search_settings import WebSearchMode
 from app.tasks.change_request_repository import ChangeDecision, ChangeFollowUp
 from app.tasks.task_repository import CommandRoutingMode
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
+from app.tasks.web_search_pipeline import SearchStopReason, WebSearchPipelineStatus
 
 
 TaskKind = Literal["review", "command", "research", "task"]
@@ -163,6 +164,40 @@ class ReviewPublication(BaseModel):
     error_code: str | None
 
 
+class TaskSearchRoundTrace(BaseModel):
+    """단일 웹 검색 회전의 실행 건수·추출 건수·충분성 판정 응답 스키마"""
+
+    round_number: int = Field(ge=1)
+    query_count: int = Field(ge=0)
+    result_count: int = Field(ge=0)
+    extracted_count: int = Field(ge=0)
+    sufficient: bool | None = None
+
+
+class TaskSearchTrace(BaseModel):
+    """작업 상세 조회용 다회전 웹 검색 조사 과정 요약 응답 스키마"""
+
+    effective_mode: WebSearchMode
+    status: WebSearchPipelineStatus
+    rounds_completed: int = Field(ge=0)
+    max_rounds: int = Field(ge=1)
+    total_queries: int = Field(ge=0)
+    extracted_count: int = Field(ge=0)
+    source_count: int = Field(ge=0)
+    stop_reason: SearchStopReason
+    rounds: list[TaskSearchRoundTrace] = Field(default_factory=list)
+
+
+def parse_task_search_trace(raw: str | None) -> TaskSearchTrace | None:
+    """DB에 저장된 `search_trace_json` 문자열을 안전하게 `TaskSearchTrace`로 복원"""
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        return TaskSearchTrace.model_validate_json(raw)
+    except ValidationError:
+        return None
+
+
 class TaskDetail(TaskSummary):
     """작업 상세 조회 응답 스키마"""
 
@@ -170,6 +205,7 @@ class TaskDetail(TaskSummary):
     priority: int
     permission_mode: PermissionMode
     web_search_mode: WebSearchMode | None = None
+    search_trace: TaskSearchTrace | None = None
     command: TaskCommand | None = None
     pending_permission_request: PendingPermissionRequest | None = None
     change_request: RequirementChangeRequest | None = None

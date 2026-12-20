@@ -134,6 +134,7 @@ def finish_task_lease(
     task_kind: Literal["review", "direct", "orchestrated"],
     result_markdown: str | None,
     error_code: str | None,
+    search_trace_json: str | None = None,
 ) -> bool:
     """유효한 임대를 보유한 작업의 최종 결과 저장, 임대 해제, 임시 권한 만료 및 이력 기록"""
     if (result_markdown is None) == (error_code is None):
@@ -146,6 +147,7 @@ def finish_task_lease(
             SET status = :status,
                 result_markdown = :result_markdown,
                 error_code = :error_code,
+                search_trace_json = :search_trace_json,
                 lease_token = NULL,
                 lease_expires_at = NULL,
                 lease_model = NULL,
@@ -171,6 +173,7 @@ def finish_task_lease(
             "status": status,
             "result_markdown": result_markdown,
             "error_code": error_code,
+            "search_trace_json": search_trace_json,
             "lease_token": lease_token,
         },
     ).scalar_one_or_none()

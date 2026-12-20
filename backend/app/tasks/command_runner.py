@@ -38,6 +38,7 @@ from app.tasks.tool_permissions import ReviewToolPermissionError
 from app.tasks.web_search_pipeline import (
     append_search_sources_markdown,
     run_web_search_pipeline,
+    serialize_search_trace,
 )
 
 
@@ -246,6 +247,7 @@ def _persist_command_outcome(
     result: str | None,
     error_code: str | None,
     retryable: bool,
+    search_trace_json: str | None = None,
 ) -> CommandExecutionStatus:
     """실행 결과를 임대 토큰 검증 하에 DB에 저장하고 후속 계획 진행 및 최종 상태 반환"""
     task = claimed.task
@@ -261,6 +263,7 @@ def _persist_command_outcome(
             finish_research_attempt(
                 connection, task.task_id, lease_token=task.lease_token,
                 result_markdown=result, error_code=error_code, retryable=retryable,
+                search_trace_json=search_trace_json,
             )
             if claimed.role_id == "researcher"
             else None
@@ -271,6 +274,7 @@ def _persist_command_outcome(
         if not finish_task_lease(
             connection, task.task_id, lease_token=task.lease_token, task_kind=task.routing_mode,
             result_markdown=result, error_code=error_code,
+            search_trace_json=search_trace_json,
         ):
             raise TaskLeaseLostError("명령의 실행 임대를 잃어 결과를 저장하지 못했습니다.")
         if task.parent_task_id is not None:
@@ -301,6 +305,7 @@ def execute_claimed_command_task(
     result = None
     error_code = None
     retryable = False
+    search_trace_json = None
     try:
         if task.routing_mode == "orchestrated":
             plan = claimed.model_runner.run(lambda selected: _generate_plan(
@@ -320,6 +325,7 @@ def execute_claimed_command_task(
                 context_text=task.instruction,
                 prerequisites=claimed.prerequisites,
             )
+            search_trace_json = serialize_search_trace(search_outcome.trace)
             messages = _build_direct_command_messages(
                 role,
                 task.instruction,
@@ -365,6 +371,7 @@ def execute_claimed_command_task(
         result=result,
         error_code=error_code,
         retryable=retryable,
+        search_trace_json=search_trace_json,
     )
     if plan is not None and status == "waiting_children":
         log_event(

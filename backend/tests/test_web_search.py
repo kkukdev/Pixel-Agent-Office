@@ -20,7 +20,7 @@ import httpx2
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 
 BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -31,6 +31,7 @@ from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
 from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.integrations import provider_secrets, web_search  # noqa: E402
 from app.integrations.github_pull_requests import PullRequestDiff  # noqa: E402
+from app.integrations.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
 from app.projects.projects_router import get_reviewable_repositories  # noqa: E402
 from app.projects.repository_settings import AllowedRepository  # noqa: E402
@@ -963,6 +964,19 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
         events = [record["event"] for record in self.handler.records]
         self.assertIn("web_search_completed", events)
 
+        detail_resp = self.client.get(f"/api/tasks/{task_id}")
+        self.assertEqual(detail_resp.status_code, 200)
+        trace = detail_resp.json()["search_trace"]
+        self.assertIsNotNone(trace)
+        self.assertEqual(trace["effective_mode"], "on")
+        self.assertEqual(trace["status"], "searched")
+        self.assertEqual(trace["rounds_completed"], 1)
+        self.assertEqual(trace["total_queries"], 2)
+        self.assertEqual(trace["extracted_count"], 1)
+        self.assertEqual(trace["source_count"], 1)
+        self.assertEqual(len(trace["rounds"]), 1)
+        self.assertEqual(trace["rounds"][0]["round_number"], 1)
+
     def test_command_runner_auto_not_needed_off_and_missing_key_safe_fallback(self) -> None:
         """auto 미필요·off 비활성·키 미설정·검색 오류 시 모두 작업이 중단되지 않고 안전 폴백"""
         models = RoleModels(primary=ModelReference(provider="nvidia", model_id="meta/llama-3.3-70b-instruct"))
@@ -1112,6 +1126,13 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
         assert on_row is not None
         self.assertIn("## 참고 출처", on_row["result_markdown"])
         self.assertIn("https://fastapi.tiangolo.com/release-notes/", on_row["result_markdown"])
+        on_detail = self.client.get(f"/api/tasks/{on_task_id}")
+        self.assertEqual(on_detail.status_code, 200)
+        on_trace = on_detail.json()["search_trace"]
+        self.assertIsNotNone(on_trace)
+        self.assertEqual(on_trace["status"], "searched")
+        self.assertEqual(on_trace["extracted_count"], 0)
+        self.assertEqual(on_trace["source_count"], 1)
 
         # 2) web_search_mode="off" 리뷰: 검색 생략 및 정상 완료
         off_task_id = task_repository.create_review_task(5010, 78, permission_mode="B", web_search_mode="off")
@@ -1128,6 +1149,13 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
         off_row = task_repository.get_task(off_task_id)
         assert off_row is not None
         self.assertNotIn("## 참고 출처", off_row["result_markdown"])
+        off_detail = self.client.get(f"/api/tasks/{off_task_id}")
+        self.assertEqual(off_detail.status_code, 200)
+        off_trace = off_detail.json()["search_trace"]
+        self.assertIsNotNone(off_trace)
+        self.assertEqual(off_trace["status"], "disabled")
+        self.assertEqual(off_trace["stop_reason"], "disabled")
+        self.assertEqual(off_trace["rounds_completed"], 0)
 
     def test_select_top_extract_urls_interleaves_queries_and_deduplicates(self) -> None:
         """다중 쿼리 결과에서 순위 교차 순서로 중복 없이 최대 추출 URL 선별"""
@@ -1378,6 +1406,129 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
         assert fallback_result.trace is not None
         self.assertEqual(fallback_result.trace.stop_reason, "sufficient")
         self.assertEqual(fallback_result.trace.rounds_completed, 1)
+
+    def test_search_trace_migration_persistence_and_api_detail(self) -> None:
+        """마이그레이션 0020 왕복, 정기 리서치·실패 작업 추적 저장 및 손상 JSON 안전 복원 검증"""
+        # 1) Alembic 0020 downgrade/upgrade 왕복 검증
+        mig_db = self.temp_path / "migration_0020.db"
+        alembic_config = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
+        alembic_config.set_main_option("sqlalchemy.url", f"sqlite:///{mig_db}")
+        alembic_command.upgrade(alembic_config, "head")
+
+        mig_engine = create_engine(f"sqlite:///{mig_db}", future=True)
+        self.addCleanup(mig_engine.dispose)
+        self.assertIn("search_trace_json", {col["name"] for col in inspect(mig_engine).get_columns("tasks")})
+
+        alembic_command.downgrade(alembic_config, "0019")
+        mig_engine.dispose()
+        self.assertNotIn("search_trace_json", {col["name"] for col in inspect(mig_engine).get_columns("tasks")})
+
+        alembic_command.upgrade(alembic_config, "head")
+        mig_engine.dispose()
+        self.assertIn("search_trace_json", {col["name"] for col in inspect(mig_engine).get_columns("tasks")})
+
+        # 2) 정기 리서치 작업의 재시도(waiting_retry) 및 최종 완료 시 search_trace 저장·API 조회 검증
+        models = RoleModels(primary=ModelReference(provider="nvidia", model_id="meta/llama-3.3-70b-instruct"))
+        now = datetime.now(UTC) + timedelta(minutes=2)
+        local_time = (now + timedelta(hours=9)).strftime("%H:%M")
+        schedule = research_schedule_repository.create_research_schedule(
+            ResearchScheduleRequest(
+                instruction="주간 LLM 보안 브리핑",
+                time_mode="start_at",
+                local_time=local_time,
+                utc_offset_minutes=540,
+                web_search_mode="on",
+            )
+        )
+        self.assertEqual(research_scheduler.enqueue_due_research_runs(now=now + timedelta(seconds=30)), 1)
+        runs = research_schedule_repository.list_research_schedule_runs(str(schedule.schedule_id), 10, 0)
+        assert runs is not None and len(runs) == 1
+        research_task_id = str(runs[0].task_id)
+
+        fake_search_resp = WebSearchResponse(
+            provider="tavily",
+            query="LLM security advisories 2026",
+            results=(
+                SearchResult(
+                    title="OWASP LLM Top 10",
+                    url="https://owasp.org/llm-top-10/",
+                    snippet="Latest LLM security guidance",
+                ),
+            ),
+        )
+        # 1차 시도: 웹 검색 완료 후 최종 LLM에서 일시 오류 -> waiting_retry 상태에서도 search_trace 보존
+        with (
+            patch.object(command_runner, "resolve_role_models", return_value=models),
+            patch.object(command_runner, "enqueue_due_research_runs", return_value=0),
+            patch.object(
+                web_search_pipeline,
+                "complete_model_text",
+                return_value='{"should_search": true, "queries": ["LLM security advisories 2026"]}',
+            ),
+            patch.object(web_search_pipeline, "search_web", return_value=fake_search_resp),
+            patch.object(web_search_pipeline, "extract_web_contents", return_value={}),
+            patch.object(
+                command_runner,
+                "complete_model_text",
+                side_effect=LLMProviderError("timeout", "시간 초과", retryable=True),
+            ),
+        ):
+            retry_outcome = command_runner.run_next_command_task(role_id="researcher")
+
+        self.assertEqual(retry_outcome, (research_task_id, "waiting_retry"))
+        retry_detail = self.client.get(f"/api/tasks/{research_task_id}")
+        self.assertEqual(retry_detail.status_code, 200)
+        retry_trace = retry_detail.json()["search_trace"]
+        self.assertIsNotNone(retry_trace)
+        self.assertEqual(retry_trace["status"], "searched")
+        self.assertEqual(retry_trace["source_count"], 1)
+
+        # 재시도 시각을 과거로 당겨 2차 시도 실행 -> 최종 완료 및 최신 search_trace 갱신
+        with self.engine.begin() as connection:
+            connection.execute(
+                text("UPDATE research_schedule_runs SET next_retry_at = 0 WHERE task_id = :task_id"),
+                {"task_id": research_task_id},
+            )
+        with (
+            patch.object(command_runner, "resolve_role_models", return_value=models),
+            patch.object(command_runner, "enqueue_due_research_runs", return_value=0),
+            patch.object(
+                web_search_pipeline,
+                "complete_model_text",
+                return_value='{"should_search": true, "queries": ["LLM security advisories 2026"]}',
+            ),
+            patch.object(web_search_pipeline, "search_web", return_value=fake_search_resp),
+            patch.object(
+                web_search_pipeline,
+                "extract_web_contents",
+                return_value={
+                    "https://owasp.org/llm-top-10/": ExtractedContent(
+                        url="https://owasp.org/llm-top-10/",
+                        content="OWASP LLM 보안 권고 본문",
+                    )
+                },
+            ),
+            patch.object(command_runner, "complete_model_text", return_value="보안 브리핑 최종 완료"),
+        ):
+            completed_outcome = command_runner.run_next_command_task(role_id="researcher")
+
+        self.assertEqual(completed_outcome, (research_task_id, "completed"))
+        completed_detail = self.client.get(f"/api/tasks/{research_task_id}")
+        self.assertEqual(completed_detail.status_code, 200)
+        completed_trace = completed_detail.json()["search_trace"]
+        self.assertIsNotNone(completed_trace)
+        self.assertEqual(completed_trace["extracted_count"], 1)
+        self.assertEqual(completed_trace["source_count"], 1)
+
+        # 3) DB에 손상된 search_trace_json이 저장돼 있어도 상세 API가 500 대신 None으로 안전 응답
+        with self.engine.begin() as connection:
+            connection.execute(
+                text("UPDATE tasks SET search_trace_json = :raw WHERE task_id = :task_id"),
+                {"raw": "{invalid-json", "task_id": research_task_id},
+            )
+        corrupt_detail = self.client.get(f"/api/tasks/{research_task_id}")
+        self.assertEqual(corrupt_detail.status_code, 200)
+        self.assertIsNone(corrupt_detail.json()["search_trace"])
 
 
 if __name__ == "__main__":
