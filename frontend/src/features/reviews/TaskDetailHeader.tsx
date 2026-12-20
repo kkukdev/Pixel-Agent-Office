@@ -8,7 +8,12 @@ import {
 } from '../tasks/taskStatusLabels'
 import { extractResultSources } from '../tasks/resultSources'
 import { formatWebSearchModeLabel } from '../tasks/webSearchMode'
-import { resolveTaskHeading, type ReviewTask } from './reviewTaskValidation'
+import {
+    formatSearchStopReasonLabel,
+    formatSearchTraceSummary,
+    resolveTaskHeading,
+    type ReviewTask,
+} from './reviewTaskValidation'
 
 
 const PERMISSION_MODE_META: Record<string, { label: string; tone: 'neutral' | 'brand' | 'warning' }> = {
@@ -83,6 +88,13 @@ export function TaskDetailHeader({
         ? (task.command.routing_mode === 'orchestrated' ? 'PM 자동 계획' : '직접 역할 명령')
         : null
     const sourceCount = task.result_markdown ? extractResultSources(task.result_markdown).sources.length : 0
+    const searchTrace = task.search_trace ?? null
+    const searchTraceSummary = searchTrace ? formatSearchTraceSummary(searchTrace) : null
+    const searchTraceTone = searchTrace?.status === 'searched'
+        ? 'creative'
+        : searchTrace?.status === 'failed'
+            ? 'warning'
+            : 'neutral'
     const webSearchBadgeTone = task.web_search_mode === 'on'
         ? 'creative'
         : task.web_search_mode === 'auto'
@@ -138,7 +150,15 @@ export function TaskDetailHeader({
                         <Badge tone={webSearchBadgeTone}>
                             {formatWebSearchModeLabel(task.web_search_mode)}
                         </Badge>
-                        {sourceCount > 0 && (
+                        {searchTraceSummary ? (
+                            <Badge
+                                tone={searchTraceTone}
+                                mono
+                                title={searchTrace ? formatSearchStopReasonLabel(searchTrace.stop_reason) : undefined}
+                            >
+                                {searchTraceSummary}
+                            </Badge>
+                        ) : sourceCount > 0 && (
                             <Badge tone="creative" mono>출처 {sourceCount}건</Badge>
                         )}
                     </dd>

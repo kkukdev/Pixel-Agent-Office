@@ -233,7 +233,10 @@ export function ReviewTaskDetail({
                     )}
 
                     {task.result_markdown && (
-                        <TaskResultViewer markdown={task.result_markdown} />
+                        <TaskResultViewer
+                            markdown={task.result_markdown}
+                            searchTrace={task.search_trace}
+                        />
                     )}
                 </>
             )}

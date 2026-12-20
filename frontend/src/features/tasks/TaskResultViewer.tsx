@@ -3,6 +3,11 @@ import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
 import { AlertBanner, Badge, Button, Tabs, type TabOption } from '../../shared/ui'
+import {
+    formatSearchStopReasonLabel,
+    formatSearchTraceSummary,
+    type TaskSearchTrace,
+} from '../reviews/reviewTaskValidation'
 import { extractResultSources } from './resultSources'
 import './TaskResultViewer.css'
 
@@ -82,10 +87,16 @@ const markdownComponents: Components = {
 /**
  * 작업 결과 마크다운을 안전한 읽기 모드·원문 보기 전환과 클립보드 복사로 제공하는 뷰어
  *
- * @param props 표시할 결과 마크다운 원문 문자열
+ * @param props 표시할 결과 마크다운 원문 문자열과 선택적 웹 검색 조사 과정 요약
  * @returns 작업 결과 뷰어 섹션 JSX 요소
  */
-export function TaskResultViewer({ markdown }: { markdown: string }) {
+export function TaskResultViewer({
+    markdown,
+    searchTrace,
+}: {
+    markdown: string
+    searchTrace?: TaskSearchTrace | null
+}) {
     const [viewMode, setViewMode] = useState<ViewMode>('rendered')
     const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle')
     const resetTimerRef = useRef<number | undefined>(undefined)
@@ -108,13 +119,17 @@ export function TaskResultViewer({ markdown }: { markdown: string }) {
     }
 
     const { bodyMarkdown, sources } = extractResultSources(markdown)
+    const traceSummary = searchTrace ? formatSearchTraceSummary(searchTrace) : null
+    const showTraceBar = Boolean(searchTrace && searchTrace.status === 'searched' && searchTrace.rounds.length > 0)
 
     return (
         <section className="task-result-viewer" aria-labelledby="task-result-heading">
             <header className="task-result-header">
                 <div className="task-result-title-group">
                     <h3 id="task-result-heading" className="task-result-title">작업 결과</h3>
-                    {sources.length > 0 && (
+                    {traceSummary && searchTrace?.status === 'searched' ? (
+                        <Badge tone="creative" mono>{traceSummary}</Badge>
+                    ) : sources.length > 0 && (
                         <Badge tone="creative" mono>웹 검색 출처 {sources.length}건</Badge>
                     )}
                 </div>
@@ -135,6 +150,22 @@ export function TaskResultViewer({ markdown }: { markdown: string }) {
                     </Button>
                 </div>
             </header>
+
+            {showTraceBar && searchTrace && (
+                <div className="task-result-trace-bar" aria-label="웹 검색 조사 과정 요약">
+                    <span className="task-result-trace-heading">
+                        조사 과정 · {formatSearchStopReasonLabel(searchTrace.stop_reason)}
+                    </span>
+                    <ul className="task-result-trace-rounds">
+                        {searchTrace.rounds.map((round) => (
+                            <li key={round.round_number} className="task-result-trace-round">
+                                {round.round_number}회전: 쿼리 {round.query_count}건
+                                {round.extracted_count > 0 ? ` · 본문 ${round.extracted_count}건` : ''}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
 
             <div className="task-result-body">
                 {viewMode === 'rendered' ? (
