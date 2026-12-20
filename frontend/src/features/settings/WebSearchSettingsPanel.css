@@ -13,17 +13,49 @@
     background: var(--bg-surface-recessed);
 }
 
+.web-search-policy-section {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+}
+
+.web-search-section-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.web-search-section-heading {
+    display: grid;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.web-search-section-title {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+    font-weight: 700;
+}
+
 .web-search-policy-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
-    gap: var(--space-3);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-4);
     align-items: start;
 }
 
 .web-search-roles-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
-    gap: var(--space-2);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2) var(--space-3);
 }
 
 .web-search-role-row {
@@ -43,4 +75,18 @@
     color: var(--text-muted);
     font-size: var(--text-xs);
     line-height: 1.45;
+}
+
+@media (max-width: 960px) {
+    .web-search-policy-grid,
+    .web-search-roles-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 640px) {
+    .web-search-policy-grid,
+    .web-search-roles-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
