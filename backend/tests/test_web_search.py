@@ -1156,6 +1156,229 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
             ["https://example.com/a1", "https://example.com/b1", "https://example.com/a2"],
         )
 
+    def test_multi_round_pipeline_sufficient_followup_dedup_and_retry_recovery(self) -> None:
+        """다회전 파이프라인 1회전 충분 종료, 2회전 보강·중복 필터링, JSON 파싱 1회 재시도 복구 검증"""
+        task_repository.create_command_task(
+            role_id="researcher",
+            routing_mode="direct",
+            instruction="Python 3.14 t-string 상세 정리",
+            target_repo_id=None,
+        )
+        claimed = command_runner.claim_next_command_execution(role_id="researcher")
+        assert claimed is not None
+
+        # 1) 1회전 JSON 파싱 실패 후 1회 재시도로 복구 -> 1회전 충분 종료
+        plan_responses_iter = iter([
+            "죄송합니다, JSON이 아닙니다",
+            '{"should_search": true, "queries": ["Python 3.14 PEP 750"]}',
+            '{"sufficient": true, "queries": []}',
+        ])
+        fake_resp_1 = WebSearchResponse(
+            provider="tavily",
+            query="Python 3.14 PEP 750",
+            results=(
+                SearchResult(
+                    title="PEP 750",
+                    url="https://peps.python.org/pep-0750/",
+                    snippet="Template strings",
+                ),
+            ),
+        )
+        with (
+            patch.object(web_search_pipeline, "complete_model_text", side_effect=lambda *a, **k: next(plan_responses_iter)),
+            patch.object(web_search_pipeline, "search_web", return_value=fake_resp_1),
+            patch.object(
+                web_search_pipeline,
+                "extract_web_contents",
+                return_value={
+                    "https://peps.python.org/pep-0750/": ExtractedContent(
+                        url="https://peps.python.org/pep-0750/",
+                        content="PEP 750 정식 본문",
+                    )
+                },
+            ),
+        ):
+            result_1 = web_search_pipeline.run_web_search_pipeline(
+                task_id=claimed.task.task_id,
+                lease_token=claimed.task.lease_token,
+                role_id="researcher",
+                role_label="Researcher",
+                permission_mode="B",
+                requested_mode="on",
+                model_runner=claimed.model_runner,
+                context_kind="command",
+                context_text="Python 3.14 t-string 상세 정리",
+                settings=SearchSettings(max_rounds=2, max_total_queries=6),
+            )
+
+        self.assertEqual(result_1.status, "searched")
+        assert result_1.trace is not None
+        self.assertEqual(result_1.trace.rounds_completed, 1)
+        self.assertEqual(result_1.trace.stop_reason, "sufficient")
+        self.assertEqual(result_1.trace.extracted_count, 1)
+        self.assertEqual(result_1.trace.source_count, 1)
+        self.assertTrue(any(r.get("event") == "web_search_plan_retry" for r in self.handler.records))
+
+        # 2) 2회전 추가 보강 + 중복 쿼리/중복 URL 추출 방지 검증
+        round2_llm = iter([
+            '{"should_search": true, "queries": ["Python 3.14 PEP 750"]}',
+            '{"sufficient": false, "queries": ["  python 3.14   pep 750 ", "Python 3.14 t-string examples"]}',
+        ])
+        executed_queries: list[str] = []
+        extracted_url_batches: list[list[str]] = []
+
+        def fake_multi_search(query: str, **_kwargs) -> WebSearchResponse:
+            executed_queries.append(query)
+            if "examples" in query:
+                return WebSearchResponse(
+                    provider="tavily",
+                    query=query,
+                    results=(
+                        SearchResult(title="PEP 750 Dup", url="https://peps.python.org/pep-0750/", snippet="dup"),
+                        SearchResult(title="T-String Guide", url="https://docs.python.org/t-strings/", snippet="guide"),
+                    ),
+                )
+            return fake_resp_1
+
+        def fake_multi_extract(urls, **_kwargs) -> dict[str, ExtractedContent]:
+            batch = list(urls)
+            extracted_url_batches.append(batch)
+            return {
+                url: ExtractedContent(url=url, content=f"본문 {url}")
+                for url in batch
+            }
+
+        with (
+            patch.object(web_search_pipeline, "complete_model_text", side_effect=lambda *a, **k: next(round2_llm)),
+            patch.object(web_search_pipeline, "search_web", side_effect=fake_multi_search),
+            patch.object(web_search_pipeline, "extract_web_contents", side_effect=fake_multi_extract),
+        ):
+            result_2 = web_search_pipeline.run_web_search_pipeline(
+                task_id=claimed.task.task_id,
+                lease_token=claimed.task.lease_token,
+                role_id="researcher",
+                role_label="Researcher",
+                permission_mode="B",
+                requested_mode="on",
+                model_runner=claimed.model_runner,
+                context_kind="command",
+                context_text="Python 3.14 t-string 상세 정리",
+                settings=SearchSettings(max_rounds=2, max_total_queries=6, extract_max_urls=3),
+            )
+
+        self.assertEqual(executed_queries, ["Python 3.14 PEP 750", "Python 3.14 t-string examples"])
+        self.assertEqual(
+            extracted_url_batches,
+            [["https://peps.python.org/pep-0750/"], ["https://docs.python.org/t-strings/"]],
+        )
+        assert result_2.trace is not None
+        self.assertEqual(result_2.trace.rounds_completed, 2)
+        self.assertEqual(result_2.trace.total_queries, 2)
+        self.assertEqual(result_2.trace.extracted_count, 2)
+        self.assertEqual(result_2.trace.source_count, 2)
+        self.assertEqual(result_2.trace.stop_reason, "max_rounds")
+        self.assertEqual(result_2.trace.rounds[0].sufficient, False)
+
+    def test_multi_round_pipeline_respects_query_time_budgets_and_eval_parse_fallback(self) -> None:
+        """총 쿼리 예산·시간 예산 도달 시 즉시 종료 및 충분성 평가 파싱 실패 시 안전 폴백 확인"""
+        task_repository.create_command_task(
+            role_id="researcher",
+            routing_mode="direct",
+            instruction="예산 상한 테스트",
+            target_repo_id=None,
+        )
+        claimed = command_runner.claim_next_command_execution(role_id="researcher")
+        assert claimed is not None
+
+        fake_resp = WebSearchResponse(
+            provider="tavily",
+            query="q",
+            results=(SearchResult(title="Doc", url="https://example.com/doc", snippet="snippet"),),
+        )
+
+        # 1) 총 쿼리 예산(2건) 도달 시 평가 LLM 호출 없이 즉시 query_budget 종료
+        with (
+            patch.object(
+                web_search_pipeline,
+                "complete_model_text",
+                return_value='{"should_search": true, "queries": ["q1", "q2", "q3"]}',
+            ) as mocked_llm,
+            patch.object(web_search_pipeline, "search_web", return_value=fake_resp) as mocked_search,
+            patch.object(web_search_pipeline, "extract_web_contents", return_value={}),
+        ):
+            budget_result = web_search_pipeline.run_web_search_pipeline(
+                task_id=claimed.task.task_id,
+                lease_token=claimed.task.lease_token,
+                role_id="researcher",
+                role_label="Researcher",
+                permission_mode="B",
+                requested_mode="on",
+                model_runner=claimed.model_runner,
+                context_kind="command",
+                context_text="예산 상한 테스트",
+                settings=SearchSettings(max_rounds=2, max_total_queries=2),
+            )
+        self.assertEqual(mocked_llm.call_count, 1)
+        self.assertEqual(mocked_search.call_count, 2)
+        assert budget_result.trace is not None
+        self.assertEqual(budget_result.trace.stop_reason, "query_budget")
+
+        # 2) 시간 예산 초과 시 2회전 진입 없이 time_budget 종료
+        fake_clock = iter([100.0, 130.0, 131.0])
+        with (
+            patch.object(web_search_pipeline, "monotonic", side_effect=lambda: next(fake_clock, 200.0)),
+            patch.object(
+                web_search_pipeline,
+                "complete_model_text",
+                return_value='{"should_search": true, "queries": ["q1"]}',
+            ),
+            patch.object(web_search_pipeline, "search_web", return_value=fake_resp),
+            patch.object(web_search_pipeline, "extract_web_contents", return_value={}),
+        ):
+            time_result = web_search_pipeline.run_web_search_pipeline(
+                task_id=claimed.task.task_id,
+                lease_token=claimed.task.lease_token,
+                role_id="researcher",
+                role_label="Researcher",
+                permission_mode="B",
+                requested_mode="on",
+                model_runner=claimed.model_runner,
+                context_kind="command",
+                context_text="시간 예산 테스트",
+                settings=SearchSettings(max_rounds=2, max_total_queries=6, max_pipeline_seconds=20),
+            )
+        assert time_result.trace is not None
+        self.assertEqual(time_result.trace.stop_reason, "time_budget")
+        self.assertEqual(time_result.trace.rounds_completed, 1)
+
+        # 3) 충분성 평가 JSON 파싱이 재시도까지 실패해도 수집된 결과로 sufficient 폴백
+        eval_fail_llm = iter([
+            '{"should_search": true, "queries": ["q1"]}',
+            "invalid json 1",
+            "invalid json 2",
+        ])
+        with (
+            patch.object(web_search_pipeline, "complete_model_text", side_effect=lambda *a, **k: next(eval_fail_llm)),
+            patch.object(web_search_pipeline, "search_web", return_value=fake_resp),
+            patch.object(web_search_pipeline, "extract_web_contents", return_value={}),
+        ):
+            fallback_result = web_search_pipeline.run_web_search_pipeline(
+                task_id=claimed.task.task_id,
+                lease_token=claimed.task.lease_token,
+                role_id="researcher",
+                role_label="Researcher",
+                permission_mode="B",
+                requested_mode="on",
+                model_runner=claimed.model_runner,
+                context_kind="command",
+                context_text="평가 파싱 폴백 테스트",
+                settings=SearchSettings(max_rounds=2, max_total_queries=6),
+            )
+        self.assertEqual(fallback_result.status, "searched")
+        assert fallback_result.trace is not None
+        self.assertEqual(fallback_result.trace.stop_reason, "sufficient")
+        self.assertEqual(fallback_result.trace.rounds_completed, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
