@@ -112,23 +112,70 @@ class SearchSettingsTests(unittest.TestCase):
             self.assertEqual(loaded.provider_order, ("tavily", "brave"))
             self.assertEqual(loaded.max_results, 5)
             self.assertEqual(loaded.timeout_seconds, 10)
+            self.assertTrue(loaded.extract_enabled)
+            self.assertEqual(loaded.extract_max_urls, 3)
+            self.assertEqual(loaded.extract_max_chars_per_url, 3000)
+            self.assertEqual(loaded.extract_total_max_chars, 10000)
             self.assertEqual(loaded.mode_for_role("researcher"), "on")
             self.assertEqual(loaded.mode_for_role("developer"), "auto")
             self.assertEqual(loaded.mode_for_role("pm"), "off")
 
     def test_save_and_reload_round_trip(self) -> None:
-        """변경한 공급자 순서와 역할별 기본 검색 모드를 원자 저장 후 동일하게 복원"""
+        """변경한 공급자 순서·본문 추출 정책·역할별 기본 검색 모드를 원자 저장 후 동일하게 복원"""
         with tempfile.TemporaryDirectory() as temp_dir:
             config_path = pathlib.Path(temp_dir) / "search.yaml"
             settings = SearchSettings(
                 provider_order=("brave", "tavily"),
                 max_results=8,
                 timeout_seconds=15,
+                extract_enabled=False,
+                extract_max_urls=5,
+                extract_max_chars_per_url=4000,
+                extract_total_max_chars=12000,
                 role_defaults={"researcher": "on", "developer": "off", "pm": "auto"},
             )
             save_search_settings(settings, config_path)
             reloaded = load_search_settings(config_path)
             self.assertEqual(reloaded, settings)
+
+    def test_load_legacy_yaml_without_extract_fields_uses_defaults(self) -> None:
+        """본문 추출 필드가 없는 기존 search.yaml도 기본 추출 정책으로 하위 호환 로드"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            legacy_path = pathlib.Path(temp_dir) / "search.yaml"
+            legacy_path.write_text(
+                "provider_order:\n  - tavily\nmax_results: 4\ntimeout_seconds: 12\n",
+                encoding="utf-8",
+            )
+            loaded = load_search_settings(legacy_path)
+            self.assertEqual(loaded.provider_order, ("tavily",))
+            self.assertEqual(loaded.max_results, 4)
+            self.assertEqual(loaded.timeout_seconds, 12)
+            self.assertTrue(loaded.extract_enabled)
+            self.assertEqual(loaded.extract_max_urls, 3)
+            self.assertEqual(loaded.extract_max_chars_per_url, 3000)
+            self.assertEqual(loaded.extract_total_max_chars, 10000)
+
+    def test_rejects_invalid_extract_bounds_and_budget_mismatch(self) -> None:
+        """본문 추출 범위 위반 및 총량 예산 < URL당 상한 교차 위반 거부"""
+        with self.assertRaises(ValueError):
+            SearchSettings(extract_max_urls=0)
+        with self.assertRaises(ValueError):
+            SearchSettings(extract_max_urls=6)
+        with self.assertRaises(ValueError):
+            SearchSettings(extract_max_chars_per_url=400)
+        with self.assertRaises(ValueError):
+            SearchSettings(extract_total_max_chars=25000)
+        with self.assertRaises(ValueError):
+            SearchSettings(extract_max_chars_per_url=5000, extract_total_max_chars=4000)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            bad_budget_path = pathlib.Path(temp_dir) / "search.yaml"
+            bad_budget_path.write_text(
+                "extract_max_chars_per_url: 6000\nextract_total_max_chars: 3000\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(SearchSettingsError):
+                load_search_settings(bad_budget_path)
 
     def test_rejects_duplicate_providers_and_invalid_yaml(self) -> None:
         """중복 공급자 순서와 스키마 위반 설정 파일 거부"""

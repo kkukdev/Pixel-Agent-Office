@@ -10,6 +10,16 @@ max_results: 5
 # 검색 API 요청 제한 시간(초, 3~30)
 timeout_seconds: 10
 
+# 상위 검색 결과 본문 추출(Tavily /extract) 정책
+# extract_enabled: 본문 추출 사용 여부 (기본값 true)
+# extract_max_urls: 작업당 본문을 추출할 최대 고유 URL 수 (1~5)
+# extract_max_chars_per_url: URL 1건당 본문 최대 문자 수 (500~8000)
+# extract_total_max_chars: 전체 본문 추출 합산 최대 문자 수 (2000~24000, URL당 상한 이상)
+extract_enabled: true
+extract_max_urls: 3
+extract_max_chars_per_url: 3000
+extract_total_max_chars: 10000
+
 # 역할별 기본 웹 검색 모드 (on: 항상 검색, auto: 필요 시 자동 검색, off: 사용 안 함)
 role_defaults:
   researcher: on
