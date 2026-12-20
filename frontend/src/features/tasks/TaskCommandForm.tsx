@@ -111,7 +111,7 @@ export function TaskCommandForm({
         ? 'PM에게 맡길 복합 목표를 입력해 주세요… (Ctrl+Enter로 전송)'
         : roleId
             ? `@${roleId}에게 지시할 작업을 입력해 주세요… (Ctrl+Enter로 전송)`
-            : '먼저 오피스나 좌석 목록에서 담당 에이전트를 선택해 주세요.'
+            : '먼저 오피스나 역할 목록에서 담당 역할을 선택해 주세요.'
 
     return (
         <form

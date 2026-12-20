@@ -28,6 +28,50 @@ interface TaskDispatchPanelProps {
 }
 
 
+interface RoleDispatchOption {
+    roleId: string
+    roleLabel: string
+    totalSeats: number
+    runningSeats: number
+    representativeSeatId: string
+}
+
+
+/**
+ * 15개 개별 좌석 목록을 명령 대상 역할 단위로 묶고 대표 좌석(유휴 좌석 우선)을 계산
+ *
+ * @param seatOptions 오피스 전체 좌석 옵션 목록
+ * @returns 중복 없는 역할별 선택 옵션 목록
+ */
+function buildRoleDispatchOptions(seatOptions: OfficeSeatOption[]): RoleDispatchOption[] {
+    const groups = new Map<string, RoleDispatchOption>()
+    for (const seat of seatOptions) {
+        if (!seat.roleId) continue
+        const existing = groups.get(seat.roleId)
+        if (!existing) {
+            groups.set(seat.roleId, {
+                roleId: seat.roleId,
+                roleLabel: seat.roleLabel ?? seat.roleId,
+                totalSeats: 1,
+                runningSeats: seat.isRunning ? 1 : 0,
+                representativeSeatId: seat.id,
+            })
+            continue
+        }
+        existing.totalSeats += 1
+        if (seat.isRunning) {
+            existing.runningSeats += 1
+        }
+        // 기존 대표 좌석이 실행 중이고 새 좌석이 대기 중이면 유휴 좌석으로 대표 교체
+        const currentRep = seatOptions.find((candidate) => candidate.id === existing.representativeSeatId)
+        if (currentRep?.isRunning && !seat.isRunning) {
+            existing.representativeSeatId = seat.id
+        }
+    }
+    return Array.from(groups.values())
+}
+
+
 /**
  * 에이전트 명령 지시 탭과 GitHub PR 수동 리뷰 요청 탭을 전환하는 우측 작업 지시 도크 패널
  *
@@ -45,6 +89,11 @@ export function TaskDispatchPanel({
     headingRef,
     onJumpToTaskList,
 }: TaskDispatchPanelProps) {
+    const activeSeat = selectedSeat ?? seatOptions.find((seat) => seat.id === selectedSeatId)
+    const roleOptions = buildRoleDispatchOptions(seatOptions)
+    const selectedRoleId = activeSeat?.roleId ?? ''
+    const selectedRoleOption = roleOptions.find((option) => option.roleId === selectedRoleId)
+
     return (
         <Panel
             title="작업 지시"
@@ -73,25 +122,43 @@ export function TaskDispatchPanel({
 
                 {activeTab === 'command' ? (
                     <div id="dispatch-pane-command" className="task-dispatch-pane" role="tabpanel">
-                        <SelectedAgentCard selectedSeat={selectedSeat} />
+                        <SelectedAgentCard
+                            selectedSeat={activeSeat}
+                            roleStats={selectedRoleOption ? {
+                                totalSeats: selectedRoleOption.totalSeats,
+                                runningSeats: selectedRoleOption.runningSeats,
+                            } : undefined}
+                        />
 
                         <div className="workspace-seat-field">
-                            <label htmlFor="office-seat">좌석 선택</label>
+                            <label htmlFor="office-role">담당 역할</label>
                             <select
-                                id="office-seat"
-                                value={selectedSeatId ?? ''}
-                                disabled={seatOptions.length === 0}
-                                onChange={(event) => onSeatSelect(event.target.value || null)}
+                                id="office-role"
+                                value={selectedRoleId}
+                                disabled={roleOptions.length === 0}
+                                onChange={(event) => {
+                                    const nextRoleId = event.target.value
+                                    if (!nextRoleId) {
+                                        onSeatSelect(null)
+                                        return
+                                    }
+                                    const targetRole = roleOptions.find((option) => option.roleId === nextRoleId)
+                                    onSeatSelect(targetRole?.representativeSeatId ?? null)
+                                }}
                             >
-                                <option value="">좌석을 선택해 주세요</option>
-                                {seatOptions.map(({ id, label }) => (
-                                    <option key={id} value={id}>{label}</option>
+                                <option value="">역할을 선택해 주세요</option>
+                                {roleOptions.map(({ roleId, roleLabel, totalSeats, runningSeats }) => (
+                                    <option key={roleId} value={roleId}>
+                                        {runningSeats > 0
+                                            ? `${roleLabel} (${runningSeats}/${totalSeats} 실행 중)`
+                                            : `${roleLabel} (${totalSeats}석)`}
+                                    </option>
                                 ))}
                             </select>
                         </div>
 
                         <TaskCommandForm
-                            selectedSeat={selectedSeat}
+                            selectedSeat={activeSeat}
                             onCommandRegistered={onTaskRegistered}
                         />
                     </div>

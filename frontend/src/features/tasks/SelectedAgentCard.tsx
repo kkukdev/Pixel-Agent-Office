@@ -5,29 +5,42 @@ import './SelectedAgentCard.css'
 
 
 /**
- * 작업 지시 패널 상단에 선택된 좌석의 픽셀 아바타·역할·실행 상태·라우팅 방식을 요약하는 카드
+ * 작업 지시 패널 상단에 선택된 역할의 픽셀 아바타·가용 좌석·실행 상태·라우팅 방식을 요약하는 카드
  *
- * @param props 현재 선택된 좌석 옵션(미선택 시 안내 카드 표시)
+ * @param props 현재 선택된 대표 좌석 옵션 및 역할 전체 좌석 통계
  * @returns 선택 에이전트 요약 카드 JSX 요소
  */
 export function SelectedAgentCard({
     selectedSeat,
+    roleStats,
 }: {
     selectedSeat: OfficeSeatOption | undefined
+    roleStats?: {
+        totalSeats: number
+        runningSeats: number
+    }
 }) {
     if (!selectedSeat) {
         return (
             <div className="selected-agent-card selected-agent-card--empty">
                 <span className="selected-agent-empty-icon" aria-hidden="true">?</span>
                 <div className="selected-agent-info">
-                    <span className="selected-agent-empty-title">담당 에이전트를 선택해 주세요</span>
+                    <span className="selected-agent-empty-title">담당 역할을 선택해 주세요</span>
                     <span className="selected-agent-empty-desc">
-                        오피스 캐릭터를 클릭하거나 아래 좌석 목록에서 대상을 고르면 명령을 보낼 수 있습니다.
+                        오피스 캐릭터를 클릭하거나 아래 역할 목록에서 대상을 고르면 명령을 보낼 수 있습니다.
                     </span>
                 </div>
             </div>
         )
     }
+
+    const totalSeats = roleStats?.totalSeats ?? 1
+    const runningSeats = roleStats?.runningSeats ?? (selectedSeat.isRunning ? 1 : 0)
+    const idleSeats = Math.max(totalSeats - runningSeats, 0)
+    const isAnyRunning = runningSeats > 0
+    const seatAllocationSummary = totalSeats > 1
+        ? `빈 좌석에 자동 배정 (${totalSeats}석 중 ${idleSeats}석 대기)`
+        : selectedSeat.seatLabel
 
     const routingDescription = selectedSeat.roleId === 'pm'
         ? 'PM 자동 계획 · 목표를 하위 작업으로 분해해 배분'
@@ -39,7 +52,7 @@ export function SelectedAgentCard({
         <div className="selected-agent-card">
             <PixelAvatar
                 appearance={selectedSeat.appearance}
-                label={`${selectedSeat.roleLabel ?? '좌석'} 아바타`}
+                label={`${selectedSeat.roleLabel ?? '역할'} 아바타`}
             />
             <div className="selected-agent-info">
                 <div className="selected-agent-badges">
@@ -47,14 +60,16 @@ export function SelectedAgentCard({
                         {selectedSeat.roleLabel ?? '미배정'}
                     </Badge>
                     <Badge
-                        tone={selectedSeat.isRunning ? 'success' : 'neutral'}
+                        tone={isAnyRunning ? 'success' : 'neutral'}
                         dot
-                        pulse={selectedSeat.isRunning}
+                        pulse={isAnyRunning}
                     >
-                        {selectedSeat.isRunning ? '실행 중' : '대기'}
+                        {isAnyRunning
+                            ? (totalSeats > 1 ? `${runningSeats}/${totalSeats} 실행 중` : '실행 중')
+                            : '대기'}
                     </Badge>
                 </div>
-                <span className="selected-agent-seat">{selectedSeat.seatLabel}</span>
+                <span className="selected-agent-seat">{seatAllocationSummary}</span>
                 <span className="selected-agent-routing">{routingDescription}</span>
             </div>
         </div>
