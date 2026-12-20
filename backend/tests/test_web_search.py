@@ -120,6 +120,9 @@ class SearchSettingsTests(unittest.TestCase):
             self.assertEqual(loaded.extract_max_urls, 3)
             self.assertEqual(loaded.extract_max_chars_per_url, 3000)
             self.assertEqual(loaded.extract_total_max_chars, 10000)
+            self.assertEqual(loaded.max_rounds, 2)
+            self.assertEqual(loaded.max_total_queries, 6)
+            self.assertEqual(loaded.max_pipeline_seconds, 90)
             self.assertEqual(loaded.mode_for_role("researcher"), "on")
             self.assertEqual(loaded.mode_for_role("developer"), "auto")
             self.assertEqual(loaded.mode_for_role("pm"), "off")
@@ -136,6 +139,9 @@ class SearchSettingsTests(unittest.TestCase):
                 extract_max_urls=5,
                 extract_max_chars_per_url=4000,
                 extract_total_max_chars=12000,
+                max_rounds=3,
+                max_total_queries=8,
+                max_pipeline_seconds=120,
                 role_defaults={"researcher": "on", "developer": "off", "pm": "auto"},
             )
             save_search_settings(settings, config_path)
@@ -158,9 +164,12 @@ class SearchSettingsTests(unittest.TestCase):
             self.assertEqual(loaded.extract_max_urls, 3)
             self.assertEqual(loaded.extract_max_chars_per_url, 3000)
             self.assertEqual(loaded.extract_total_max_chars, 10000)
+            self.assertEqual(loaded.max_rounds, 2)
+            self.assertEqual(loaded.max_total_queries, 6)
+            self.assertEqual(loaded.max_pipeline_seconds, 90)
 
     def test_rejects_invalid_extract_bounds_and_budget_mismatch(self) -> None:
-        """본문 추출 범위 위반 및 총량 예산 < URL당 상한 교차 위반 거부"""
+        """본문 추출·다회전 재검색 범위 위반 및 예산 교차 위반 거부"""
         with self.assertRaises(ValueError):
             SearchSettings(extract_max_urls=0)
         with self.assertRaises(ValueError):
@@ -171,6 +180,14 @@ class SearchSettingsTests(unittest.TestCase):
             SearchSettings(extract_total_max_chars=25000)
         with self.assertRaises(ValueError):
             SearchSettings(extract_max_chars_per_url=5000, extract_total_max_chars=4000)
+        with self.assertRaises(ValueError):
+            SearchSettings(max_rounds=0)
+        with self.assertRaises(ValueError):
+            SearchSettings(max_rounds=4)
+        with self.assertRaises(ValueError):
+            SearchSettings(max_rounds=3, max_total_queries=2)
+        with self.assertRaises(ValueError):
+            SearchSettings(max_pipeline_seconds=10)
 
         with tempfile.TemporaryDirectory() as temp_dir:
             bad_budget_path = pathlib.Path(temp_dir) / "search.yaml"
@@ -637,6 +654,20 @@ class SearchSettingsRouterTests(unittest.TestCase):
                 )
                 self.assertEqual(bad_extract_budget.status_code, 422)
 
+                bad_rounds_budget = self.client.put(
+                    "/api/search-settings/policy",
+                    headers={"X-Office-Action": "search-policy-update"},
+                    json={
+                        "provider_order": ["brave", "tavily"],
+                        "max_results": 6,
+                        "timeout_seconds": 12,
+                        "max_rounds": 3,
+                        "max_total_queries": 2,
+                        "role_defaults": {"researcher": "on"},
+                    },
+                )
+                self.assertEqual(bad_rounds_budget.status_code, 422)
+
                 saved_policy = self.client.put(
                     "/api/search-settings/policy",
                     headers={"X-Office-Action": "search-policy-update"},
@@ -648,6 +679,9 @@ class SearchSettingsRouterTests(unittest.TestCase):
                         "extract_max_urls": 5,
                         "extract_max_chars_per_url": 4000,
                         "extract_total_max_chars": 16000,
+                        "max_rounds": 3,
+                        "max_total_queries": 8,
+                        "max_pipeline_seconds": 120,
                         "role_defaults": {"researcher": "on", "developer": "auto", "pm": "off"},
                     },
                 )
@@ -660,6 +694,9 @@ class SearchSettingsRouterTests(unittest.TestCase):
                 self.assertEqual(refreshed["extract_max_urls"], 5)
                 self.assertEqual(refreshed["extract_max_chars_per_url"], 4000)
                 self.assertEqual(refreshed["extract_total_max_chars"], 16000)
+                self.assertEqual(refreshed["max_rounds"], 3)
+                self.assertEqual(refreshed["max_total_queries"], 8)
+                self.assertEqual(refreshed["max_pipeline_seconds"], 120)
                 tavily_view = next(p for p in refreshed["providers"] if p["provider_id"] == "tavily")
                 self.assertTrue(tavily_view["key_configured"])
 

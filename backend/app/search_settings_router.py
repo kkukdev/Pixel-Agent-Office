@@ -24,6 +24,9 @@ from app.search_settings import (
     DEFAULT_EXTRACT_MAX_CHARS_PER_URL,
     DEFAULT_EXTRACT_MAX_URLS,
     DEFAULT_EXTRACT_TOTAL_MAX_CHARS,
+    DEFAULT_SEARCH_MAX_PIPELINE_SECONDS,
+    DEFAULT_SEARCH_MAX_ROUNDS,
+    DEFAULT_SEARCH_MAX_TOTAL_QUERIES,
     SEARCH_PROVIDERS,
     SearchProviderId,
     SearchSettings,
@@ -67,6 +70,9 @@ class SearchSettingsView(BaseModel):
     extract_max_urls: int
     extract_max_chars_per_url: int
     extract_total_max_chars: int
+    max_rounds: int
+    max_total_queries: int
+    max_pipeline_seconds: int
     roles: list[RoleSearchPolicyView]
 
 
@@ -115,6 +121,13 @@ class SearchPolicyUpdate(BaseModel):
         ge=2000,
         le=24000,
     )
+    max_rounds: int = Field(default=DEFAULT_SEARCH_MAX_ROUNDS, ge=1, le=3)
+    max_total_queries: int = Field(default=DEFAULT_SEARCH_MAX_TOTAL_QUERIES, ge=1, le=10)
+    max_pipeline_seconds: int = Field(
+        default=DEFAULT_SEARCH_MAX_PIPELINE_SECONDS,
+        ge=20,
+        le=240,
+    )
     role_defaults: dict[RoleId, WebSearchMode] = Field(default_factory=dict)
 
     @field_validator("provider_order")
@@ -127,9 +140,11 @@ class SearchPolicyUpdate(BaseModel):
 
     @model_validator(mode="after")
     def validate_extract_budget(self) -> "SearchPolicyUpdate":
-        """전체 본문 추출 예산이 단일 URL 최대 길이 이상인지 검증"""
+        """본문 추출 예산 및 다회전 총 쿼리 상한 교차 검증"""
         if self.extract_total_max_chars < self.extract_max_chars_per_url:
             raise ValueError("전체 본문 추출 최대 문자 수는 URL당 최대 문자 수 이상이어야 합니다.")
+        if self.max_total_queries < self.max_rounds:
+            raise ValueError("총 검색 쿼리 상한은 최대 재검색 회전 수 이상이어야 합니다.")
         return self
 
 
@@ -176,6 +191,9 @@ def read_search_settings() -> SearchSettingsView:
         extract_max_urls=settings.extract_max_urls,
         extract_max_chars_per_url=settings.extract_max_chars_per_url,
         extract_total_max_chars=settings.extract_total_max_chars,
+        max_rounds=settings.max_rounds,
+        max_total_queries=settings.max_total_queries,
+        max_pipeline_seconds=settings.max_pipeline_seconds,
         roles=[
             RoleSearchPolicyView(
                 role_id=role.role_id,
@@ -385,6 +403,9 @@ def update_search_policy(
                 extract_max_urls=update.extract_max_urls,
                 extract_max_chars_per_url=update.extract_max_chars_per_url,
                 extract_total_max_chars=update.extract_total_max_chars,
+                max_rounds=update.max_rounds,
+                max_total_queries=update.max_total_queries,
+                max_pipeline_seconds=update.max_pipeline_seconds,
                 role_defaults=update.role_defaults,
             )
         )
