@@ -10,7 +10,7 @@ from sqlalchemy.engine import RowMapping
 from app.core.database import engine
 from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError, sync_pull_request_review
 from app.core.operational_log import log_event, trace_external_request
-from app.projects.repository_settings import AllowedRepository
+from app.modules.projects.repository_settings import AllowedRepository
 from app.tasks.external_execution_repository import (
     ExternalExecution,
     confirm_external_execution,

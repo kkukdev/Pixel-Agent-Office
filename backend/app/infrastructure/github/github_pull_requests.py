@@ -6,7 +6,7 @@ import httpx2
 from pydantic import BaseModel, Field, TypeAdapter
 
 from app.infrastructure.github import github_client
-from app.projects.repository_settings import AllowedRepository
+from app.modules.projects.repository_settings import AllowedRepository
 
 
 class PullRequestSummary(BaseModel):

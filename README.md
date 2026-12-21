@@ -169,7 +169,8 @@ Pixel-Agent-Office/
 │   │   ├── infrastructure/search/  # Tavily·Brave 검색, 결과 정제 및 폴백
 │   │   ├── integrations/  # GitHub 웹훅 수신 및 이전 연동 경로 제공
 │   │   ├── modules/auth/  # GitHub OAuth PKCE·세션 및 Cloudflare Access 인증
-│   │   ├── projects/      # 허용 저장소 설정 및 프로젝트/PR API 라우터
+│   │   ├── modules/projects/  # 허용 저장소 설정과 프로젝트·PR 조회 및 리뷰 접수
+│   │   ├── projects/      # 이전 프로젝트 경로 호환
 │   │   ├── tasks/         # 작업 큐·임대·병렬 워커·PM 계획·정기 리서치·리뷰 게시
 │   │   └── main.py        # FastAPI 진입점 및 수명주기 로거 초기화
 │   ├── migrations/        # Alembic SQLite 스키마 마이그레이션

@@ -10,7 +10,7 @@ from app.integrations.github_webhook import github_webhook_router
 from app.office_router import office_router
 from app.core.operational_log import configure_api_logging, log_event
 from app.operations_router import operations_router
-from app.projects.projects_router import (
+from app.modules.projects.projects_router import (
     ReviewableRepositories,
     get_reviewable_repositories,
     projects_router,

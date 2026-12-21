@@ -11,7 +11,7 @@ import jwt
 from pydantic import BaseModel, Field, TypeAdapter
 
 from app.core.paths import PROJECT_ROOT
-from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
+from app.modules.projects.repository_settings import AllowedRepository, load_allowed_repositories
 
 
 PRIVATE_KEY_PATH = PROJECT_ROOT / "secrets" / "github-app.pem"

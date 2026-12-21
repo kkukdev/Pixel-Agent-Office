@@ -5,7 +5,7 @@ from typing import Literal
 from sqlalchemy import text
 
 from app.core.database import engine
-from app.projects.repository_settings import AllowedRepository
+from app.modules.projects.repository_settings import AllowedRepository
 from app.tasks.task_repository import insert_review_task
 
 

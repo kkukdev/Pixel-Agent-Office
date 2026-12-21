@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ruamel.yaml.error import YAMLError
 
 from app.core.operational_log import log_event
-from app.projects.repository_settings import load_allowed_repositories
+from app.modules.projects.repository_settings import load_allowed_repositories
 from app.tasks.github_webhook_repository import record_pull_request_delivery
 
 

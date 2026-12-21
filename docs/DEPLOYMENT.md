@@ -53,6 +53,8 @@ chmod 600 .env
 - GitHub App의 Redirect URI와 `.env`의 `GITHUB_AUTH_REDIRECT_URI`에 같은 운영 HTTPS 주소를 설정합니다. 예를 들어 운영 호스트가 `office.example.com`이면 주소는 `https://office.example.com/api/auth/github/callback`입니다.
 - `config/repos.yaml`에 오피스에서 사용할 `project_id`, 리뷰할 저장소의 `repo_id`, 해당 GitHub App의 `installation_id`를 입력합니다. GitHub App 개인 키는 `secrets/github-app.pem`에 저장하고 `chmod 600 secrets/github-app.pem`을 적용합니다.
 
+프로젝트 목록은 허용 목록과 로그인 사용자가 접근할 수 있는 App 설치·저장소의 조합을 대조합니다. PR 조회와 리뷰 접수는 해당 저장소로 제한된 설치 토큰의 범위를 확인합니다. 프로젝트 조회·리뷰 접수 라우터와 허용 목록 로더는 [프로젝트 모듈](../backend/app/modules/projects/)에 있습니다.
+
 ### 작업 실행 설정
 
 LLM API 키와 웹 검색 API 키(Tavily·Brave, 선택 사항)는 첫 로그인 후 관리자 설정 화면에서 등록할 수 있습니다. 파일로 미리 준비하려면 [`secrets/providers.env.example`](../secrets/providers.env.example)을 참고해 `secrets/providers.env`를 만들고 `chmod 600 secrets/providers.env`을 적용합니다. 역할별 모델 설정이 없으면 기본 공급자는 NVIDIA입니다.

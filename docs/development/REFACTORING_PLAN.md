@@ -108,6 +108,8 @@ R2-06에서 Tavily·Brave의 HTTP 요청과 응답 변환을 [`providers.py`](..
 
 R2-07에서 GitHub OAuth 라우터·관리자 세션과 Cloudflare Access 설정·검증 모듈을 [`modules/auth/`](../../backend/app/modules/auth/)로 옮겼다. FastAPI 라우터 조립과 세션 검증 호출자는 새 경로를 사용하고, `app.auth.*`는 같은 구현을 참조한다. `/api/auth/github/*`의 경로와 응답, 세션 쿠키 및 CSRF 검증 방식은 기존과 같다.
 
+R2-22에서 프로젝트·PR 조회와 수동 리뷰 접수 라우터 및 허용 저장소 설정 로더를 [`modules/projects/`](../../backend/app/modules/projects/)로 옮겼다. FastAPI 조립, 작업 라우터, GitHub 연동과 리뷰 워커는 새 경로를 사용하며 `app.projects.*`도 같은 구현을 참조한다. `config/repos.yaml`의 위치와 형식, GitHub App 설치 범위 검사 및 `/api/projects` 하위 API 계약은 기존과 같다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

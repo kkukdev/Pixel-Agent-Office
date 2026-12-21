@@ -10,7 +10,7 @@ from app.agent_settings import AgentSettingsError, load_agent_settings
 from app.modules.auth.github_auth import GitHubSession, require_github_session
 from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError
 from app.core.operational_log import log_event
-from app.projects.projects_router import ReviewableRepositories, get_reviewable_repositories
+from app.modules.projects.projects_router import ReviewableRepositories, get_reviewable_repositories
 from app.tasks.change_request_repository import (
     choose_change_follow_up,
     decide_requirement_change,

@@ -35,8 +35,8 @@ from app.infrastructure.search import web_search  # noqa: E402
 from app.infrastructure.github.github_pull_requests import PullRequestDiff  # noqa: E402
 from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
-from app.projects.projects_router import get_reviewable_repositories  # noqa: E402
-from app.projects.repository_settings import AllowedRepository  # noqa: E402
+from app.modules.projects.projects_router import get_reviewable_repositories  # noqa: E402
+from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
@@ -857,7 +857,7 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
         self.assertEqual(cmd_detail.status_code, 200)
         self.assertEqual(cmd_detail.json()["web_search_mode"], "on")
 
-        with patch("app.projects.projects_router.pull_request_exists", return_value=True):
+        with patch("app.modules.projects.projects_router.pull_request_exists", return_value=True):
             rev_resp = self.client.post(
                 "/api/projects/demo-project/reviews",
                 headers={"X-Office-Action": "review-create"},

@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.projects.repository_settings import ReviewPublishMode
+from app.modules.projects.repository_settings import ReviewPublishMode
 from app.search_settings import WebSearchMode
 from app.tasks.change_request_repository import ChangeDecision, ChangeFollowUp
 from app.tasks.task_repository import CommandRoutingMode
