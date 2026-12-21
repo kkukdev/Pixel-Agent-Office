@@ -100,7 +100,7 @@ R2-01 이후 DB 엔진, 루트 경로, 운영 로그의 구현은 `backend/app/c
 
 R2-02에서 LLM 계약, 레지스트리, HTTP 전송, 4개 공급자 어댑터와 공용 키 저장소를 `backend/app/infrastructure/llm/`으로 옮겼다. 기존 `app.integrations`의 해당 모듈은 같은 구현을 가리키는 호환 경로로 남겨 모델 호출과 웹 검색이 동일한 키 저장소를 사용한다.
 
-R2-03에서 GitHub App 인증·PR 조회·리뷰 게시 구현을 `backend/app/infrastructure/github/`로 옮겼다. 기존 모듈 경로와 GitHub App 모듈의 PR 조회·게시 지연 재노출을 유지한다. 웹훅 라우터와 `/api/webhooks/github`는 기존 경로를 사용하며, 어댑터 간 의존성 정리는 R2-04에서 수행한다.
+R2-03에서 GitHub App 인증·PR 조회·리뷰 게시 구현을 `backend/app/infrastructure/github/`로 옮겼다. R2-04부터 PR 조회·게시와 프로젝트 조회는 [`github_client.py`](../../backend/app/infrastructure/github/github_client.py)의 App 인증·설치 토큰·HTTP 클라이언트를 사용한다. `github_app.py`에서 기존 인증 및 PR 심볼을 호환 제공한다. 웹훅 라우터와 `/api/webhooks/github`는 기존 경로를 사용한다.
 
 ## 4. 프론트엔드 목표 구조
 

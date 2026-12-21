@@ -4,7 +4,7 @@ import re
 
 import httpx2
 
-from app.infrastructure.github import github_app
+from app.infrastructure.github import github_client
 
 
 MAX_REVIEW_BODY_BYTES = 60_000
@@ -82,7 +82,7 @@ def sync_pull_request_review(
             기존 리뷰 미발견 시 발생
     """
     marker = f"<!-- pixel-agent-office-review:{execution_id} -->"
-    with github_app._open_project(
+    with github_client._open_project(
         project_id,
         write_pull_requests=report is not None,
         expected_repo_id=repo_id,
@@ -121,10 +121,10 @@ def sync_pull_request_review(
                 json={"body": f"{marker}\n\n{body}", "commit_id": head_sha, "event": "COMMENT"},
             )
             response.raise_for_status()
-            review_id = str(github_app.GitHubResourceId.model_validate(response.json()).id)
+            review_id = str(github_client.GitHubResourceId.model_validate(response.json()).id)
         else:
             # 전송 후 결과 불확실 상태 복구를 위해 현재 App 봇 계정명으로 기존 리뷰 검색
-            response = client.get("/app", headers={"Authorization": f"Bearer {github_app.create_app_jwt()}"})
+            response = client.get("/app", headers={"Authorization": f"Bearer {github_client.create_app_jwt()}"})
             response.raise_for_status()
             bot_login = f"{response.json()['slug']}[bot]"
             review_id = _find_published_review(client, reviews_path, auth_headers, marker, bot_login, head_sha)
@@ -168,7 +168,7 @@ def _find_published_review(
                 and review.get("state") == "COMMENTED" and review.get("commit_id") == head_sha
                 and (review.get("body") or "").startswith(f"{marker}\n\n")
             ):
-                return str(github_app.GitHubResourceId.model_validate(review).id)
+                return str(github_client.GitHubResourceId.model_validate(review).id)
         if "next" not in response.links:
             raise GitHubReviewPublicationError("github_publish_unconfirmed")
         page += 1

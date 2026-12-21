@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import httpx2
 from pydantic import BaseModel, Field, TypeAdapter
 
-from app.infrastructure.github import github_app
+from app.infrastructure.github import github_client
 from app.projects.repository_settings import AllowedRepository
 
 
@@ -64,8 +64,8 @@ def list_open_pull_requests(repository: AllowedRepository) -> list[PullRequestSu
     Returns:
         열린 `PullRequestSummary` 목록
     """
-    with github_app._github_client() as client:
-        repository_path, auth_headers = github_app._get_repository_access(client, repository)
+    with github_client._github_client() as client:
+        repository_path, auth_headers = github_client._get_repository_access(client, repository)
 
         response = client.get(
             f"{repository_path}/pulls",
@@ -93,8 +93,8 @@ def pull_request_exists(
     Returns:
         PR 존재 여부(`404`일 때 `False`)
     """
-    with github_app._github_client() as client:
-        repository_path, auth_headers = github_app._get_repository_access(client, repository)
+    with github_client._github_client() as client:
+        repository_path, auth_headers = github_client._get_repository_access(client, repository)
         response = client.get(
             f"{repository_path}/pulls/{pull_number}",
             headers=auth_headers,
@@ -173,7 +173,7 @@ def read_pull_request_diff(
     if pull_number < 1:
         raise ValueError("PR 번호는 1 이상이어야 합니다.")
 
-    with github_app._open_project(
+    with github_client._open_project(
         project_id,
         read_contents=True,
         expected_repo_id=expected_repo_id,
@@ -232,7 +232,7 @@ def read_pull_request_files(
     if pull_number < 1:
         raise ValueError("PR 번호는 1 이상이어야 합니다.")
 
-    with github_app._open_project(
+    with github_client._open_project(
         project_id,
         expected_repo_id=expected_repo_id,
         expected_installation_id=expected_installation_id,
