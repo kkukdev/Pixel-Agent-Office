@@ -55,6 +55,8 @@ chmod 600 .env
 
 LLM API 키와 웹 검색 API 키(Tavily·Brave, 선택 사항)는 첫 로그인 후 관리자 설정 화면에서 등록할 수 있습니다. 파일로 미리 준비하려면 [`secrets/providers.env.example`](../secrets/providers.env.example)을 참고해 `secrets/providers.env`를 만들고 `chmod 600 secrets/providers.env`을 적용합니다. 역할별 모델 설정이 없으면 기본 공급자는 NVIDIA입니다.
 
+LLM과 웹 검색은 [공용 공급자 키 저장소](../backend/app/infrastructure/llm/provider_secrets.py)를 사용합니다. 키 파일에 항목이 정의돼 있으면 파일 값을 사용하고, 정의되지 않았을 때만 환경 변수를 확인합니다.
+
 역할·스케줄러·공급자·웹 검색 설정을 파일에서 관리하려면 `config/`의 예제 파일을 참고합니다. 통합 워커(`worker`)는 `config/agents.yaml`에 정의된 전체 역할을 동적으로 읽어 처리하므로 역할을 조정해도 `compose.yaml` 명령을 수정할 필요가 없습니다.
 
 ## Cloudflare Tunnel과 Access 연결

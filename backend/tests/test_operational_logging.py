@@ -30,7 +30,7 @@ from app.core import database, operational_log  # noqa: E402
 from app.agent_settings import AgentRole, AgentSeat  # noqa: E402
 from app.auth.github_auth import GitHubSession, SESSION_COOKIE, require_github_session  # noqa: E402
 from app.integrations.github_review_publisher import GitHubReviewPublicationError  # noqa: E402
-from app.integrations.llm import LLMProviderError  # noqa: E402
+from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
 from app.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.tasks import (  # noqa: E402

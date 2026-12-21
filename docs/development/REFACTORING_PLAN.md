@@ -98,6 +98,8 @@ backend/app/
 
 R2-01 이후 DB 엔진, 루트 경로, 운영 로그의 구현은 `backend/app/core/`에 있다. 기존 `app.database`, `app.paths`, `app.operational_log`에서 가져와도 동일한 모듈을 참조한다. `backend/alembic.ini`와 `data/pixel-agent-office.sqlite`의 기준 위치는 기존과 같다.
 
+R2-02에서 LLM 계약, 레지스트리, HTTP 전송, 4개 공급자 어댑터와 공용 키 저장소를 `backend/app/infrastructure/llm/`으로 옮겼다. 기존 `app.integrations`의 해당 모듈은 같은 구현을 가리키는 호환 경로로 남겨 모델 호출과 웹 검색이 동일한 키 저장소를 사용한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

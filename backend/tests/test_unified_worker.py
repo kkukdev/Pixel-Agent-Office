@@ -28,7 +28,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.core import database as app_database, operational_log  # noqa: E402
 from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
-from app.integrations import provider_secrets  # noqa: E402
+from app.infrastructure.llm import provider_secrets  # noqa: E402
 from app.core.operational_log import worker_run_id  # noqa: E402
 from app.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.provider_settings import ModelReference, RoleModels  # noqa: E402

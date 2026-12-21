@@ -8,8 +8,8 @@ from urllib.parse import urlsplit
 
 import httpx2
 
-from app.integrations.llm import LLMProviderError
-from app.integrations.provider_secrets import read_provider_key, save_provider_key
+from app.infrastructure.llm.llm import LLMProviderError
+from app.infrastructure.llm.provider_secrets import read_provider_key, save_provider_key
 from app.core.operational_log import log_event, trace_external_request
 from app.search_settings import (
     SEARCH_PROVIDERS,

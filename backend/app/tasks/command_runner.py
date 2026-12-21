@@ -9,8 +9,8 @@ from pydantic import ValidationError
 
 from app.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
 from app.core.database import engine
-from app.integrations.llm import ChatMessage, LLMProviderError
-from app.integrations.llm_providers import (
+from app.infrastructure.llm.llm import ChatMessage, LLMProviderError
+from app.infrastructure.llm.llm_providers import (
     complete_model_text,
     resolve_llm_timeout_seconds,
     resolve_model_max_tokens,

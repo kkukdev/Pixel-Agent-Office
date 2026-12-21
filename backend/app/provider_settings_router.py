@@ -15,9 +15,9 @@ from app.agent_settings import (
     save_role_parallel_limit,
 )
 from app.auth.github_auth import require_github_session
-from app.integrations.gemini import normalize_gemini_model_id
-from app.integrations.llm import LLMProviderError
-from app.integrations.llm_providers import (
+from app.infrastructure.llm.gemini import normalize_gemini_model_id
+from app.infrastructure.llm.llm import LLMProviderError
+from app.infrastructure.llm.llm_providers import (
     LLM_PROVIDERS,
     PROBE_LLM_TIMEOUT_SECONDS,
     complete_model_text,
@@ -25,7 +25,7 @@ from app.integrations.llm_providers import (
     provider_has_key,
     validate_provider_key,
 )
-from app.integrations.provider_secrets import save_provider_key
+from app.infrastructure.llm.provider_secrets import save_provider_key
 from app.core.operational_log import log_event
 from app.provider_settings import (
     ModelId,

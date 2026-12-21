@@ -9,10 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationIn
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from app.integrations.exaone import K_EXAONE_MODEL_ID
-from app.integrations.gemini import normalize_gemini_model_id
-from app.integrations.llm_providers import DEFAULT_PROVIDER_ID, LLM_PROVIDERS
-from app.integrations.nvidia import NEMOTRON_LIGHTNING_MODEL
+from app.infrastructure.llm.exaone import K_EXAONE_MODEL_ID
+from app.infrastructure.llm.gemini import normalize_gemini_model_id
+from app.infrastructure.llm.llm_providers import DEFAULT_PROVIDER_ID, LLM_PROVIDERS
+from app.infrastructure.llm.nvidia import NEMOTRON_LIGHTNING_MODEL
 from app.core.paths import PROJECT_ROOT
 
 

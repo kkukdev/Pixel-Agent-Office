@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from time import monotonic
 from typing import Literal
 
-from app.integrations.llm import ChatMessage
-from app.integrations.llm_providers import (
+from app.infrastructure.llm.llm import ChatMessage
+from app.infrastructure.llm.llm_providers import (
     complete_model_text,
     resolve_llm_timeout_seconds,
     resolve_model_max_tokens,

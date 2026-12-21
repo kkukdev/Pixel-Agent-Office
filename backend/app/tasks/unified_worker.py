@@ -8,8 +8,8 @@ from threading import Event
 from typing import Literal
 
 from app.agent_settings import AgentSettingsError, load_agent_settings
-from app.integrations.llm import LLMProviderError
-from app.integrations.llm_providers import provider_has_key
+from app.infrastructure.llm.llm import LLMProviderError
+from app.infrastructure.llm.llm_providers import provider_has_key
 from app.core.operational_log import configure_worker_logging, log_event
 from app.provider_settings import ProviderSettingsError, resolve_role_models
 from app.tasks.command_runner import (

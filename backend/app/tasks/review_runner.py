@@ -17,8 +17,8 @@ from app.integrations.github_pull_requests import (
     read_pull_request_files,
 )
 from app.integrations.github_review_publisher import GitHubReviewPublicationError
-from app.integrations.llm import ChatMessage, LLMProviderError
-from app.integrations.llm_providers import (
+from app.infrastructure.llm.llm import ChatMessage, LLMProviderError
+from app.infrastructure.llm.llm_providers import (
     LLM_PROVIDERS,
     complete_model_text,
     resolve_llm_timeout_seconds,
