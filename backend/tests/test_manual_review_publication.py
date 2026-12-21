@@ -28,8 +28,8 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.core import database as app_database  # noqa: E402
 from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
-from app.integrations import github_app  # noqa: E402
-from app.integrations.github_app import GitHubReviewPublicationError, sync_pull_request_review  # noqa: E402
+from app.infrastructure.github import github_app  # noqa: E402
+from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError, sync_pull_request_review  # noqa: E402
 from app.main import app, get_reviewable_repositories  # noqa: E402
 from app.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.tasks import (  # noqa: E402

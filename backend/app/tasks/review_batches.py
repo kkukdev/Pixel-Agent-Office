@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 
-from app.integrations.github_pull_requests import PullRequestFile, PullRequestFiles
+from app.infrastructure.github.github_pull_requests import PullRequestFile, PullRequestFiles
 
 
 MAX_BATCH_BYTES = 48 * 1024

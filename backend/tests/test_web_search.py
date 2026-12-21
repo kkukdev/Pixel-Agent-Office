@@ -32,7 +32,7 @@ from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
 from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.infrastructure.llm import provider_secrets  # noqa: E402
 from app.integrations import web_search  # noqa: E402
-from app.integrations.github_pull_requests import PullRequestDiff  # noqa: E402
+from app.infrastructure.github.github_pull_requests import PullRequestDiff  # noqa: E402
 from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
 from app.projects.projects_router import get_reviewable_repositories  # noqa: E402

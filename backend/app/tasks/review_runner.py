@@ -11,12 +11,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent_settings import AgentRole, load_agent_settings
 from app.core.database import engine
-from app.integrations.github_pull_requests import (
+from app.infrastructure.github.github_pull_requests import (
     PullRequestHeadChangedError,
     read_pull_request_diff,
     read_pull_request_files,
 )
-from app.integrations.github_review_publisher import GitHubReviewPublicationError
+from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError
 from app.infrastructure.llm.llm import ChatMessage, LLMProviderError
 from app.infrastructure.llm.llm_providers import (
     LLM_PROVIDERS,
