@@ -116,6 +116,8 @@ R2-09에서 공급자·모델 설정과 라우터를 [`modules/providers/`](../.
 
 R2-10에서 모델 설정 조회, 키 검증·저장, 모델 목록·응답 확인, 역할 모델·실행 한도 변경을 [`providers/service.py`](../../backend/app/modules/providers/service.py)로 분리했다. [`providers/schemas.py`](../../backend/app/modules/providers/schemas.py)는 요청·응답 모델을 정의한다. [`provider_settings_router.py`](../../backend/app/modules/providers/provider_settings_router.py)는 인증·CSRF, HTTP 상태 코드 변환, 운영 이벤트를 담당한다. 서비스는 기존 YAML 원자 저장 함수와 공용 키 저장소를 사용한다.
 
+R2-11에서 웹 검색 설정 조회, 키 검증·저장, 테스트 검색, 역할별 정책 저장을 [`research/service.py`](../../backend/app/modules/research/service.py)로 분리했다. [`research/schemas.py`](../../backend/app/modules/research/schemas.py)는 요청·응답과 본문 추출·다회전 예산 검증을 담당한다. [`search_settings_router.py`](../../backend/app/modules/research/search_settings_router.py)는 인증·CSRF, HTTP 상태 코드 변환, 운영 이벤트를 처리한다. 기존 `config/search.yaml` 기본값과 원자 저장 방식을 유지한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

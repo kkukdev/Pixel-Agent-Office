@@ -1,151 +1,32 @@
-"""웹 검색 공급자 API 키, 연결 테스트 및 역할별 기본 검색 정책 관리 라우터 모듈"""
+"""검색 설정 HTTP 요청 검증, 응답 및 운영 이벤트 기록"""
 
 from time import monotonic
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from app.modules.agents.agent_settings import AgentSettingsError, load_agent_settings
-from app.modules.auth.github_auth import require_github_session
-from app.infrastructure.search.web_search import (
-    PROBE_SEARCH_QUERY,
-    WebSearchError,
-    save_search_provider_key,
-    search_provider_has_key,
-    search_web,
-    validate_search_key,
-)
 from app.core.operational_log import log_event
-from app.modules.providers.provider_settings import RoleId
-from app.modules.research.search_settings import (
-    DEFAULT_EXTRACT_ENABLED,
-    DEFAULT_EXTRACT_MAX_CHARS_PER_URL,
-    DEFAULT_EXTRACT_MAX_URLS,
-    DEFAULT_EXTRACT_TOTAL_MAX_CHARS,
-    DEFAULT_SEARCH_MAX_PIPELINE_SECONDS,
-    DEFAULT_SEARCH_MAX_ROUNDS,
-    DEFAULT_SEARCH_MAX_TOTAL_QUERIES,
-    SEARCH_PROVIDERS,
-    SearchProviderId,
-    SearchSettings,
-    SearchSettingsError,
-    WebSearchMode,
-    load_search_settings,
-    save_search_settings,
+from app.infrastructure.search.web_search import WebSearchError
+from app.modules.agents.agent_settings import AgentSettingsError
+from app.modules.auth.github_auth import require_github_session
+from app.modules.research import service
+from app.modules.research.schemas import (
+    RoleSearchPolicyView as RoleSearchPolicyView,
+    SearchKeyUpdate,
+    SearchPolicyUpdate,
+    SearchProviderView as SearchProviderView,
+    SearchSettingsView,
+    SearchTestRequest,
+    SearchTestResultView,
 )
+from app.modules.research.search_settings import SEARCH_PROVIDERS, SearchProviderId, SearchSettingsError
 
 
 search_settings_router = APIRouter(
     prefix="/api/search-settings",
     dependencies=[Depends(require_github_session)],
 )
-
-
-class SearchProviderView(BaseModel):
-    """웹 검색 공급자 표시 정보 및 키 등록 여부 응답 모델"""
-
-    provider_id: SearchProviderId
-    label: str
-    key_configured: bool
-
-
-class RoleSearchPolicyView(BaseModel):
-    """에이전트 역할별 기본 웹 검색 모드 응답 모델"""
-
-    role_id: str
-    label: str
-    default_mode: WebSearchMode
-
-
-class SearchSettingsView(BaseModel):
-    """웹 검색 설정 화면 전체 조회 응답 모델"""
-
-    providers: list[SearchProviderView]
-    provider_order: list[SearchProviderId]
-    max_results: int
-    timeout_seconds: int
-    extract_enabled: bool
-    extract_max_urls: int
-    extract_max_chars_per_url: int
-    extract_total_max_chars: int
-    max_rounds: int
-    max_total_queries: int
-    max_pipeline_seconds: int
-    roles: list[RoleSearchPolicyView]
-
-
-class SearchKeyUpdate(BaseModel):
-    """웹 검색 공급자 API 키 등록·교체 요청 모델"""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    api_key: SecretStr
-
-
-class SearchTestRequest(BaseModel):
-    """웹 검색 공급자 동작 테스트 요청 모델"""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    query: str = Field(default=PROBE_SEARCH_QUERY, min_length=1, max_length=200)
-
-
-class SearchTestResultView(BaseModel):
-    """웹 검색 공급자 테스트 실행 요약 응답 모델"""
-
-    provider_id: SearchProviderId
-    result_count: int
-    elapsed_ms: int
-    sample_titles: list[str]
-
-
-class SearchPolicyUpdate(BaseModel):
-    """웹 검색 공급자 우선순위, 결과 수·타임아웃·본문 추출 및 역할별 기본 모드 저장 요청 모델"""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    provider_order: list[SearchProviderId] = Field(min_length=1)
-    max_results: int = Field(ge=1, le=10)
-    timeout_seconds: int = Field(ge=3, le=30)
-    extract_enabled: bool = Field(default=DEFAULT_EXTRACT_ENABLED)
-    extract_max_urls: int = Field(default=DEFAULT_EXTRACT_MAX_URLS, ge=1, le=5)
-    extract_max_chars_per_url: int = Field(
-        default=DEFAULT_EXTRACT_MAX_CHARS_PER_URL,
-        ge=500,
-        le=8000,
-    )
-    extract_total_max_chars: int = Field(
-        default=DEFAULT_EXTRACT_TOTAL_MAX_CHARS,
-        ge=2000,
-        le=24000,
-    )
-    max_rounds: int = Field(default=DEFAULT_SEARCH_MAX_ROUNDS, ge=1, le=3)
-    max_total_queries: int = Field(default=DEFAULT_SEARCH_MAX_TOTAL_QUERIES, ge=1, le=10)
-    max_pipeline_seconds: int = Field(
-        default=DEFAULT_SEARCH_MAX_PIPELINE_SECONDS,
-        ge=20,
-        le=240,
-    )
-    role_defaults: dict[RoleId, WebSearchMode] = Field(default_factory=dict)
-
-    @field_validator("provider_order")
-    @classmethod
-    def unique_order(cls, value: list[SearchProviderId]) -> list[SearchProviderId]:
-        """공급자 우선순위 중복 지정 차단"""
-        if len(set(value)) != len(value):
-            raise ValueError("검색 공급자 우선순위에 중복 항목을 넣을 수 없습니다.")
-        return value
-
-    @model_validator(mode="after")
-    def validate_extract_budget(self) -> "SearchPolicyUpdate":
-        """본문 추출 예산 및 다회전 총 쿼리 상한 교차 검증"""
-        if self.extract_total_max_chars < self.extract_max_chars_per_url:
-            raise ValueError("전체 본문 추출 최대 문자 수는 URL당 최대 문자 수 이상이어야 합니다.")
-        if self.max_total_queries < self.max_rounds:
-            raise ValueError("총 검색 쿼리 상한은 최대 재검색 회전 수 이상이어야 합니다.")
-        return self
 
 
 def _require_search_provider(provider_id: str) -> SearchProviderId:
@@ -166,43 +47,9 @@ def read_search_settings() -> SearchSettingsView:
         HTTPException: 설정 파일 또는 키 저장소 읽기 실패 시 `503`
     """
     try:
-        settings = load_search_settings()
-        agents = load_agent_settings()
-        keys = {
-            provider_id: search_provider_has_key(provider_id)
-            for provider_id in SEARCH_PROVIDERS
-        }
+        return service.get_search_settings()
     except (SearchSettingsError, AgentSettingsError, WebSearchError) as error:
         raise HTTPException(status_code=503, detail=str(error)) from None
-
-    return SearchSettingsView(
-        providers=[
-            SearchProviderView(
-                provider_id=provider_id,
-                label=spec.label,
-                key_configured=keys[provider_id],
-            )
-            for provider_id, spec in SEARCH_PROVIDERS.items()
-        ],
-        provider_order=list(settings.provider_order),
-        max_results=settings.max_results,
-        timeout_seconds=settings.timeout_seconds,
-        extract_enabled=settings.extract_enabled,
-        extract_max_urls=settings.extract_max_urls,
-        extract_max_chars_per_url=settings.extract_max_chars_per_url,
-        extract_total_max_chars=settings.extract_total_max_chars,
-        max_rounds=settings.max_rounds,
-        max_total_queries=settings.max_total_queries,
-        max_pipeline_seconds=settings.max_pipeline_seconds,
-        roles=[
-            RoleSearchPolicyView(
-                role_id=role.role_id,
-                label=role.label,
-                default_mode=settings.mode_for_role(role.role_id),
-            )
-            for role in agents.roles
-        ],
-    )
 
 
 @search_settings_router.put(
@@ -245,8 +92,7 @@ async def update_search_provider_key(
         raise HTTPException(status_code=422, detail="웹 검색 API 키를 확인해 주세요.")
 
     try:
-        await run_in_threadpool(validate_search_key, target_provider, api_key)
-        await run_in_threadpool(save_search_provider_key, target_provider, api_key)
+        await run_in_threadpool(service.replace_search_provider_key, target_provider, api_key)
     except WebSearchError as error:
         status_code, detail = {
             "authentication": (422, "웹 검색 공급자가 API 키를 확인하지 못했습니다."),
@@ -287,7 +133,7 @@ def delete_search_provider_key(
     target_provider = _require_search_provider(provider_id)
 
     try:
-        save_search_provider_key(target_provider, "")
+        service.clear_search_provider_key(target_provider)
     except WebSearchError as error:
         log_event(
             "search_provider_key_delete_failed",
@@ -324,12 +170,7 @@ async def test_search_provider(
 
     started_at = monotonic()
     try:
-        result = await run_in_threadpool(
-            search_web,
-            request.query,
-            provider=target_provider,
-            max_results=3,
-        )
+        result = await run_in_threadpool(service.run_search_probe, target_provider, request.query)
     except WebSearchError as error:
         status_code = {
             "configuration": 503,
@@ -379,37 +220,10 @@ def update_search_policy(
         raise HTTPException(status_code=403, detail="웹 검색 정책 변경 요청을 확인할 수 없습니다.")
 
     try:
-        known_role_ids = {role.role_id for role in load_agent_settings().roles}
-    except AgentSettingsError as error:
-        log_event(
-            "search_policy_update_failed",
-            service="search_settings",
-            operation="search_policy_update",
-            error_type=type(error).__name__,
-            http_status=503,
-        )
-        raise HTTPException(status_code=503, detail=str(error)) from None
-
-    if any(role_id not in known_role_ids for role_id in update.role_defaults):
-        raise HTTPException(status_code=422, detail="오피스에 설정된 에이전트 역할만 지정해 주세요.")
-
-    try:
-        save_search_settings(
-            SearchSettings(
-                provider_order=tuple(update.provider_order),
-                max_results=update.max_results,
-                timeout_seconds=update.timeout_seconds,
-                extract_enabled=update.extract_enabled,
-                extract_max_urls=update.extract_max_urls,
-                extract_max_chars_per_url=update.extract_max_chars_per_url,
-                extract_total_max_chars=update.extract_total_max_chars,
-                max_rounds=update.max_rounds,
-                max_total_queries=update.max_total_queries,
-                max_pipeline_seconds=update.max_pipeline_seconds,
-                role_defaults=update.role_defaults,
-            )
-        )
-    except SearchSettingsError as error:
+        service.save_search_policy(update)
+    except service.UnknownSearchPolicyRoleError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    except (AgentSettingsError, SearchSettingsError) as error:
         log_event(
             "search_policy_update_failed",
             service="search_settings",

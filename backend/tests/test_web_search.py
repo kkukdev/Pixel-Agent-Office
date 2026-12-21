@@ -596,8 +596,25 @@ class SearchSettingsRouterTests(unittest.TestCase):
                 )
                 self.assertEqual(forbidden.status_code, 403)
 
+                # 인증에 실패한 새 키와 공급자 응답은 파일·HTTP 응답에 남기지 않음
+                raw_provider_error = "fixture-search-provider-raw-response"
+                rejected_key = "fixture-rejected-search-key"
+                with patch(
+                    "app.modules.research.service.validate_search_key",
+                    side_effect=WebSearchError("authentication", raw_provider_error),
+                ):
+                    rejected = self.client.put(
+                        "/api/search-settings/providers/tavily/key",
+                        headers={"X-Office-Action": "search-provider-key-update"},
+                        json={"api_key": rejected_key},
+                    )
+                self.assertEqual(rejected.status_code, 422)
+                self.assertNotIn(rejected_key, rejected.text)
+                self.assertNotIn(raw_provider_error, rejected.text)
+                self.assertFalse(secrets_path.exists())
+
                 # 키 검증 후 저장
-                with patch("app.modules.research.search_settings_router.validate_search_key") as mocked_validate:
+                with patch("app.modules.research.service.validate_search_key") as mocked_validate:
                     saved = self.client.put(
                         "/api/search-settings/providers/tavily/key",
                         headers={"X-Office-Action": "search-provider-key-update"},
@@ -618,13 +635,14 @@ class SearchSettingsRouterTests(unittest.TestCase):
                         ),
                     ),
                 )
-                with patch("app.modules.research.search_settings_router.search_web", return_value=fake_response):
+                with patch("app.modules.research.service.search_web", return_value=fake_response) as mocked_search:
                     tested = self.client.post(
                         "/api/search-settings/providers/tavily/test",
                         headers={"X-Office-Action": "search-provider-test"},
                         json={"query": "Python"},
                     )
                 self.assertEqual(tested.status_code, 200)
+                mocked_search.assert_called_once_with("Python", provider="tavily", max_results=3)
                 self.assertEqual(tested.json()["result_count"], 1)
                 self.assertEqual(tested.json()["sample_titles"], ["Python Official"])
 
@@ -670,6 +688,7 @@ class SearchSettingsRouterTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(bad_rounds_budget.status_code, 422)
+                self.assertFalse(config_path.exists())
 
                 saved_policy = self.client.put(
                     "/api/search-settings/policy",

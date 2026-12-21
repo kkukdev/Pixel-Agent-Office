@@ -69,6 +69,8 @@ LLM과 웹 검색은 [공용 공급자 키 저장소](../backend/app/infrastruct
 
 모델 설정 화면에서 새 API 키를 등록하면 공급자 인증이 성공한 뒤 공용 키 파일을 갱신합니다. 키 등록·삭제와 모델 응답 확인의 운영 이벤트에는 공급자, 결과 또는 오류 코드가 기록됩니다. [공급자 설정 서비스](../backend/app/modules/providers/service.py)
 
+웹 검색 키는 Tavily 또는 Brave 테스트 검색으로 확인한 뒤 같은 키 파일에 저장합니다. 역할별 검색 모드는 `config/agents.yaml`에 정의된 역할을 기준으로 검증합니다. 본문 추출의 총 문자 예산은 URL 하나의 상한 이상이어야 하며, 총 검색 쿼리 상한은 최대 검색 회전 수 이상이어야 합니다. [검색 설정 서비스](../backend/app/modules/research/service.py)
+
 ## Cloudflare Tunnel과 Access 연결
 
 오피스와 같은 Docker 호스트에서 `cloudflared`를 실행합니다. 연결할 Tunnel이 없다면 먼저 Cloudflare에서 Tunnel을 생성하고 커넥터를 실행합니다. 같은 호스트에서 사용 중인 커넥터가 있으면 해당 커넥터에 오피스 경로를 추가할 수 있습니다. [Cloudflare Tunnel 시작 가이드](https://developers.cloudflare.com/tunnel/get-started/)
