@@ -860,7 +860,20 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
                 requested_repo_id=9999,
             )
 
-        with patch("app.modules.tasks.tasks_router.load_agent_settings", return_value=self.agent_settings):
+        with (
+            patch("app.modules.tasks.service.load_agent_settings", return_value=self.agent_settings),
+            patch("app.modules.tasks.tasks_router.get_reviewable_repositories") as resolve_projects,
+        ):
+            conflicting_role = self.client.post(
+                "/api/tasks/commands",
+                headers={"X-Office-Action": "task-command-create"},
+                json={
+                    "role_id": "planner",
+                    "instruction": "@developer 최신 웹 표준 정리",
+                    "project_id": "demo-project",
+                    "web_search_mode": "on",
+                },
+            )
             cmd_resp = self.client.post(
                 "/api/tasks/commands",
                 headers={"X-Office-Action": "task-command-create"},
@@ -870,6 +883,8 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
                     "web_search_mode": "on",
                 },
             )
+        self.assertEqual(conflicting_role.status_code, 422)
+        resolve_projects.assert_not_called()
         self.assertEqual(cmd_resp.status_code, 202)
         cmd_id = cmd_resp.json()["task_id"]
         cmd_detail = self.client.get(f"/api/tasks/{cmd_id}")

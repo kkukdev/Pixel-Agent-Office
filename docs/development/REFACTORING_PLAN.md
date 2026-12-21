@@ -120,6 +120,8 @@ R2-11에서 웹 검색 설정 조회, 키 검증·저장, 테스트 검색, 역�
 
 R2-12에서 작업 라우터·스키마와 작업 조회·저장·상태 이력·명령 저장소를 [`modules/tasks/`](../../backend/app/modules/tasks/)로 옮겼다. FastAPI 조립, 오피스 SSE, 프로젝트 리뷰 접수와 작업 워커는 새 경로를 사용하며 해당 `app.tasks.*` 경로도 같은 구현을 참조한다. `/api/tasks` 하위 API, 작업 요약·검색 trace, 상태 변경과 이력 삽입의 트랜잭션 및 `/api/events`의 커서 동작을 유지한다.
 
+R2-13에서 작업 목록·상세·PM 계획 조회, 명령 등록과 우선순위 변경을 [`tasks/service.py`](../../backend/app/modules/tasks/service.py)로 분리했다. 명령과 역할을 검증한 뒤 프로젝트를 지정한 요청에 한해 접근 가능한 저장소를 조회한다. [`tasks_router.py`](../../backend/app/modules/tasks/tasks_router.py)는 인증·CSRF와 HTTP 오류 매핑을 담당한다. 작업 목록과 오피스 SSE 스냅샷은 기존 작업 요약 변환을 공유한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

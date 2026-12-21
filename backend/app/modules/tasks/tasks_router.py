@@ -17,33 +17,23 @@ from app.tasks.change_request_repository import (
 )
 from app.tasks.external_execution_repository import reserve_manual_external_execution
 from app.tasks.permission_repository import decide_review_permission
-from app.tasks.plan_repository import PlannedTask, TaskPlanRequest, read_task_plan, save_task_plan
+from app.tasks.plan_repository import PlannedTask, TaskPlanRequest, save_task_plan
 from app.tasks.review_publication_repository import (
     extract_report_commit_shas,
     publish_review_report,
     read_manual_publication_target,
     save_manual_review_publication_result,
 )
-from app.modules.tasks.task_query_repository import get_task, list_tasks
-from app.modules.tasks.task_repository import (
-    create_command_task,
-    update_queued_task_priority,
-)
+from app.modules.tasks import service
 from app.modules.tasks.task_schemas import (
     CommandRequest,
-    PendingPermissionRequest,
-    RequirementChangeRequest,
     ReviewPublication,
     TaskChangeDecision,
     TaskChangeFollowUp,
-    TaskCommand,
     TaskDetail,
     TaskPermissionDecision,
     TaskPriorityUpdate,
     TaskSummary,
-    _extract_task_summary_fields,
-    _task_summary_from_row,
-    parse_task_search_trace,
 )
 
 
@@ -74,10 +64,7 @@ def read_tasks(
     - 지정된 범위에 작업이 없으면 빈 배열 반환
     - 결과 마크다운은 작업 상세 조회에서 확인 가능
     """
-    return [
-        _task_summary_from_row(task)
-        for task in list_tasks(limit=limit, offset=offset)
-    ]
+    return service.get_task_summaries(limit=limit, offset=offset)
 
 
 @tasks_router.get(
@@ -92,47 +79,10 @@ def read_task(task_id: UUID) -> TaskDetail:
     - 승인 대기 중이면 현재 권한 요청의 범위와 사유를 함께 반환
     - 요구사항 변경 요청이 있으면 변경안과 사용자 결정을 함께 반환
     """
-    task = get_task(str(task_id))
-
-    if task is None:
-        raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
-
-    detail = TaskDetail.model_validate({**task, **_extract_task_summary_fields(task)})
-    detail.search_trace = parse_task_search_trace(task["search_trace_json"])
-    if task["review_publish_mode"] is not None:
-        detail.review_publication = ReviewPublication(
-            mode=task["review_publish_mode"],
-            github_url=task["github_review_url"],
-            error_code=task["review_publication_error"],
-        )
-    if task["command_role_id"] is not None:
-        detail.command = TaskCommand(
-            role_id=task["command_role_id"],
-            routing_mode=task["command_routing_mode"],
-            instruction=task["command_instruction"],
-        )
-
-    if task["permission_request_id"] is not None:
-        detail.pending_permission_request = PendingPermissionRequest(
-            request_id=UUID(task["permission_request_id"]),
-            tool_action=task["permission_tool_action"],
-            resource_repo_id=str(task["permission_resource_repo_id"]),
-            reason=task["permission_reason"],
-        )
-
-    if task["change_request_id"] is not None:
-        detail.change_request = RequirementChangeRequest(
-            request_id=UUID(task["change_request_id"]),
-            original_requirement=task["change_original_requirement"],
-            proposed_change=task["change_proposed_change"],
-            reason=task["change_reason"],
-            impact=task["change_impact"],
-            alternatives=task["change_alternatives"],
-            status=task["change_status"],
-            follow_up=task["change_follow_up"],
-        )
-
-    return detail
+    try:
+        return service.get_task_detail(str(task_id))
+    except service.TaskNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
 
 
 @tasks_router.get(
@@ -142,10 +92,10 @@ def read_task(task_id: UUID) -> TaskDetail:
 )
 def read_command_plan(task_id: UUID) -> list[PlannedTask]:
     """부모 PM 작업 하위 단계의 담당 역할·상태·선행 작업 목록 조회"""
-    plan = read_task_plan(str(task_id))
-    if plan is None:
-        raise HTTPException(status_code=404, detail="PM 작업을 찾을 수 없습니다.")
-    return plan
+    try:
+        return service.get_command_plan(str(task_id))
+    except service.TaskNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
 
 
 @tasks_router.post(
@@ -280,11 +230,12 @@ def change_task_priority(
     if action != "task-priority-update":
         raise HTTPException(status_code=403, detail="우선순위 변경 요청을 확인할 수 없습니다.")
 
-    result = update_queued_task_priority(str(task_id), request.priority)
-    if result == "not_found":
-        raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
-    if result == "not_queued":
-        raise HTTPException(status_code=409, detail="대기 중인 작업만 우선순위를 변경할 수 있습니다.")
+    try:
+        service.set_task_priority(str(task_id), request.priority)
+    except service.TaskNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
+    except service.TaskPriorityConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
 
     log_event("task_priority_updated", task_id=str(task_id), status="queued")
     return Response(status_code=204)
@@ -311,61 +262,17 @@ def register_command(
     if action != "task-command-create":
         raise HTTPException(status_code=403, detail="명령 등록 요청을 확인할 수 없습니다.")
 
-    instruction = request.instruction
-    # `@dev` 별칭은 내부 역할 ID `developer`로 정규화
-    role_id = "developer" if request.role_id == "dev" else request.role_id
-    first_word, *remainder = instruction.split(maxsplit=1)
-    if first_word.startswith("@"):
-        mentioned_role = first_word[1:]
-        if mentioned_role == "dev":
-            mentioned_role = "developer"
-        if role_id is not None and role_id != mentioned_role:
-            raise HTTPException(status_code=422, detail="선택한 역할과 명령에 지정한 역할이 다릅니다.")
-        if not remainder:
-            raise HTTPException(status_code=422, detail="역할 뒤에 전달할 명령을 입력해 주세요.")
-        role_id = mentioned_role
-        instruction = remainder[0]
-
-    routing_mode = request.routing_mode or ("orchestrated" if role_id is None else "direct")
-    if routing_mode == "orchestrated":
-        if role_id not in (None, "pm"):
-            raise HTTPException(status_code=422, detail="자동 계획은 PM 역할에만 요청할 수 있습니다.")
-        role_id = "pm"
-    elif role_id is None:
-        raise HTTPException(status_code=422, detail="직접 명령을 받을 역할을 지정해 주세요.")
-
     try:
-        agents = load_agent_settings()
+        return service.enqueue_command(
+            request,
+            load_reviewable_repositories=lambda: get_reviewable_repositories(session),
+        )
+    except service.InvalidCommandError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
     except AgentSettingsError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
-
-    if all(role.role_id != role_id for role in agents.roles):
-        raise HTTPException(status_code=422, detail="오피스에 설정된 에이전트 역할을 지정해 주세요.")
-
-    target_repo_id = None
-    if request.project_id is not None:
-        repository = get_reviewable_repositories(session).get(request.project_id)
-        if repository is None:
-            raise HTTPException(status_code=404, detail="접근 가능한 프로젝트를 찾을 수 없습니다.")
-        target_repo_id = repository.repo_id
-
-    task_id = create_command_task(
-        role_id=role_id,
-        routing_mode=routing_mode,
-        instruction=instruction,
-        target_repo_id=target_repo_id,
-        permission_mode=request.permission_mode,
-        web_search_mode=request.web_search_mode,
-    )
-    log_event(
-        "command_task_created",
-        task_id=task_id,
-        role_id=role_id,
-        project_id=request.project_id,
-        operation=routing_mode,
-        status="queued",
-    )
-    return TaskSummary(task_id=UUID(task_id), target_repo_id=target_repo_id, status="queued")
+    except service.CommandProjectNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
 
 
 @tasks_router.post(

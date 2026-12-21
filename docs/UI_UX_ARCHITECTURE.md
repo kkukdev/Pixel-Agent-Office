@@ -117,4 +117,5 @@ Pixel Agent Office의 웹 UI/UX 개편을 위한 정보 구조(IA), 화면 배�
 ## 5. 구현 단계 연계 메모
 
 - **호환성 유지 API 확장**: 4단계 작업 목록 카드 개편 시 백엔드 `GET /api/tasks`의 `TaskSummary`에 선택적 요약 필드(작업 유형, 담당 역할, 명령/PR 요약, 생성 시각)를 추가하되 기존 `task_id`, `target_repo_id`, `status` 계약은 그대로 유지합니다.
+- 작업 목록과 SSE의 `task_snapshot`은 동일한 작업 요약 모델을 사용합니다. 작업 상세의 검색 이력은 저장된 값이 없거나 형식이 유효하지 않으면 `null`을 반환합니다. [작업 조회 서비스](../backend/app/modules/tasks/service.py)
 - **상세 시각 디자인·에셋 규격**: 컬러 토큰, 타이포그래피, 16px 기존 에셋 활용 및 보강 소품 규격은 다음 단계 문서(`docs/DESIGN_SYSTEM.md`)에서 정의합니다.
