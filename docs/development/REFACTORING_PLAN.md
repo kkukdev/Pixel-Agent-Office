@@ -1,6 +1,6 @@
 # Pixel Agent Office — Refactoring Plan v1.1
 
-작성일: 2026-12-21 | 상태: 설계 제안 | 선행 문서: 본 문서 → Multi-Runtime Architecture v1.4
+작성일: 2026-12-21 | 상태: 단계별 리팩터링 계획 | 선행 문서: 본 문서 → Multi-Runtime Architecture v1.4
 
 ## 1. 목적과 범위
 
@@ -35,6 +35,8 @@
 ## 3. 백엔드 목표 구조
 
 Modular Monolith + 실용적 계층형 아키텍처. 외부 연동 및 실행 경계에만 port/adapter 적용. 모듈마다 빈 계층을 강제하지 않는다.
+
+아래 구조와 이동표는 목표다. 승인된 모듈 소유권, 이전 순서, 트랜잭션 및 호환 기준은 [ADR 0001](../adr/0001-module-boundaries-and-compatibility.md)에 기록한다.
 
 ```text
 backend/app/
@@ -74,24 +76,25 @@ backend/app/
 | agent_settings.py, office_router.py | modules/agents/, modules/office/ |
 | projects/* | modules/projects/ |
 | provider_settings*.py | modules/providers/ |
-| search_settings*.py | modules/research/ 또는 providers 내 검색 설정 경계(R0 확정) |
+| search_settings*.py | modules/research/ |
 | operations_router.py | modules/operations/ |
 | tasks/tasks_router.py, task_schemas.py, task_query_repository.py, task_repository.py, task_history.py | modules/tasks/ |
 | tasks/command_repository.py, command_runner.py | modules/tasks/ (실행 공통 제어는 workers/) |
 | tasks/plan_repository.py | modules/orchestration/ |
-| tasks/permission_repository.py, tool_permissions.py | modules/permissions/ |
-| tasks/change_request_repository.py, review_* | modules/reviews/ (공통 변경 요청이면 R0에서 소유권 재결정) |
-| tasks/research_retry_repository.py, web_search_pipeline.py | modules/research/ |
-| tasks/research_schedule*, research_scheduler.py, scheduler_settings.py | modules/scheduling/ (리서치 유스케이스는 research/) |
+| tasks/permission_repository.py, tool_permissions.py, change_request_repository.py | modules/permissions/ |
+| tasks/review_runner.py, review_*_repository.py, review_batches.py | modules/reviews/ |
+| tasks/web_search_pipeline.py | modules/research/ |
+| tasks/research_schedule*, research_scheduler.py, research_retry_repository.py, scheduler_settings.py | modules/scheduling/ (리서치 실행·검색은 research/) |
 | tasks/unified_worker.py, worker_loop.py, task_leases.py, command_worker.py, review_worker.py | workers/ |
 | tasks/model_execution.py | workers/ 실행 정책; 모델 선택 계약은 providers/ |
-| tasks/external_execution_repository.py, github_webhook_repository.py | 실제 데이터 소유권 확인 후 tasks/ 또는 reviews/ |
+| tasks/external_execution_repository.py, github_webhook_repository.py | modules/reviews/ |
 | integrations/llm.py, llm_providers.py, chat_completions.py, openai_api.py, gemini.py, nvidia.py, exaone.py | infrastructure/llm/ (공개 port는 소비 모듈 소유) |
-| integrations/provider_secrets.py | infrastructure/llm/ 또는 core의 제한된 secret adapter |
-| integrations/github_*.py | infrastructure/github/ (webhook HTTP 진입점은 관련 모듈 router) |
+| integrations/provider_secrets.py | infrastructure/llm/ (LLM·검색이 공용으로 사용하는 키 파일 어댑터) |
+| integrations/github_app.py, github_pull_requests.py, github_review_publisher.py | infrastructure/github/ |
+| integrations/github_webhook.py | modules/reviews/ (기존 webhook 경로 유지) |
 | integrations/web_search.py | infrastructure/search/ |
 
-이동과 로직 추출을 별도 커밋으로 관리. 기존 python -m app.tasks.unified_worker --watch 명령은 호환 shim 또는 Compose 동시 변경으로 보존한다. Alembic metadata import와 테스트 monkeypatch 경로도 점검한다. 기존 shim은 호출자가 모두 이전된 뒤 제거한다.
+이동과 로직 추출을 별도 커밋으로 관리한다. 기존 `app.main:app`과 `python -m app.tasks.unified_worker --watch`, 명령·리뷰 개별 워커의 진입점을 유지한다. Alembic의 `target_metadata = None`과 head, 테스트 패치 경로를 대조한다. 내부 호환 모듈은 R5-01에서 호출자와 제거 승인을 확인한다.
 
 ## 4. 프론트엔드 목표 구조
 
@@ -133,6 +136,7 @@ PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize
 - router/UI에 DB 및 복합 비즈니스 정책을 넣지 않는다. 공통 오류 매핑과 로그 redaction 유지.
 - 기존 lint/typecheck/test 명령을 R0에서 확인하고 CI에서 실행한다. 신규 도구는 기존 도구가 부족할 때만 도입(Ruff, import-linter, ESLint 경계 규칙 등 후보).
 - API OpenAPI 계약, SSE 이벤트명/필드, 설정 YAML, DB migration head, UI 동작을 기준선과 비교한다. 비밀정보는 테스트 fixture에 포함하지 않는다.
+- 파일 이동, 업무 로직 추출, UI·엔진 이전의 검증 및 회귀 발생 시 복귀 기준은 [ADR 0001 검증 기준](../adr/0001-module-boundaries-and-compatibility.md#검증-기준과-복귀-조건)을 적용한다.
 - AGENTS.md에 모듈 경계, 검증 명령, 금지 사항, 작업 범위, 승인 기준을 기록한다. 기존 파일이 있으면 병합하고 덮어쓰지 않는다.
 
 ## 6. 단계별 실행 계획
@@ -212,7 +216,7 @@ PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize
 - https://github.com/kkukdev/Pixel-Agent-Office/blob/main/compose.yaml
 - https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/tasks/unified_worker.py
 
-본 문서의 목표 구조는 제안이며 실제 소스 이동, 빌드, 테스트는 수행하지 않았다.
+초안의 목표 구조를 바탕으로 R1에서 모듈 소유권과 호환 기준을 승인했다. [ADR 0001](../adr/0001-module-boundaries-and-compatibility.md)에 R0에서 확보한 기준선과 단계별 검증 방법을 기록한다. 소스 이전과 이전 후 회귀 검증은 R2 이후에 수행한다.
 
 
 ## 10. 기존 문서 리팩터링 상세 계획

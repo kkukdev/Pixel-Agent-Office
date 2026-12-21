@@ -26,6 +26,7 @@ Pixel Agent Office의 모든 AI 개발 에이전트에 적용하는 저장소 �
 ## 3. 아키텍처 및 개발 순서
 
 - `docs/development/REFACTORING_PLAN.md`를 선행 적용한다.
+- 백엔드·프론트엔드 모듈 이전에는 [ADR 0001](docs/adr/0001-module-boundaries-and-compatibility.md)의 소유권·공개 경계·CLI 호환·복귀 기준을 적용한다.
 - `docs/architecture/MULTI_RUNTIME_ARCHITECTURE.md`는 R0~R8 완료 및 사용자 승인 이후 적용한다.
 - 문서가 아직 배치되지 않았거나 실제 구조와 충돌하면 사용자에게 알리고 현행 구조를 확인한다.
 - 리팩터링 단계에서 신규 기능을 혼합하지 않는다. REST API, SSE 계약, DB 스키마, UI/UX, 설정 및 Docker 실행 계약을 유지한다. 계약 변경은 별도 승인 대상이다.
@@ -227,6 +228,7 @@ test: 통합 워커 작업 점유 및 Lease 회귀 테스트 추가
 
 - 실제 pyproject.toml, package.json, CI 설정을 확인하고 기존 테스트·lint·typecheck·build 명령을 사용한다. 확인하지 않은 명령을 성공했다고 보고하지 않는다.
 - 리팩터링 전 기준 테스트를 확보하고 변경 후 비교한다. 기존 실패와 신규 실패를 구분한다.
+- 모듈 이전 및 유스케이스 추출의 검증 항목은 [ADR 0001 검증 기준](docs/adr/0001-module-boundaries-and-compatibility.md#검증-기준과-복귀-조건)에 따라 작업별로 확인한다.
 - API 응답, SSE 이벤트, DB 트랜잭션, 작업 점유/취소/재시도, 권한 승인 및 모바일 UI를 변경 영향에 따라 검증한다.
 - DB 마이그레이션, 운영 데이터 변경, 배포, 외부 게시 및 권한 변경은 별도 승인 없이 실행하지 않는다.
 - 비밀키, 토큰, 인증 파일, 개인정보를 소스·주석·로그·보고서에 노출하지 않는다.
