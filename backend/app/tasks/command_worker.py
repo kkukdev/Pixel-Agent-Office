@@ -8,7 +8,7 @@ from app.modules.agents.agent_settings import AgentSettingsError
 from app.infrastructure.llm.llm import LLMProviderError
 from app.infrastructure.llm.llm_providers import require_provider_key
 from app.core.operational_log import configure_worker_logging, log_event
-from app.provider_settings import ProviderSettingsError, resolve_role_models
+from app.modules.providers.provider_settings import ProviderSettingsError, resolve_role_models
 from app.tasks.command_runner import (
     claim_next_command_execution,
     execute_claimed_command_task,

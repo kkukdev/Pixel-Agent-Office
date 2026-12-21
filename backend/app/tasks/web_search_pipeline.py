@@ -26,8 +26,8 @@ from app.infrastructure.search.web_search import (
     search_web,
 )
 from app.core.operational_log import log_event, trace_external_request
-from app.provider_settings import ModelReference
-from app.search_settings import SearchSettings, WebSearchMode, load_search_settings
+from app.modules.providers.provider_settings import ModelReference
+from app.modules.research.search_settings import SearchSettings, WebSearchMode, load_search_settings
 from app.tasks.model_execution import TaskModelRunner
 from app.tasks.task_leases import TASK_LEASE_SECONDS, extend_task_lease
 from app.tasks.tool_permissions import (

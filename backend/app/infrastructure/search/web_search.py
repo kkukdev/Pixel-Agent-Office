@@ -35,7 +35,7 @@ from app.infrastructure.search.providers import (
     search_brave,
     search_tavily,
 )
-from app.search_settings import (
+from app.modules.research.search_settings import (
     SEARCH_PROVIDERS,
     SearchProviderId,
     SearchSettings,

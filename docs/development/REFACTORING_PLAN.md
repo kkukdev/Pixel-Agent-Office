@@ -112,6 +112,8 @@ R2-22에서 프로젝트·PR 조회와 수동 리뷰 접수 라우터 및 허용
 
 R2-08에서 역할·좌석 설정을 [`modules/agents/`](../../backend/app/modules/agents/)로, 헬스체크·좌석 상태·작업 SSE를 [`modules/office/`](../../backend/app/modules/office/)로, 작업 큐·실행 임대 상태를 [`modules/operations/`](../../backend/app/modules/operations/)로 옮겼다. 이전 `app.agent_settings`, `app.office_router`, `app.operations_router` 경로에서도 각 구현을 참조한다. `config/agents.yaml`, 15개 좌석 ID, 기존 HTTP·SSE 계약을 유지한다.
 
+R2-09에서 공급자·모델 설정과 라우터를 [`modules/providers/`](../../backend/app/modules/providers/)로, 웹 검색 정책 설정과 라우터를 [`modules/research/`](../../backend/app/modules/research/)로 옮겼다. 기존 네 개의 `app.provider_settings*`, `app.search_settings*` 모듈은 같은 구현을 참조한다. `/api/model-settings`와 `/api/search-settings`의 계약, YAML 기본값·저장 위치, 공용 키 저장소를 유지한다. 역할별 실행 한도는 에이전트 설정에서, 전역·모델별 한도는 스케줄러 설정에서 계속 관리한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

@@ -65,6 +65,8 @@ LLM과 웹 검색은 [공용 공급자 키 저장소](../backend/app/infrastruct
 
 역할·스케줄러·공급자·웹 검색 설정을 파일에서 관리하려면 `config/`의 예제 파일을 참고합니다. 통합 워커(`worker`)는 `config/agents.yaml`에 정의된 전체 역할을 동적으로 읽어 처리하므로 역할을 조정해도 `compose.yaml` 명령을 수정할 필요가 없습니다.
 
+역할별 주·예비 모델은 `config/providers.yaml`, 검색 공급자 순서와 역할별 검색 정책은 `config/search.yaml`에 저장합니다. 모델 설정 화면에서 조정하는 역할별 실행 한도는 `config/agents.yaml`, 전역·모델별 한도는 `config/scheduler.yaml`에 저장합니다. [공급자 설정 모듈](../backend/app/modules/providers/) · [검색 설정 모듈](../backend/app/modules/research/)
+
 ## Cloudflare Tunnel과 Access 연결
 
 오피스와 같은 Docker 호스트에서 `cloudflared`를 실행합니다. 연결할 Tunnel이 없다면 먼저 Cloudflare에서 Tunnel을 생성하고 커넥터를 실행합니다. 같은 호스트에서 사용 중인 커넥터가 있으면 해당 커넥터에 오피스 경로를 추가할 수 있습니다. [Cloudflare Tunnel 시작 가이드](https://developers.cloudflare.com/tunnel/get-started/)

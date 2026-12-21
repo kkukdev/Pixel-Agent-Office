@@ -8,7 +8,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Connection
 
 from app.modules.agents.agent_settings import AgentRole
-from app.search_settings import WebSearchMode
+from app.modules.research.search_settings import WebSearchMode
 from app.tasks.scheduler_settings import DEFAULT_MAX_CONCURRENT_TASKS
 from app.tasks.task_leases import (
     AVAILABLE_LEASE_SEAT,

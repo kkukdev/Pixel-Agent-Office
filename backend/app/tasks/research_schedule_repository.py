@@ -10,7 +10,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Connection
 
 from app.core.database import engine
-from app.search_settings import WebSearchMode
+from app.modules.research.search_settings import WebSearchMode
 from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 

@@ -10,7 +10,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from app.core.paths import PROJECT_ROOT
-from app.provider_settings import ModelReference, ProviderId
+from app.modules.providers.provider_settings import ModelReference, ProviderId
 
 
 SCHEDULER_SETTINGS_PATH = PROJECT_ROOT / "config" / "scheduler.yaml"

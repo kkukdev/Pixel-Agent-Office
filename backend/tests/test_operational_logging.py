@@ -32,7 +32,7 @@ from app.modules.auth.github_auth import GitHubSession, SESSION_COOKIE, require_
 from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError  # noqa: E402
 from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
-from app.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     external_execution_repository,
@@ -144,8 +144,8 @@ class OperationalLoggingUnitTests(unittest.TestCase):
 
         client = TestClient(app)
         with (
-            patch("app.provider_settings_router.validate_provider_key"),
-            patch("app.provider_settings_router.save_provider_key"),
+            patch("app.modules.providers.provider_settings_router.validate_provider_key"),
+            patch("app.modules.providers.provider_settings_router.save_provider_key"),
         ):
             response = client.put(
                 "/api/model-settings/providers/nvidia/key",

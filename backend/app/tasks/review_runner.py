@@ -26,7 +26,7 @@ from app.infrastructure.llm.llm_providers import (
 )
 from app.core.operational_log import log_event, trace_external_request
 from app.modules.projects.repository_settings import AllowedRepository, load_allowed_repositories
-from app.provider_settings import ModelReference, resolve_role_models
+from app.modules.providers.provider_settings import ModelReference, resolve_role_models
 from app.tasks.external_execution_repository import reserve_external_execution
 from app.tasks.model_execution import TaskModelRunner
 from app.tasks.review_batches import ReviewBatchError, build_review_batches

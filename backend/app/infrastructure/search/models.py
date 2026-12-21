@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from app.search_settings import SearchProviderId
+from app.modules.research.search_settings import SearchProviderId
 
 
 class WebSearchError(RuntimeError):

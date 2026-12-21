@@ -26,7 +26,7 @@ BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import search_settings  # noqa: E402
+from app.modules.research import search_settings  # noqa: E402
 from app.core import database as app_database, operational_log  # noqa: E402
 from app.modules.agents.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
 from app.modules.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
@@ -37,7 +37,7 @@ from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.projects.projects_router import get_reviewable_repositories  # noqa: E402
 from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
-from app.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     plan_repository,
@@ -72,7 +72,7 @@ from app.infrastructure.search.web_search import (  # noqa: E402
     trim_extracted_content,
     validate_search_key,
 )
-from app.search_settings import (  # noqa: E402
+from app.modules.research.search_settings import (  # noqa: E402
     SearchSettings,
     SearchSettingsError,
     load_search_settings,
@@ -597,7 +597,7 @@ class SearchSettingsRouterTests(unittest.TestCase):
                 self.assertEqual(forbidden.status_code, 403)
 
                 # 키 검증 후 저장
-                with patch("app.search_settings_router.validate_search_key") as mocked_validate:
+                with patch("app.modules.research.search_settings_router.validate_search_key") as mocked_validate:
                     saved = self.client.put(
                         "/api/search-settings/providers/tavily/key",
                         headers={"X-Office-Action": "search-provider-key-update"},
@@ -618,7 +618,7 @@ class SearchSettingsRouterTests(unittest.TestCase):
                         ),
                     ),
                 )
-                with patch("app.search_settings_router.search_web", return_value=fake_response):
+                with patch("app.modules.research.search_settings_router.search_web", return_value=fake_response):
                     tested = self.client.post(
                         "/api/search-settings/providers/tavily/test",
                         headers={"X-Office-Action": "search-provider-test"},

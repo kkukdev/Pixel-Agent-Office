@@ -16,7 +16,7 @@ from app.infrastructure.llm.llm_providers import (
     resolve_model_max_tokens,
 )
 from app.core.operational_log import log_event, trace_external_request
-from app.provider_settings import ModelReference, resolve_role_models
+from app.modules.providers.provider_settings import ModelReference, resolve_role_models
 from app.tasks.command_repository import (
     ClaimedCommandTask,
     claim_next_command_task,

@@ -15,8 +15,8 @@ from app.modules.projects.projects_router import (
     get_reviewable_repositories,
     projects_router,
 )
-from app.provider_settings_router import provider_settings_router
-from app.search_settings_router import search_settings_router
+from app.modules.providers.provider_settings_router import provider_settings_router
+from app.modules.research.search_settings_router import search_settings_router
 from app.tasks.research_schedule_router import research_schedules_router
 from app.tasks.task_schemas import _extract_task_summary_fields
 from app.tasks.tasks_router import tasks_router

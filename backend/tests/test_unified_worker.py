@@ -31,7 +31,7 @@ from app.modules.agents.agent_settings import AgentRole, AgentSeat, AgentSetting
 from app.infrastructure.llm import provider_secrets  # noqa: E402
 from app.core.operational_log import worker_run_id  # noqa: E402
 from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
-from app.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     command_worker,
