@@ -22,7 +22,7 @@ def get_task(task_id: str) -> RowMapping | None:
         return connection.execute(
             text("""
                 SELECT t.task_id, t.parent_task_id, t.target_repo_id, t.status, t.priority, t.permission_mode,
-                       t.web_search_mode, t.created_at, t.result_markdown, t.error_code,
+                       t.web_search_mode, t.search_trace_json, t.created_at, t.result_markdown, t.error_code,
                        review.pull_number AS review_pull_number,
                        schedule_run.schedule_id AS research_schedule_id,
                        publication.mode AS review_publish_mode,

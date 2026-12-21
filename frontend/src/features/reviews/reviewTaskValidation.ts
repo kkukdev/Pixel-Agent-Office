@@ -16,6 +16,39 @@ export type ReviewPublicationInfo = {
     error_code: string | null
 }
 
+export type SearchTraceStatus = 'disabled' | 'skipped_no_key' | 'not_needed' | 'searched' | 'failed'
+
+export type SearchStopReason =
+    | 'disabled'
+    | 'skipped_no_key'
+    | 'not_needed'
+    | 'sufficient'
+    | 'max_rounds'
+    | 'query_budget'
+    | 'time_budget'
+    | 'no_new_queries'
+    | 'search_failed'
+
+export type TaskSearchRoundTrace = {
+    round_number: number
+    query_count: number
+    result_count: number
+    extracted_count: number
+    sufficient: boolean | null
+}
+
+export type TaskSearchTrace = {
+    effective_mode: WebSearchMode
+    status: SearchTraceStatus
+    rounds_completed: number
+    max_rounds: number
+    total_queries: number
+    extracted_count: number
+    source_count: number
+    stop_reason: SearchStopReason
+    rounds: TaskSearchRoundTrace[]
+}
+
 export type ReviewTask = {
     task_id: string
     parent_task_id: string | null
@@ -23,6 +56,7 @@ export type ReviewTask = {
     priority: number
     permission_mode: string
     web_search_mode?: WebSearchMode | null
+    search_trace?: TaskSearchTrace | null
     task_kind?: TaskKind | null
     role_id?: string | null
     summary?: string | null
@@ -52,6 +86,120 @@ const VALID_WEB_SEARCH_MODES = new Set<string>(['auto', 'on', 'off'])
 const VALID_ROUTING_MODES = new Set<string>(['direct', 'orchestrated'])
 const VALID_CHANGE_STATUSES = new Set<string>(['pending', 'approved', 'denied'])
 const VALID_CHANGE_FOLLOW_UPS = new Set<string>(['explore_alternatives', 'pm_replan', 'stop'])
+const VALID_SEARCH_TRACE_STATUSES = new Set<string>([
+    'disabled',
+    'skipped_no_key',
+    'not_needed',
+    'searched',
+    'failed',
+])
+const VALID_SEARCH_STOP_REASONS = new Set<string>([
+    'disabled',
+    'skipped_no_key',
+    'not_needed',
+    'sufficient',
+    'max_rounds',
+    'query_budget',
+    'time_budget',
+    'no_new_queries',
+    'search_failed',
+])
+
+const SEARCH_STOP_REASON_LABELS: Record<SearchStopReason, string> = {
+    disabled: '검색 비활성',
+    skipped_no_key: '검색 API 키 미등록',
+    not_needed: '검색 불필요 판단',
+    sufficient: '충분한 근거 확보',
+    max_rounds: '최대 회전 도달',
+    query_budget: '총 쿼리 상한 도달',
+    time_budget: '시간 예산 도달',
+    no_new_queries: '추가 신규 쿼리 없음',
+    search_failed: '검색 오류 폴백',
+}
+
+
+/**
+ * 다회전 웹 검색 조사 과정 요약 객체의 필드·회전 배열 형식 검증
+ *
+ * @param value 서버에서 수신한 조사 과정 요약 객체
+ * @returns 유효한 `TaskSearchTrace` 여부
+ */
+export function isValidTaskSearchTrace(value: unknown): value is TaskSearchTrace {
+    if (typeof value !== 'object' || value === null) return false
+    const trace = value as Partial<TaskSearchTrace>
+    if (
+        typeof trace.effective_mode !== 'string'
+        || !VALID_WEB_SEARCH_MODES.has(trace.effective_mode)
+        || typeof trace.status !== 'string'
+        || !VALID_SEARCH_TRACE_STATUSES.has(trace.status)
+        || !Number.isSafeInteger(trace.rounds_completed)
+        || (trace.rounds_completed as number) < 0
+        || !Number.isSafeInteger(trace.max_rounds)
+        || (trace.max_rounds as number) < 1
+        || !Number.isSafeInteger(trace.total_queries)
+        || (trace.total_queries as number) < 0
+        || !Number.isSafeInteger(trace.extracted_count)
+        || (trace.extracted_count as number) < 0
+        || !Number.isSafeInteger(trace.source_count)
+        || (trace.source_count as number) < 0
+        || typeof trace.stop_reason !== 'string'
+        || !VALID_SEARCH_STOP_REASONS.has(trace.stop_reason)
+        || !Array.isArray(trace.rounds)
+    ) {
+        return false
+    }
+
+    return trace.rounds.every((round) => {
+        if (typeof round !== 'object' || round === null) return false
+        const entry = round as Partial<TaskSearchRoundTrace>
+        return (
+            Number.isSafeInteger(entry.round_number)
+            && (entry.round_number as number) >= 1
+            && Number.isSafeInteger(entry.query_count)
+            && (entry.query_count as number) >= 0
+            && Number.isSafeInteger(entry.result_count)
+            && (entry.result_count as number) >= 0
+            && Number.isSafeInteger(entry.extracted_count)
+            && (entry.extracted_count as number) >= 0
+            && (entry.sufficient === null || entry.sufficient === undefined || typeof entry.sufficient === 'boolean')
+        )
+    })
+}
+
+
+/**
+ * 작업 상세 배지용 웹 검색 조사 과정 한 줄 요약 생성
+ *
+ * @param trace 작업에 저장된 조사 과정 요약
+ * @returns 표시할 요약 문구 또는 비활성 시 null
+ */
+export function formatSearchTraceSummary(trace: TaskSearchTrace): string | null {
+    if (trace.status === 'searched') {
+        const parts: string[] = [`${trace.rounds_completed}회전 검색`]
+        if (trace.extracted_count > 0) {
+            parts.push(`본문 ${trace.extracted_count}건 분석`)
+        }
+        if (trace.source_count > 0) {
+            parts.push(`출처 ${trace.source_count}건`)
+        }
+        return parts.join(' · ')
+    }
+    if (trace.status === 'not_needed') return '검색 생략 (모델 판단)'
+    if (trace.status === 'skipped_no_key') return '검색 생략 (키 미등록)'
+    if (trace.status === 'failed') return '웹 검색 실패 (기본 응답)'
+    return null
+}
+
+
+/**
+ * 조사 루프 종료 사유 코드를 한국어 레이블로 변환
+ *
+ * @param reason 조사 루프 종료 사유 코드
+ * @returns 사용자 표시용 한국어 레이블
+ */
+export function formatSearchStopReasonLabel(reason: SearchStopReason): string {
+    return SEARCH_STOP_REASON_LABELS[reason] ?? reason
+}
 
 
 /**
@@ -139,6 +287,10 @@ export function isValidReviewTask(value: unknown, expectedTaskId: string): value
     }
 
     if (publication != null && !isValidReviewPublication(publication)) {
+        return false
+    }
+
+    if (task.search_trace != null && !isValidTaskSearchTrace(task.search_trace)) {
         return false
     }
 

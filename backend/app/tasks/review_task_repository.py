@@ -205,6 +205,7 @@ def finish_review_task(
     error_code: str | None = None,
     github_review_url: str | None = None,
     review_publication_error: str | None = None,
+    search_trace_json: str | None = None,
 ) -> bool:
     """실행 중인 PR 리뷰의 최종 결과·게시 결과·상태 이력을 단일 트랜잭션에 저장"""
     finished = finish_task_lease(
@@ -214,6 +215,7 @@ def finish_review_task(
         task_kind="review",
         result_markdown=result_markdown,
         error_code=error_code,
+        search_trace_json=search_trace_json,
     )
     if finished:
         # 최종 완료·실패 확정 시 임시 복구용 prepared_markdown 정리

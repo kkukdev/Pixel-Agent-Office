@@ -40,6 +40,44 @@
     gap: var(--space-2);
 }
 
+/* 다회전 웹 검색 조사 과정 요약 바 */
+.task-result-trace-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: 0.5rem var(--space-3);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-surface-recessed);
+    font-size: var(--text-xs);
+}
+
+.task-result-trace-heading {
+    color: var(--text-secondary);
+    font-weight: 600;
+}
+
+.task-result-trace-rounds {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.task-result-trace-round {
+    padding: 0.1875rem 0.5rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pixel);
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+}
+
 .task-result-body {
     padding: var(--space-4);
     min-inline-size: 0;

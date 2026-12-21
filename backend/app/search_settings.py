@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile
 from threading import Lock
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
@@ -21,6 +21,13 @@ WebSearchMode = Literal["auto", "on", "off"]
 DEFAULT_SEARCH_PROVIDER_ORDER: tuple[SearchProviderId, ...] = ("tavily", "brave")
 DEFAULT_SEARCH_MAX_RESULTS = 5
 DEFAULT_SEARCH_TIMEOUT_SECONDS = 10
+DEFAULT_EXTRACT_ENABLED = True
+DEFAULT_EXTRACT_MAX_URLS = 3
+DEFAULT_EXTRACT_MAX_CHARS_PER_URL = 3000
+DEFAULT_EXTRACT_TOTAL_MAX_CHARS = 10000
+DEFAULT_SEARCH_MAX_ROUNDS = 2
+DEFAULT_SEARCH_MAX_TOTAL_QUERIES = 6
+DEFAULT_SEARCH_MAX_PIPELINE_SECONDS = 90
 DEFAULT_ROLE_SEARCH_MODES: dict[str, WebSearchMode] = {
     "researcher": "on",
     "developer": "auto",
@@ -71,6 +78,25 @@ class SearchSettings(BaseModel):
     )
     max_results: int = Field(default=DEFAULT_SEARCH_MAX_RESULTS, ge=1, le=10)
     timeout_seconds: int = Field(default=DEFAULT_SEARCH_TIMEOUT_SECONDS, ge=3, le=30)
+    extract_enabled: bool = Field(default=DEFAULT_EXTRACT_ENABLED)
+    extract_max_urls: int = Field(default=DEFAULT_EXTRACT_MAX_URLS, ge=1, le=5)
+    extract_max_chars_per_url: int = Field(
+        default=DEFAULT_EXTRACT_MAX_CHARS_PER_URL,
+        ge=500,
+        le=8000,
+    )
+    extract_total_max_chars: int = Field(
+        default=DEFAULT_EXTRACT_TOTAL_MAX_CHARS,
+        ge=2000,
+        le=24000,
+    )
+    max_rounds: int = Field(default=DEFAULT_SEARCH_MAX_ROUNDS, ge=1, le=3)
+    max_total_queries: int = Field(default=DEFAULT_SEARCH_MAX_TOTAL_QUERIES, ge=1, le=10)
+    max_pipeline_seconds: int = Field(
+        default=DEFAULT_SEARCH_MAX_PIPELINE_SECONDS,
+        ge=20,
+        le=240,
+    )
     role_defaults: dict[RoleId, WebSearchMode] = Field(
         default_factory=lambda: dict(DEFAULT_ROLE_SEARCH_MODES)
     )
@@ -90,6 +116,15 @@ class SearchSettings(BaseModel):
         if len(set(value)) != len(value):
             raise ValueError("검색 공급자 우선순위에 중복 항목을 넣을 수 없습니다.")
         return value
+
+    @model_validator(mode="after")
+    def validate_extract_budget(self) -> "SearchSettings":
+        """본문 추출 예산 및 다회전 총 쿼리 상한 교차 검증"""
+        if self.extract_total_max_chars < self.extract_max_chars_per_url:
+            raise ValueError("전체 본문 추출 최대 문자 수는 URL당 최대 문자 수 이상이어야 합니다.")
+        if self.max_total_queries < self.max_rounds:
+            raise ValueError("총 검색 쿼리 상한은 최대 재검색 회전 수 이상이어야 합니다.")
+        return self
 
     def mode_for_role(self, role_id: str) -> WebSearchMode:
         """지정 역할에 적용할 기본 웹 검색 모드 반환

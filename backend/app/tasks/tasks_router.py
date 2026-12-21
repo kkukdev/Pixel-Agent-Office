@@ -43,6 +43,7 @@ from app.tasks.task_schemas import (
     TaskSummary,
     _extract_task_summary_fields,
     _task_summary_from_row,
+    parse_task_search_trace,
 )
 
 
@@ -97,6 +98,7 @@ def read_task(task_id: UUID) -> TaskDetail:
         raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
 
     detail = TaskDetail.model_validate({**task, **_extract_task_summary_fields(task)})
+    detail.search_trace = parse_task_search_trace(task["search_trace_json"])
     if task["review_publish_mode"] is not None:
         detail.review_publication = ReviewPublication(
             mode=task["review_publish_mode"],

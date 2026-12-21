@@ -1,6 +1,7 @@
 """GitHub PR 리뷰 작업 점유·diff/배치 리뷰 생성·자동 게시 실행 러너 모듈"""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal
@@ -51,6 +52,7 @@ from app.tasks.tool_permissions import ReviewToolPermissionError, require_review
 from app.tasks.web_search_pipeline import (
     append_search_sources_markdown,
     run_web_search_pipeline,
+    serialize_search_trace,
 )
 
 
@@ -231,7 +233,13 @@ def _run_claimed_review_task(
     error_code = None
     github_url = None
     publication_error = None
+    search_trace_json: str | None = None
     log_event("task_claimed", worker="review", task_id=task.task_id, status="running")
+
+    def capture_search_trace(serialized: str | None) -> None:
+        """웹 검색 파이프라인 완료 직후 추적 요약 JSON 보존"""
+        nonlocal search_trace_json
+        search_trace_json = serialized
 
     # 외부 GitHub·LLM 네트워크 호출 구간에서는 DB 쓰기 트랜잭션을 점유하지 않음
     try:
@@ -243,7 +251,14 @@ def _run_claimed_review_task(
 
         prepared = snapshot["prepared_markdown"]
         if prepared is None:
-            report = _generate_review_report(task, repository, model_runner)
+            report = _generate_review_report(
+                task,
+                repository,
+                model_runner,
+                on_search_trace=capture_search_trace,
+            )
+            if report.search_trace_json is not None:
+                search_trace_json = report.search_trace_json
         else:
             report = ReviewReport(snapshot["base_sha"], snapshot["head_sha"], prepared)
 
@@ -289,6 +304,7 @@ def _run_claimed_review_task(
             error_code=error_code,
             github_review_url=github_url,
             review_publication_error=publication_error,
+            search_trace_json=search_trace_json,
         )
 
     if not saved:
@@ -304,17 +320,20 @@ def _run_claimed_review_task(
 
 @dataclass(frozen=True)
 class ReviewReport:
-    """생성된 PR 리뷰 보고서와 기준 커밋 SHA 쌍"""
+    """생성된 PR 리뷰 보고서와 기준 커밋 SHA 및 웹 검색 추적 요약"""
 
     base_sha: str
     head_sha: str
     markdown: str
+    search_trace_json: str | None = None
 
 
 def _generate_batched_review_report(
     task: ClaimedReviewTask,
     repository: AllowedRepository,
     model_runner: TaskModelRunner,
+    *,
+    on_search_trace: Callable[[str | None], None] | None = None,
 ) -> ReviewReport:
     """단일 diff 조회가 406으로 거절된 대용량 PR의 파일 묶음 단위 분할 리뷰 생성"""
     require_review_tool_permission(
@@ -348,6 +367,9 @@ def _generate_batched_review_report(
         target_repo_id=task.target_repo_id,
         requested_repo_id=repository.repo_id,
     )
+    search_trace_json = serialize_search_trace(search_outcome.trace)
+    if on_search_trace is not None:
+        on_search_trace(search_trace_json)
     sections = [
         f"## PR #{task.pull_number} 리뷰",
         f"- Base: `{files.base_sha}`",
@@ -363,10 +385,16 @@ def _generate_batched_review_report(
         ))
         sections.append(f"### 묶음 {index}/{len(batches)}\n\n{review}")
     report = append_search_sources_markdown("\n\n".join(sections), search_outcome.sources_markdown)
-    return ReviewReport(files.base_sha, files.head_sha, report)
+    return ReviewReport(files.base_sha, files.head_sha, report, search_trace_json=search_trace_json)
 
 
-def _generate_review_report(task: ClaimedReviewTask, repository: AllowedRepository, model_runner: TaskModelRunner) -> ReviewReport:
+def _generate_review_report(
+    task: ClaimedReviewTask,
+    repository: AllowedRepository,
+    model_runner: TaskModelRunner,
+    *,
+    on_search_trace: Callable[[str | None], None] | None = None,
+) -> ReviewReport:
     """PR diff 조회 및 406 초과 응답 시 파일 묶음 리뷰 폴백 수행"""
     require_review_tool_permission(
         "github.read_pull_request_diff",
@@ -387,7 +415,12 @@ def _generate_review_report(task: ClaimedReviewTask, repository: AllowedReposito
         # GitHub diff 크기 제한 초과(406) 시 파일별 패치 분할 모드로 전환
         if error.response.status_code != 406 or error.request.headers.get("accept") != "application/vnd.github.diff":
             raise
-        return _generate_batched_review_report(task, repository, model_runner)
+        return _generate_batched_review_report(
+            task,
+            repository,
+            model_runner,
+            on_search_trace=on_search_trace,
+        )
 
     if not pull_request.diff.strip():
         raise ReviewBatchError("empty_diff", "리뷰할 변경 내용이 없습니다.")
@@ -404,6 +437,9 @@ def _generate_review_report(task: ClaimedReviewTask, repository: AllowedReposito
         target_repo_id=task.target_repo_id,
         requested_repo_id=repository.repo_id,
     )
+    search_trace_json = serialize_search_trace(search_outcome.trace)
+    if on_search_trace is not None:
+        on_search_trace(search_trace_json)
     review = model_runner.run(lambda model: _review_text(
         task, model, pull_request.diff, requested_repo_id=repository.repo_id, part_index=0,
         base_sha=pull_request.base_sha, head_sha=pull_request.head_sha, max_tokens=4096,
@@ -415,7 +451,12 @@ def _generate_review_report(task: ClaimedReviewTask, repository: AllowedReposito
         f"- Head: `{pull_request.head_sha}`\n\n{review}"
     )
     report = append_search_sources_markdown(report, search_outcome.sources_markdown)
-    return ReviewReport(pull_request.base_sha, pull_request.head_sha, report)
+    return ReviewReport(
+        pull_request.base_sha,
+        pull_request.head_sha,
+        report,
+        search_trace_json=search_trace_json,
+    )
 
 
 def _publish_review(task: ClaimedReviewTask, repository: AllowedRepository, report: ReviewReport) -> str:

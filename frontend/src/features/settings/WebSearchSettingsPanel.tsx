@@ -26,6 +26,13 @@ interface SearchSettingsSnapshot {
     provider_order: SearchProviderId[]
     max_results: number
     timeout_seconds: number
+    extract_enabled: boolean
+    extract_max_urls: number
+    extract_max_chars_per_url: number
+    extract_total_max_chars: number
+    max_rounds: number
+    max_total_queries: number
+    max_pipeline_seconds: number
     roles: RoleSearchPolicy[]
 }
 
@@ -39,6 +46,12 @@ interface SearchTestResult {
 const SEARCH_SETTINGS_PATH = '/api/search-settings'
 const MAX_RESULTS_PRESETS = [3, 5, 8, 10] as const
 const TIMEOUT_PRESETS = [5, 10, 15, 20] as const
+const EXTRACT_MAX_URLS_PRESETS = [1, 2, 3, 5] as const
+const EXTRACT_CHARS_PER_URL_PRESETS = [1500, 3000, 5000] as const
+const EXTRACT_TOTAL_CHARS_PRESETS = [6000, 10000, 16000] as const
+const MAX_ROUNDS_PRESETS = [1, 2, 3] as const
+const MAX_TOTAL_QUERIES_PRESETS = [3, 6, 8, 10] as const
+const MAX_PIPELINE_SECONDS_PRESETS = [60, 90, 120, 180] as const
 const MODE_OPTIONS: readonly { value: WebSearchMode; label: string }[] = [
     { value: 'on', label: '항상' },
     { value: 'auto', label: '자동' },
@@ -288,6 +301,13 @@ export function WebSearchSettingsPanel() {
     const [primaryProvider, setPrimaryProvider] = useState<SearchProviderId>('tavily')
     const [maxResults, setMaxResults] = useState(5)
     const [timeoutSeconds, setTimeoutSeconds] = useState(10)
+    const [extractEnabled, setExtractEnabled] = useState(true)
+    const [extractMaxUrls, setExtractMaxUrls] = useState(3)
+    const [extractMaxCharsPerUrl, setExtractMaxCharsPerUrl] = useState(3000)
+    const [extractTotalMaxChars, setExtractTotalMaxChars] = useState(10000)
+    const [maxRounds, setMaxRounds] = useState(2)
+    const [maxTotalQueries, setMaxTotalQueries] = useState(6)
+    const [maxPipelineSeconds, setMaxPipelineSeconds] = useState(90)
     const [roleDefaults, setRoleDefaults] = useState<Record<string, WebSearchMode>>({})
     const [busyKey, setBusyKey] = useState(false)
     const [savingPolicy, setSavingPolicy] = useState(false)
@@ -307,6 +327,13 @@ export function WebSearchSettingsPanel() {
                 setPrimaryProvider(data.provider_order[0] ?? 'tavily')
                 setMaxResults(data.max_results)
                 setTimeoutSeconds(data.timeout_seconds)
+                setExtractEnabled(data.extract_enabled)
+                setExtractMaxUrls(data.extract_max_urls)
+                setExtractMaxCharsPerUrl(data.extract_max_chars_per_url)
+                setExtractTotalMaxChars(data.extract_total_max_chars)
+                setMaxRounds(data.max_rounds ?? 2)
+                setMaxTotalQueries(data.max_total_queries ?? 6)
+                setMaxPipelineSeconds(data.max_pipeline_seconds ?? 90)
                 setRoleDefaults(
                     Object.fromEntries(data.roles.map((role) => [role.role_id, role.default_mode])),
                 )
@@ -347,6 +374,13 @@ export function WebSearchSettingsPanel() {
                     provider_order: providerOrder,
                     max_results: maxResults,
                     timeout_seconds: timeoutSeconds,
+                    extract_enabled: extractEnabled,
+                    extract_max_urls: extractMaxUrls,
+                    extract_max_chars_per_url: extractMaxCharsPerUrl,
+                    extract_total_max_chars: extractTotalMaxChars,
+                    max_rounds: maxRounds,
+                    max_total_queries: maxTotalQueries,
+                    max_pipeline_seconds: maxPipelineSeconds,
                     role_defaults: roleDefaults,
                 },
                 fallbackMessage: '웹 검색 정책을 저장하지 못했습니다.',
@@ -356,6 +390,13 @@ export function WebSearchSettingsPanel() {
                 provider_order: providerOrder,
                 max_results: maxResults,
                 timeout_seconds: timeoutSeconds,
+                extract_enabled: extractEnabled,
+                extract_max_urls: extractMaxUrls,
+                extract_max_chars_per_url: extractMaxCharsPerUrl,
+                extract_total_max_chars: extractTotalMaxChars,
+                max_rounds: maxRounds,
+                max_total_queries: maxTotalQueries,
+                max_pipeline_seconds: maxPipelineSeconds,
                 roles: current.roles.map((role) => ({
                     ...role,
                     default_mode: roleDefaults[role.role_id] ?? role.default_mode,
@@ -426,71 +467,273 @@ export function WebSearchSettingsPanel() {
                     >
                         <fieldset className="role-model-fieldset" disabled={busyKey || savingPolicy}>
                             <div className="concurrency-summary-header">
-                                <h3 className="concurrency-summary-title">검색 우선순위 및 역할별 기본 모드</h3>
+                                <h3 className="concurrency-summary-title">검색 정책 및 역할별 기본 모드</h3>
                                 <Badge tone="brand" mono>
                                     {primaryProvider === 'tavily' ? 'Tavily → Brave' : 'Brave → Tavily'}
                                 </Badge>
                             </div>
 
-                            <div className="web-search-policy-grid">
-                                <div className="settings-field">
-                                    <label htmlFor={prioritySelectId}>기본 검색 공급자 우선순위</label>
-                                    <select
-                                        id={prioritySelectId}
-                                        value={primaryProvider}
-                                        onChange={(event) => {
-                                            setPrimaryProvider(event.target.value as SearchProviderId)
-                                            setPolicyFeedback(null)
-                                        }}
-                                    >
-                                        <option value="tavily">Tavily 우선 (실패 시 Brave 자동 폴백)</option>
-                                        <option value="brave">Brave Search 우선 (실패 시 Tavily 자동 폴백)</option>
-                                    </select>
-                                </div>
+                            <section className="web-search-policy-section" aria-label="기본 검색 설정">
+                                <header className="web-search-section-header">
+                                    <div className="web-search-section-heading">
+                                        <h4 className="web-search-section-title">기본 검색 설정</h4>
+                                        <p className="settings-field-hint">
+                                            기본 검색 공급자 우선순위와 단일 검색 호출당 결과 수·제한 시간을 설정합니다.
+                                        </p>
+                                    </div>
+                                </header>
 
-                                <div className="settings-field">
-                                    <span className="settings-field-label">쿼리당 최대 결과 수</span>
-                                    <div className="model-max-tokens-presets" role="group" aria-label="쿼리당 최대 결과 수">
-                                        {MAX_RESULTS_PRESETS.map((preset) => (
-                                            <button
-                                                key={preset}
-                                                type="button"
-                                                className="model-preset-chip"
-                                                aria-pressed={maxResults === preset}
-                                                onClick={() => {
-                                                    setMaxResults(preset)
-                                                    setPolicyFeedback(null)
-                                                }}
-                                            >
-                                                {preset}건
-                                            </button>
-                                        ))}
+                                <div className="web-search-policy-grid">
+                                    <div className="settings-field">
+                                        <label htmlFor={prioritySelectId}>기본 검색 공급자 우선순위</label>
+                                        <select
+                                            id={prioritySelectId}
+                                            value={primaryProvider}
+                                            onChange={(event) => {
+                                                setPrimaryProvider(event.target.value as SearchProviderId)
+                                                setPolicyFeedback(null)
+                                            }}
+                                        >
+                                            <option value="tavily">Tavily 우선 (실패 시 Brave 자동 폴백)</option>
+                                            <option value="brave">Brave Search 우선 (실패 시 Tavily 자동 폴백)</option>
+                                        </select>
+                                    </div>
+
+                                    <div className="settings-field">
+                                        <span className="settings-field-label">쿼리당 최대 결과 수</span>
+                                        <div className="model-max-tokens-presets" role="group" aria-label="쿼리당 최대 결과 수">
+                                            {MAX_RESULTS_PRESETS.map((preset) => (
+                                                <button
+                                                    key={preset}
+                                                    type="button"
+                                                    className="model-preset-chip"
+                                                    aria-pressed={maxResults === preset}
+                                                    onClick={() => {
+                                                        setMaxResults(preset)
+                                                        setPolicyFeedback(null)
+                                                    }}
+                                                >
+                                                    {preset}건
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="settings-field">
+                                        <span className="settings-field-label">검색 제한 시간</span>
+                                        <div className="model-max-tokens-presets" role="group" aria-label="검색 제한 시간">
+                                            {TIMEOUT_PRESETS.map((preset) => (
+                                                <button
+                                                    key={preset}
+                                                    type="button"
+                                                    className="model-preset-chip"
+                                                    aria-pressed={timeoutSeconds === preset}
+                                                    onClick={() => {
+                                                        setTimeoutSeconds(preset)
+                                                        setPolicyFeedback(null)
+                                                    }}
+                                                >
+                                                    {preset}초
+                                                </button>
+                                            ))}
+                                        </div>
                                     </div>
                                 </div>
+                            </section>
 
-                                <div className="settings-field">
-                                    <span className="settings-field-label">검색 제한 시간</span>
-                                    <div className="model-max-tokens-presets" role="group" aria-label="검색 제한 시간">
-                                        {TIMEOUT_PRESETS.map((preset) => (
-                                            <button
-                                                key={preset}
-                                                type="button"
-                                                className="model-preset-chip"
-                                                aria-pressed={timeoutSeconds === preset}
-                                                onClick={() => {
-                                                    setTimeoutSeconds(preset)
-                                                    setPolicyFeedback(null)
-                                                }}
-                                            >
-                                                {preset}초
-                                            </button>
-                                        ))}
+                            <section className="web-search-policy-section" aria-label="상위 결과 본문 추출 설정">
+                                <header className="web-search-section-header">
+                                    <div className="web-search-section-heading">
+                                        <h4 className="web-search-section-title">상위 결과 본문 추출 (Tavily /extract)</h4>
+                                        <p className="settings-field-hint">
+                                            상위 검색 결과 페이지의 실제 본문을 발췌해 정확도를 높입니다. Tavily 키 미등록·추출 실패 시 스니펫으로 자동 폴백됩니다.
+                                        </p>
+                                    </div>
+                                    <div className="model-max-tokens-presets" role="group" aria-label="본문 추출 사용 여부">
+                                        <button
+                                            type="button"
+                                            className="model-preset-chip"
+                                            aria-pressed={extractEnabled}
+                                            onClick={() => {
+                                                setExtractEnabled(true)
+                                                setPolicyFeedback(null)
+                                            }}
+                                        >
+                                            사용
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="model-preset-chip"
+                                            aria-pressed={!extractEnabled}
+                                            onClick={() => {
+                                                setExtractEnabled(false)
+                                                setPolicyFeedback(null)
+                                            }}
+                                        >
+                                            끄기
+                                        </button>
+                                    </div>
+                                </header>
+
+                                {extractEnabled && (
+                                    <div className="web-search-policy-grid">
+                                        <div className="settings-field">
+                                            <span className="settings-field-label">최대 추출 URL 수</span>
+                                            <div className="model-max-tokens-presets" role="group" aria-label="최대 추출 URL 수">
+                                                {EXTRACT_MAX_URLS_PRESETS.map((preset) => (
+                                                    <button
+                                                        key={preset}
+                                                        type="button"
+                                                        className="model-preset-chip"
+                                                        aria-pressed={extractMaxUrls === preset}
+                                                        onClick={() => {
+                                                            setExtractMaxUrls(preset)
+                                                            setPolicyFeedback(null)
+                                                        }}
+                                                    >
+                                                        {preset}건
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        <div className="settings-field">
+                                            <span className="settings-field-label">URL당 본문 최대 길이</span>
+                                            <div className="model-max-tokens-presets" role="group" aria-label="URL당 본문 최대 길이">
+                                                {EXTRACT_CHARS_PER_URL_PRESETS.map((preset) => (
+                                                    <button
+                                                        key={preset}
+                                                        type="button"
+                                                        className="model-preset-chip"
+                                                        aria-pressed={extractMaxCharsPerUrl === preset}
+                                                        onClick={() => {
+                                                            setExtractMaxCharsPerUrl(preset)
+                                                            if (extractTotalMaxChars < preset) {
+                                                                setExtractTotalMaxChars(preset)
+                                                            }
+                                                            setPolicyFeedback(null)
+                                                        }}
+                                                    >
+                                                        {preset.toLocaleString()}자
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        <div className="settings-field">
+                                            <span className="settings-field-label">전체 본문 총량 예산</span>
+                                            <div className="model-max-tokens-presets" role="group" aria-label="전체 본문 총량 예산">
+                                                {EXTRACT_TOTAL_CHARS_PRESETS.map((preset) => (
+                                                    <button
+                                                        key={preset}
+                                                        type="button"
+                                                        className="model-preset-chip"
+                                                        disabled={preset < extractMaxCharsPerUrl}
+                                                        aria-pressed={extractTotalMaxChars === preset}
+                                                        onClick={() => {
+                                                            setExtractTotalMaxChars(preset)
+                                                            setPolicyFeedback(null)
+                                                        }}
+                                                    >
+                                                        {preset.toLocaleString()}자
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                            </section>
+
+                            <section className="web-search-policy-section" aria-label="다회전 재검색 루프 설정">
+                                <header className="web-search-section-header">
+                                    <div className="web-search-section-heading">
+                                        <h4 className="web-search-section-title">다회전 재검색 루프</h4>
+                                        <p className="settings-field-hint">
+                                            1회는 단일 검색만 수행하며, 2~3회는 1차 결과를 검토해 부족한 정보를 자동으로 추가 검색합니다.
+                                        </p>
+                                    </div>
+                                    <Badge tone="neutral" mono>
+                                        최대 {maxRounds}회전 · 총 {maxTotalQueries}쿼리 · {maxPipelineSeconds}초
+                                    </Badge>
+                                </header>
+
+                                <div className="web-search-policy-grid">
+                                    <div className="settings-field">
+                                        <span className="settings-field-label">최대 재검색 회전 수</span>
+                                        <div className="model-max-tokens-presets" role="group" aria-label="최대 재검색 회전 수">
+                                            {MAX_ROUNDS_PRESETS.map((preset) => (
+                                                <button
+                                                    key={preset}
+                                                    type="button"
+                                                    className="model-preset-chip"
+                                                    aria-pressed={maxRounds === preset}
+                                                    onClick={() => {
+                                                        setMaxRounds(preset)
+                                                        if (maxTotalQueries < preset) {
+                                                            setMaxTotalQueries(preset)
+                                                        }
+                                                        setPolicyFeedback(null)
+                                                    }}
+                                                >
+                                                    {preset}회
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="settings-field">
+                                        <span className="settings-field-label">작업당 총 쿼리 상한</span>
+                                        <div className="model-max-tokens-presets" role="group" aria-label="작업당 총 쿼리 상한">
+                                            {MAX_TOTAL_QUERIES_PRESETS.map((preset) => (
+                                                <button
+                                                    key={preset}
+                                                    type="button"
+                                                    className="model-preset-chip"
+                                                    disabled={preset < maxRounds}
+                                                    aria-pressed={maxTotalQueries === preset}
+                                                    onClick={() => {
+                                                        setMaxTotalQueries(preset)
+                                                        setPolicyFeedback(null)
+                                                    }}
+                                                >
+                                                    {preset}건
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="settings-field">
+                                        <span className="settings-field-label">조사 파이프라인 시간 예산</span>
+                                        <div className="model-max-tokens-presets" role="group" aria-label="조사 파이프라인 시간 예산">
+                                            {MAX_PIPELINE_SECONDS_PRESETS.map((preset) => (
+                                                <button
+                                                    key={preset}
+                                                    type="button"
+                                                    className="model-preset-chip"
+                                                    aria-pressed={maxPipelineSeconds === preset}
+                                                    onClick={() => {
+                                                        setMaxPipelineSeconds(preset)
+                                                        setPolicyFeedback(null)
+                                                    }}
+                                                >
+                                                    {preset}초
+                                                </button>
+                                            ))}
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
+                            </section>
 
-                            <div className="settings-field">
-                                <span className="settings-field-label">역할별 기본 웹 검색 모드</span>
+                            <section className="web-search-policy-section" aria-label="역할별 기본 웹 검색 모드">
+                                <header className="web-search-section-header">
+                                    <div className="web-search-section-heading">
+                                        <h4 className="web-search-section-title">역할별 기본 웹 검색 모드</h4>
+                                        <p className="settings-field-hint">
+                                            항상: 매 작업 시 웹 검색 수행 · 자동: 최신 정보가 필요하다고 판단될 때만 검색 · 끄기: 웹 검색 생략
+                                        </p>
+                                    </div>
+                                </header>
+
                                 <div className="web-search-roles-grid">
                                     {snapshot.roles.map((role) => {
                                         const currentMode = roleDefaults[role.role_id] ?? role.default_mode
@@ -524,10 +767,7 @@ export function WebSearchSettingsPanel() {
                                         )
                                     })}
                                 </div>
-                                <p className="settings-field-hint">
-                                    항상: 매 작업 시 웹 검색 수행 · 자동: 최신 정보가 필요하다고 판단될 때만 검색 · 끄기: 웹 검색 생략
-                                </p>
-                            </div>
+                            </section>
 
                             <div className="role-model-save-bar">
                                 <p className="role-model-save-note">
