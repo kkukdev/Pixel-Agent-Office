@@ -166,7 +166,8 @@ Pixel-Agent-Office/
 │   │   ├── core/          # SQLite 엔진·프로젝트 경로·JSON 운영 로그
 │   │   ├── infrastructure/github/  # GitHub App 인증·PR 조회·리뷰 게시
 │   │   ├── infrastructure/llm/  # NVIDIA·OpenAI·Gemini·EXAONE 어댑터와 공용 공급자 키 저장소
-│   │   ├── integrations/  # GitHub 웹훅 수신 및 웹 검색 연동
+│   │   ├── infrastructure/search/  # Tavily·Brave 검색, 결과 정제 및 폴백
+│   │   ├── integrations/  # GitHub 웹훅 수신 및 이전 연동 경로 제공
 │   │   ├── projects/      # 허용 저장소 설정 및 프로젝트/PR API 라우터
 │   │   ├── tasks/         # 작업 큐·임대·병렬 워커·PM 계획·정기 리서치·리뷰 게시
 │   │   └── main.py        # FastAPI 진입점 및 수명주기 로거 초기화

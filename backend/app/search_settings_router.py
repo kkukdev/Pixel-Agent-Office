@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.agent_settings import AgentSettingsError, load_agent_settings
 from app.auth.github_auth import require_github_session
-from app.integrations.web_search import (
+from app.infrastructure.search.web_search import (
     PROBE_SEARCH_QUERY,
     WebSearchError,
     save_search_provider_key,

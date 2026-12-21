@@ -12,7 +12,7 @@ from app.infrastructure.llm.llm_providers import (
     resolve_llm_timeout_seconds,
     resolve_model_max_tokens,
 )
-from app.integrations.web_search import (
+from app.infrastructure.search.web_search import (
     MAX_QUERY_LENGTH,
     ExtractedContent,
     WebSearchError,

@@ -31,7 +31,7 @@ from app.core import database as app_database, operational_log  # noqa: E402
 from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
 from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.infrastructure.llm import provider_secrets  # noqa: E402
-from app.integrations import web_search  # noqa: E402
+from app.infrastructure.search import web_search  # noqa: E402
 from app.infrastructure.github.github_pull_requests import PullRequestDiff  # noqa: E402
 from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
@@ -56,7 +56,7 @@ from app.tasks.tool_permissions import (  # noqa: E402
     require_review_tool_permission,
     require_web_search_permission,
 )
-from app.integrations.web_search import (  # noqa: E402
+from app.infrastructure.search.web_search import (  # noqa: E402
     MAX_SNIPPET_LENGTH,
     TAVILY_EXTRACT_URL,
     ExtractedContent,
