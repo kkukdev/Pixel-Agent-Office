@@ -5,7 +5,7 @@ import argparse
 from app.agent_settings import AgentSettingsError
 from app.integrations.llm import LLMProviderError
 from app.integrations.llm_providers import require_provider_key
-from app.operational_log import configure_worker_logging, log_event
+from app.core.operational_log import configure_worker_logging, log_event
 from app.provider_settings import ProviderSettingsError, resolve_role_models
 from app.tasks.review_runner import (
     claim_next_review_execution,

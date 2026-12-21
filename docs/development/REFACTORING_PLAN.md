@@ -96,6 +96,8 @@ backend/app/
 
 이동과 로직 추출을 별도 커밋으로 관리한다. 기존 `app.main:app`과 `python -m app.tasks.unified_worker --watch`, 명령·리뷰 개별 워커의 진입점을 유지한다. Alembic의 `target_metadata = None`과 head, 테스트 패치 경로를 대조한다. 내부 호환 모듈은 R5-01에서 호출자와 제거 승인을 확인한다.
 
+R2-01 이후 DB 엔진, 루트 경로, 운영 로그의 구현은 `backend/app/core/`에 있다. 기존 `app.database`, `app.paths`, `app.operational_log`에서 가져와도 동일한 모듈을 참조한다. `backend/alembic.ini`와 `data/pixel-agent-office.sqlite`의 기준 위치는 기존과 같다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

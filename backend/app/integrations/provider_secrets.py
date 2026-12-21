@@ -7,7 +7,7 @@ from threading import Lock
 from dotenv import dotenv_values, set_key
 
 from app.integrations.llm import LLMProviderError
-from app.paths import PROJECT_ROOT
+from app.core.paths import PROJECT_ROOT
 
 
 PROVIDER_SECRETS_PATH = PROJECT_ROOT / "secrets" / "providers.env"

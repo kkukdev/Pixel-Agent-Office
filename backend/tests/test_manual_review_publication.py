@@ -26,7 +26,7 @@ BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import database as app_database  # noqa: E402
+from app.core import database as app_database  # noqa: E402
 from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.integrations import github_app  # noqa: E402
 from app.integrations.github_app import GitHubReviewPublicationError, sync_pull_request_review  # noqa: E402

@@ -116,6 +116,8 @@ Cloudflare Access 인증을 마친 뒤 GitHub 연결 전에는 브라우저에�
 
 ## 운영 상태와 로그 확인
 
+API와 워커는 [공통 운영 로그 모듈](../backend/app/core/operational_log.py)에서 JSON 로그를 표준 출력으로 기록합니다.
+
 운영 호스트에서 관리자 GitHub 로그인을 마친 뒤 `/api/operations/status`를 열어 작업 큐 상태를 확인합니다. `review`는 PR 리뷰 큐이고, `command:researcher`처럼 `command:`로 시작하는 큐는 역할별 명령을 처리합니다. 응답에는 상태별 작업 수, 유효·만료 임대 수, 전체 동시 실행 한도가 표시됩니다.
 
 통합 워커 컨테이너(`worker`)의 기동 상태와 로그는 서버의 프로젝트 디렉터리에서 한 번에 확인합니다. 특정 작업을 조사할 때는 작업 상세의 UUID로 로그를 검색합니다.

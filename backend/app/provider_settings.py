@@ -13,7 +13,7 @@ from app.integrations.exaone import K_EXAONE_MODEL_ID
 from app.integrations.gemini import normalize_gemini_model_id
 from app.integrations.llm_providers import DEFAULT_PROVIDER_ID, LLM_PROVIDERS
 from app.integrations.nvidia import NEMOTRON_LIGHTNING_MODEL
-from app.paths import PROJECT_ROOT
+from app.core.paths import PROJECT_ROOT
 
 
 PROVIDER_SETTINGS_PATH = PROJECT_ROOT / "config" / "providers.yaml"

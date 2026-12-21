@@ -7,8 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app.database import engine
-from app.operational_log import log_event
+from app.core.database import engine
+from app.core.operational_log import log_event
 from app.tasks.permission_repository import expire_task_grants
 from app.tasks.task_history import record_task_status_change
 from app.tasks.task_repository import insert_command_task

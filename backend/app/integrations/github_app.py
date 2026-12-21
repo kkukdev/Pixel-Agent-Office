@@ -12,7 +12,7 @@ import httpx2
 import jwt
 from pydantic import BaseModel, Field, TypeAdapter
 
-from app.paths import PROJECT_ROOT
+from app.core.paths import PROJECT_ROOT
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
 
 

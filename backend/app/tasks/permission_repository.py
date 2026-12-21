@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app.database import engine
+from app.core.database import engine
 from app.tasks.task_history import record_task_status_change
 from app.tasks.tool_permissions import require_review_tool_permission
 

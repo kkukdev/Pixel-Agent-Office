@@ -8,7 +8,7 @@ from app.integrations.llm import ChatMessage, LLMProvider, LLMProviderError
 from app.integrations.nvidia import NvidiaProvider
 from app.integrations.openai_api import OpenAIProvider
 from app.integrations.provider_secrets import read_provider_key
-from app.operational_log import is_external_request_traced, trace_external_request
+from app.core.operational_log import is_external_request_traced, trace_external_request
 
 
 DEFAULT_PROVIDER_ID = "nvidia"

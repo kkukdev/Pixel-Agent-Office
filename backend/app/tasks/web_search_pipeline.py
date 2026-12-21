@@ -25,7 +25,7 @@ from app.integrations.web_search import (
     search_provider_has_key,
     search_web,
 )
-from app.operational_log import log_event, trace_external_request
+from app.core.operational_log import log_event, trace_external_request
 from app.provider_settings import ModelReference
 from app.search_settings import SearchSettings, WebSearchMode, load_search_settings
 from app.tasks.model_execution import TaskModelRunner

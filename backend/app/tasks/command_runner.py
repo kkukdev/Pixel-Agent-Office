@@ -8,14 +8,14 @@ from typing import Literal
 from pydantic import ValidationError
 
 from app.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
-from app.database import engine
+from app.core.database import engine
 from app.integrations.llm import ChatMessage, LLMProviderError
 from app.integrations.llm_providers import (
     complete_model_text,
     resolve_llm_timeout_seconds,
     resolve_model_max_tokens,
 )
-from app.operational_log import log_event, trace_external_request
+from app.core.operational_log import log_event, trace_external_request
 from app.provider_settings import ModelReference, resolve_role_models
 from app.tasks.command_repository import (
     ClaimedCommandTask,

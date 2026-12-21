@@ -17,7 +17,7 @@ from app.integrations.web_search import (
     search_web,
     validate_search_key,
 )
-from app.operational_log import log_event
+from app.core.operational_log import log_event
 from app.provider_settings import RoleId
 from app.search_settings import (
     DEFAULT_EXTRACT_ENABLED,

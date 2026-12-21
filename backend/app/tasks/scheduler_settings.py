@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from app.paths import PROJECT_ROOT
+from app.core.paths import PROJECT_ROOT
 from app.provider_settings import ModelReference, ProviderId
 
 

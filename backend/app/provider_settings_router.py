@@ -26,7 +26,7 @@ from app.integrations.llm_providers import (
     validate_provider_key,
 )
 from app.integrations.provider_secrets import save_provider_key
-from app.operational_log import log_event
+from app.core.operational_log import log_event
 from app.provider_settings import (
     ModelId,
     ModelMaxTokens,

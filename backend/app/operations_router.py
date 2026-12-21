@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.auth.github_auth import require_github_session
-from app.database import engine
+from app.core.database import engine
 from app.tasks.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
 
 

@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app.database import engine
+from app.core.database import engine
 from app.search_settings import WebSearchMode
 from app.tasks.review_task_repository import (
     REVIEW_LEASE_SECONDS,

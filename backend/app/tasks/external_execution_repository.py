@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
-from app.database import engine
+from app.core.database import engine
 from app.tasks.task_leases import TaskLeaseLostError
 
 

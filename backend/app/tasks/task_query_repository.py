@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 
-from app import database as app_database
+from app.core import database as app_database
 
 
 def get_task(task_id: str) -> RowMapping | None:

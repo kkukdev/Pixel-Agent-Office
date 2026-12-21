@@ -29,10 +29,10 @@ BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import database as app_database  # noqa: E402
+from app.core import database as app_database  # noqa: E402
 from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
 from app.integrations import provider_secrets  # noqa: E402
-from app.operational_log import worker_run_id  # noqa: E402
+from app.core.operational_log import worker_run_id  # noqa: E402
 from app.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.tasks import (  # noqa: E402

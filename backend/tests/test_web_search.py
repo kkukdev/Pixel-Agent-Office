@@ -26,7 +26,8 @@ BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import database as app_database, operational_log, search_settings  # noqa: E402
+from app import search_settings  # noqa: E402
+from app.core import database as app_database, operational_log  # noqa: E402
 from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
 from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.integrations import provider_secrets, web_search  # noqa: E402

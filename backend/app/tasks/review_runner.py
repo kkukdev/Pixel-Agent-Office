@@ -10,7 +10,7 @@ import httpx2
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent_settings import AgentRole, load_agent_settings
-from app.database import engine
+from app.core.database import engine
 from app.integrations.github_pull_requests import (
     PullRequestHeadChangedError,
     read_pull_request_diff,
@@ -24,7 +24,7 @@ from app.integrations.llm_providers import (
     resolve_llm_timeout_seconds,
     resolve_model_max_tokens,
 )
-from app.operational_log import log_event, trace_external_request
+from app.core.operational_log import log_event, trace_external_request
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.provider_settings import ModelReference, resolve_role_models
 from app.tasks.external_execution_repository import reserve_external_execution

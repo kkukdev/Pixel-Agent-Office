@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from app.paths import PROJECT_ROOT
+from app.core.paths import PROJECT_ROOT
 
 
 AGENT_SETTINGS_PATH = PROJECT_ROOT / "config" / "agents.yaml"

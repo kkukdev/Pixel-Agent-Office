@@ -15,7 +15,7 @@ from app.integrations.github_pull_requests import (
     list_open_pull_requests,
     pull_request_exists,
 )
-from app.operational_log import log_event
+from app.core.operational_log import log_event
 from app.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.search_settings import WebSearchMode
 from app.tasks.task_repository import create_review_task

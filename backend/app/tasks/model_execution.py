@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from app.integrations.llm import LLMProviderError
 from app.integrations.llm_providers import provider_has_key
-from app.operational_log import log_event
+from app.core.operational_log import log_event
 from app.provider_settings import ModelReference, RoleModels
 from app.tasks.scheduler_settings import SchedulerSettings
 from app.tasks.task_leases import switch_task_lease_model

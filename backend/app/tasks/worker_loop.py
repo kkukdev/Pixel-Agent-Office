@@ -11,7 +11,7 @@ from types import FrameType
 from typing import TypeVar
 from uuid import uuid4
 
-from app.operational_log import log_event, worker_run_id
+from app.core.operational_log import log_event, worker_run_id
 from app.tasks.task_leases import TaskLeaseLostError
 
 

@@ -163,11 +163,11 @@ Pixel-Agent-Office/
 ├── backend/
 │   ├── app/
 │   │   ├── auth/          # GitHub OAuth PKCE 로그인·세션 관리
+│   │   ├── core/          # SQLite 엔진·프로젝트 경로·JSON 운영 로그
 │   │   ├── integrations/  # GitHub App·PR·Webhook 및 LLM 공급자(NVIDIA/OpenAI/Gemini/EXAONE)
 │   │   ├── projects/      # 허용 저장소 설정 및 프로젝트/PR API 라우터
 │   │   ├── tasks/         # 작업 큐·임대·병렬 워커·PM 계획·정기 리서치·리뷰 게시
-│   │   ├── main.py        # FastAPI 진입점 및 수명주기 로거 초기화
-│   │   └── operational_log.py  # 민감 정보 비노출 JSON 구조화 로그
+│   │   └── main.py        # FastAPI 진입점 및 수명주기 로거 초기화
 │   ├── migrations/        # Alembic SQLite 스키마 마이그레이션
 │   └── tests/             # 단위·회귀·병렬 워커·운영 로그 테스트
 ├── frontend/

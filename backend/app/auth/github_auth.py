@@ -13,7 +13,7 @@ import httpx2
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from app.operational_log import log_event
+from app.core.operational_log import log_event
 
 
 github_auth_router = APIRouter(prefix="/api/auth/github")
