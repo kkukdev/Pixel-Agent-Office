@@ -67,6 +67,8 @@ LLM과 웹 검색은 [공용 공급자 키 저장소](../backend/app/infrastruct
 
 역할별 주·예비 모델은 `config/providers.yaml`, 검색 공급자 순서와 역할별 검색 정책은 `config/search.yaml`에 저장합니다. 모델 설정 화면에서 조정하는 역할별 실행 한도는 `config/agents.yaml`, 전역·모델별 한도는 `config/scheduler.yaml`에 저장합니다. [공급자 설정 모듈](../backend/app/modules/providers/) · [검색 설정 모듈](../backend/app/modules/research/)
 
+모델 설정 화면에서 새 API 키를 등록하면 공급자 인증이 성공한 뒤 공용 키 파일을 갱신합니다. 키 등록·삭제와 모델 응답 확인의 운영 이벤트에는 공급자, 결과 또는 오류 코드가 기록됩니다. [공급자 설정 서비스](../backend/app/modules/providers/service.py)
+
 ## Cloudflare Tunnel과 Access 연결
 
 오피스와 같은 Docker 호스트에서 `cloudflared`를 실행합니다. 연결할 Tunnel이 없다면 먼저 Cloudflare에서 Tunnel을 생성하고 커넥터를 실행합니다. 같은 호스트에서 사용 중인 커넥터가 있으면 해당 커넥터에 오피스 경로를 추가할 수 있습니다. [Cloudflare Tunnel 시작 가이드](https://developers.cloudflare.com/tunnel/get-started/)

@@ -112,7 +112,7 @@ class ModelSettingsMaxTokensTests(unittest.TestCase):
 
     def test_provider_model_test_endpoint_uses_request_or_probe_max_tokens(self) -> None:
         """모델 테스트 요청에 max_tokens가 있으면 그대로 전달하고, 없으면 probe_max_tokens를 사용한다."""
-        with patch("app.modules.providers.provider_settings_router.complete_model_text", return_value="OK") as mocked:
+        with patch("app.modules.providers.service.complete_model_text", return_value="OK") as mocked:
             response = test_provider_model(
                 "nvidia",
                 ModelTestRequest(model_id="moonshotai/kimi-k3.1-pro", max_tokens=16384),

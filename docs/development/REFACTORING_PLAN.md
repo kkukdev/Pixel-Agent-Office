@@ -114,6 +114,8 @@ R2-08에서 역할·좌석 설정을 [`modules/agents/`](../../backend/app/modul
 
 R2-09에서 공급자·모델 설정과 라우터를 [`modules/providers/`](../../backend/app/modules/providers/)로, 웹 검색 정책 설정과 라우터를 [`modules/research/`](../../backend/app/modules/research/)로 옮겼다. 기존 네 개의 `app.provider_settings*`, `app.search_settings*` 모듈은 같은 구현을 참조한다. `/api/model-settings`와 `/api/search-settings`의 계약, YAML 기본값·저장 위치, 공용 키 저장소를 유지한다. 역할별 실행 한도는 에이전트 설정에서, 전역·모델별 한도는 스케줄러 설정에서 계속 관리한다.
 
+R2-10에서 모델 설정 조회, 키 검증·저장, 모델 목록·응답 확인, 역할 모델·실행 한도 변경을 [`providers/service.py`](../../backend/app/modules/providers/service.py)로 분리했다. [`providers/schemas.py`](../../backend/app/modules/providers/schemas.py)는 요청·응답 모델을 정의한다. [`provider_settings_router.py`](../../backend/app/modules/providers/provider_settings_router.py)는 인증·CSRF, HTTP 상태 코드 변환, 운영 이벤트를 담당한다. 서비스는 기존 YAML 원자 저장 함수와 공용 키 저장소를 사용한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

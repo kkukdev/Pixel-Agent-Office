@@ -135,6 +135,7 @@ class OperationalLoggingUnitTests(unittest.TestCase):
     def test_provider_key_update_logs_event_without_leaking_api_key(self) -> None:
         """공급자 API 키 저장·실패 로그에 키 원문이 절대 노출되지 않음"""
         fake_api_key = "fake-provider-key-sentinel-abcd1234"
+        upstream_detail = "fixture-provider-raw-response"
         app.dependency_overrides[require_github_session] = lambda: GitHubSession(
             session_id="sess-test",
             access_token="fake-oauth-token-sentinel",
@@ -144,23 +145,38 @@ class OperationalLoggingUnitTests(unittest.TestCase):
 
         client = TestClient(app)
         with (
-            patch("app.modules.providers.provider_settings_router.validate_provider_key"),
-            patch("app.modules.providers.provider_settings_router.save_provider_key"),
+            patch("app.modules.providers.service.validate_provider_key") as validate_key,
+            patch("app.modules.providers.service.save_provider_key") as save_key,
         ):
             response = client.put(
                 "/api/model-settings/providers/nvidia/key",
                 headers={"X-Office-Action": "provider-key-update"},
                 json={"api_key": fake_api_key},
             )
+            validate_key.side_effect = LLMProviderError("authentication", upstream_detail)
+            failed = client.put(
+                "/api/model-settings/providers/nvidia/key",
+                headers={"X-Office-Action": "provider-key-update"},
+                json={"api_key": fake_api_key},
+            )
+            save_key.assert_called_once_with("NVIDIA_API_KEY", fake_api_key)
         self.assertEqual(response.status_code, 204)
+        self.assertEqual(failed.status_code, 422)
+        self.assertNotIn(fake_api_key, failed.text)
+        self.assertNotIn(upstream_detail, failed.text)
 
-        self.assertEqual(len(self.handler.records), 1)
+        self.assertEqual(len(self.handler.records), 2)
         record = self.handler.records[0]
         self.assertEqual(record["event"], "provider_key_updated")
         self.assertEqual(record["provider"], "nvidia")
         self.assertEqual(record["status"], "saved")
+        failure_record = self.handler.records[1]
+        self.assertEqual(failure_record["event"], "provider_key_update_failed")
+        self.assertEqual(failure_record["error_code"], "authentication")
+        self.assertEqual(failure_record["http_status"], 422)
         all_logs = "\n".join(self.handler.raw_messages)
         self.assertNotIn(fake_api_key, all_logs)
+        self.assertNotIn(upstream_detail, all_logs)
         self.assertNotIn("fake-oauth-token-sentinel", all_logs)
 
     def test_expired_github_session_logs_without_leaking_tokens(self) -> None:
