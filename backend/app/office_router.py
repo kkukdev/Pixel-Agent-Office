@@ -11,7 +11,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
 from app.agent_settings import AgentSettings, AgentSettingsError, load_agent_settings
-from app.auth.github_auth import require_github_session
+from app.modules.auth.github_auth import require_github_session
 from app.core.operational_log import log_event
 from app.tasks.task_leases import LeasedOfficeSeat, read_leased_office_seats
 from app.tasks.task_query_repository import (

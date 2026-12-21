@@ -106,6 +106,8 @@ R2-05에서 웹 검색 구현을 [`infrastructure/search/web_search.py`](../../b
 
 R2-06에서 Tavily·Brave의 HTTP 요청과 응답 변환을 [`providers.py`](../../backend/app/infrastructure/search/providers.py)로 분리했다. [`content.py`](../../backend/app/infrastructure/search/content.py)는 URL·텍스트 정제와 본문 절단을, [`formatting.py`](../../backend/app/infrastructure/search/formatting.py)는 프롬프트 참고 자료와 마크다운 출처 생성을, [`models.py`](../../backend/app/infrastructure/search/models.py)는 검색 결과·본문·오류 타입을 담당한다. `web_search.py`는 기존 호출 경로에서 설정 기본값, 공급자 폴백, URL별·전체 본문 예산 및 요청 추적을 적용한다.
 
+R2-07에서 GitHub OAuth 라우터·관리자 세션과 Cloudflare Access 설정·검증 모듈을 [`modules/auth/`](../../backend/app/modules/auth/)로 옮겼다. FastAPI 라우터 조립과 세션 검증 호출자는 새 경로를 사용하고, `app.auth.*`는 같은 구현을 참조한다. `/api/auth/github/*`의 경로와 응답, 세션 쿠키 및 CSRF 검증 방식은 기존과 같다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

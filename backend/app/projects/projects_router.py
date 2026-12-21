@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from ruamel.yaml.error import YAMLError
 
-from app.auth.github_auth import GitHubSession, require_github_session
+from app.modules.auth.github_auth import GitHubSession, require_github_session
 from app.infrastructure.github.github_client import list_user_repository_pairs
 from app.infrastructure.github.github_pull_requests import (
     PullRequestSummary,

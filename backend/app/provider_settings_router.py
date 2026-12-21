@@ -14,7 +14,7 @@ from app.agent_settings import (
     load_agent_settings,
     save_role_parallel_limit,
 )
-from app.auth.github_auth import require_github_session
+from app.modules.auth.github_auth import require_github_session
 from app.infrastructure.llm.gemini import normalize_gemini_model_id
 from app.infrastructure.llm.llm import LLMProviderError
 from app.infrastructure.llm.llm_providers import (

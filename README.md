@@ -162,12 +162,13 @@ pnpm run build
 Pixel-Agent-Office/
 ├── backend/
 │   ├── app/
-│   │   ├── auth/          # GitHub OAuth PKCE 로그인·세션 관리
+│   │   ├── auth/          # 이전 인증 경로 호환
 │   │   ├── core/          # SQLite 엔진·프로젝트 경로·JSON 운영 로그
 │   │   ├── infrastructure/github/  # GitHub App 인증·PR 조회·리뷰 게시
 │   │   ├── infrastructure/llm/  # NVIDIA·OpenAI·Gemini·EXAONE 어댑터와 공용 공급자 키 저장소
 │   │   ├── infrastructure/search/  # Tavily·Brave 검색, 결과 정제 및 폴백
 │   │   ├── integrations/  # GitHub 웹훅 수신 및 이전 연동 경로 제공
+│   │   ├── modules/auth/  # GitHub OAuth PKCE·세션 및 Cloudflare Access 인증
 │   │   ├── projects/      # 허용 저장소 설정 및 프로젝트/PR API 라우터
 │   │   ├── tasks/         # 작업 큐·임대·병렬 워커·PM 계획·정기 리서치·리뷰 게시
 │   │   └── main.py        # FastAPI 진입점 및 수명주기 로거 초기화

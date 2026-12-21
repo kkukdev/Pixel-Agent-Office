@@ -118,6 +118,8 @@ done
 
 Cloudflare Access 인증을 마친 뒤 GitHub 연결 전에는 브라우저에서 `/api/auth/github/session`을 열었을 때 `401`을 확인합니다. 등록한 관리자 계정으로 GitHub 로그인을 완료한 뒤에는 같은 경로가 `200`을 반환합니다.
 
+GitHub 로그인·콜백·로그아웃·세션 라우터와 Cloudflare Access 검증 및 설정 모듈은 [`backend/app/modules/auth/`](../backend/app/modules/auth/)에 있습니다.
+
 연결한 저장소에서 수동 PR 리뷰를 한 건 요청합니다. 작업이 실행되고 설정한 `review_publish_mode`에 따라 결과가 오피스, GitHub PR 또는 양쪽에 표시되는지 확인합니다.
 
 ## 운영 상태와 로그 확인

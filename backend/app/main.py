@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.auth.github_auth import github_auth_router
+from app.modules.auth.github_auth import github_auth_router
 from app.integrations.github_webhook import github_webhook_router
 from app.office_router import office_router
 from app.core.operational_log import configure_api_logging, log_event

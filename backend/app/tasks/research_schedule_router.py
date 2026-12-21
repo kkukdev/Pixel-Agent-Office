@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 
-from app.auth.github_auth import require_github_session
+from app.modules.auth.github_auth import require_github_session
 from app.tasks.research_schedule_repository import (
     ResearchSchedule,
     ResearchScheduleActivity,

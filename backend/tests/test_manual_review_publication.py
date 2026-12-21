@@ -27,7 +27,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.core import database as app_database  # noqa: E402
-from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
+from app.modules.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.infrastructure.github import github_app, github_client, github_pull_requests  # noqa: E402
 from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError, sync_pull_request_review  # noqa: E402
 from app.main import app, get_reviewable_repositories  # noqa: E402

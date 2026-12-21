@@ -29,7 +29,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app import search_settings  # noqa: E402
 from app.core import database as app_database, operational_log  # noqa: E402
 from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
-from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
+from app.modules.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.infrastructure.llm import provider_secrets  # noqa: E402
 from app.infrastructure.search import web_search  # noqa: E402
 from app.infrastructure.github.github_pull_requests import PullRequestDiff  # noqa: E402

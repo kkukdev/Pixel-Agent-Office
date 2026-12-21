@@ -31,7 +31,7 @@ from app.agent_settings import (  # noqa: E402
     load_agent_settings,
     save_role_parallel_limit,
 )
-from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
+from app.modules.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
 from app.infrastructure.llm.llm_providers import LLM_PROVIDERS, resolve_model_max_tokens  # noqa: E402
 from app.main import app  # noqa: E402
 from app.provider_settings import (  # noqa: E402
