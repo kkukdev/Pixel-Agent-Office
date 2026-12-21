@@ -32,12 +32,12 @@ from app.infrastructure.github import github_app, github_client, github_pull_req
 from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError, sync_pull_request_review  # noqa: E402
 from app.main import app, get_reviewable_repositories  # noqa: E402
 from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
+from app.modules.tasks import task_repository  # noqa: E402
 from app.tasks import (  # noqa: E402
     external_execution_repository,
     review_publication_repository,
     review_runner,
     task_leases,
-    task_repository,
 )
 from app.tasks.external_execution_repository import (  # noqa: E402
     confirm_external_execution,
@@ -50,7 +50,7 @@ from app.tasks.review_publication_repository import (  # noqa: E402
     save_review_publication_commits,
     snapshot_review_publication,
 )
-from app.tasks.task_repository import (  # noqa: E402
+from app.modules.tasks.task_repository import (  # noqa: E402
     ClaimedReviewTask,
     claim_review_task,
     create_review_task,

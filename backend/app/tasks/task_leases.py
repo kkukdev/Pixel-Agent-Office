@@ -9,7 +9,7 @@ from sqlalchemy.engine import Connection
 from app.modules.agents.agent_settings import AgentRole, AgentSeat
 from app.core.database import engine
 from app.tasks.permission_repository import expire_task_grants
-from app.tasks.task_history import record_task_status_change
+from app.modules.tasks.task_history import record_task_status_change
 
 
 TASK_LEASE_SECONDS = 3600

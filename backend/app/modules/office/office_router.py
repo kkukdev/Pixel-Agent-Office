@@ -14,12 +14,12 @@ from app.modules.agents.agent_settings import AgentSettings, AgentSettingsError,
 from app.modules.auth.github_auth import require_github_session
 from app.core.operational_log import log_event
 from app.tasks.task_leases import LeasedOfficeSeat, read_leased_office_seats
-from app.tasks.task_query_repository import (
+from app.modules.tasks.task_query_repository import (
     count_active_reviews,
     list_task_status_events,
     read_task_snapshot,
 )
-from app.tasks.task_schemas import _task_summary_from_row
+from app.modules.tasks.task_schemas import _task_summary_from_row
 
 
 office_router = APIRouter()

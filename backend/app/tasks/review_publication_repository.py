@@ -16,7 +16,7 @@ from app.tasks.external_execution_repository import (
     confirm_external_execution,
     discard_unsubmitted_external_execution,
 )
-from app.tasks.task_history import record_task_status_change
+from app.modules.tasks.task_history import record_task_status_change
 from app.tasks.review_task_repository import ClaimedReviewTask, ReviewLeaseLostError
 
 

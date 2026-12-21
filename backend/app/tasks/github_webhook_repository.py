@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from app.core.database import engine
 from app.modules.projects.repository_settings import AllowedRepository
-from app.tasks.task_repository import insert_review_task
+from app.modules.tasks.task_repository import insert_review_task
 
 
 WebhookDeliveryOutcome = Literal["queued", "duplicate_delivery", "policy_skipped", "duplicate_head"]

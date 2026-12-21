@@ -35,13 +35,13 @@ from app.infrastructure.llm import provider_secrets  # noqa: E402
 from app.core.operational_log import worker_run_id  # noqa: E402
 from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.modules.tasks import task_repository  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     research_schedule_repository,
     research_scheduler,
     review_runner,
     task_leases,
-    task_repository,
 )
 from app.tasks.scheduler_settings import SchedulerSettings  # noqa: E402
 from app.tasks.task_leases import TaskLeaseLostError, read_leased_office_seats  # noqa: E402

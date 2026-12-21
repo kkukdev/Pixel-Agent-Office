@@ -175,8 +175,9 @@ Pixel-Agent-Office/
 │   │   ├── modules/projects/  # 허용 저장소 설정과 프로젝트·PR 조회 및 리뷰 접수
 │   │   ├── modules/providers/ # 역할별 공급자·모델 설정 API
 │   │   ├── modules/research/  # 웹 검색 공급자·역할별 검색 정책 설정 API
+│   │   ├── modules/tasks/     # 작업 API·조회·저장 및 상태 이력
 │   │   ├── projects/      # 이전 프로젝트 경로 호환
-│   │   ├── tasks/         # 작업 큐·임대·병렬 워커·PM 계획·정기 리서치·리뷰 게시
+│   │   ├── tasks/         # 임대·병렬 워커·PM 계획·정기 리서치·리뷰 게시 및 이전 작업 경로 호환
 │   │   └── main.py        # FastAPI 진입점 및 수명주기 로거 초기화
 │   ├── migrations/        # Alembic SQLite 스키마 마이그레이션
 │   └── tests/             # 단위·회귀·병렬 워커·운영 로그 테스트

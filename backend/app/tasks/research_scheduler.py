@@ -8,7 +8,7 @@ from sqlalchemy import text
 from app.core.database import engine
 from app.core.operational_log import log_event
 from app.tasks.research_schedule_repository import ResearchSchedule, list_enabled_research_schedules
-from app.tasks.task_repository import insert_command_task
+from app.modules.tasks.task_repository import insert_command_task
 
 
 @dataclass(frozen=True)

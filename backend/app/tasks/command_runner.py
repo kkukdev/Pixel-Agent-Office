@@ -17,7 +17,7 @@ from app.infrastructure.llm.llm_providers import (
 )
 from app.core.operational_log import log_event, trace_external_request
 from app.modules.providers.provider_settings import ModelReference, resolve_role_models
-from app.tasks.command_repository import (
+from app.modules.tasks.command_repository import (
     ClaimedCommandTask,
     claim_next_command_task,
     read_prerequisite_results,

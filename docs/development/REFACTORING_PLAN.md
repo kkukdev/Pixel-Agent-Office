@@ -118,6 +118,8 @@ R2-10에서 모델 설정 조회, 키 검증·저장, 모델 목록·응답 확�
 
 R2-11에서 웹 검색 설정 조회, 키 검증·저장, 테스트 검색, 역할별 정책 저장을 [`research/service.py`](../../backend/app/modules/research/service.py)로 분리했다. [`research/schemas.py`](../../backend/app/modules/research/schemas.py)는 요청·응답과 본문 추출·다회전 예산 검증을 담당한다. [`search_settings_router.py`](../../backend/app/modules/research/search_settings_router.py)는 인증·CSRF, HTTP 상태 코드 변환, 운영 이벤트를 처리한다. 기존 `config/search.yaml` 기본값과 원자 저장 방식을 유지한다.
 
+R2-12에서 작업 라우터·스키마와 작업 조회·저장·상태 이력·명령 저장소를 [`modules/tasks/`](../../backend/app/modules/tasks/)로 옮겼다. FastAPI 조립, 오피스 SSE, 프로젝트 리뷰 접수와 작업 워커는 새 경로를 사용하며 해당 `app.tasks.*` 경로도 같은 구현을 참조한다. `/api/tasks` 하위 API, 작업 요약·검색 trace, 상태 변경과 이력 삽입의 트랜잭션 및 `/api/events`의 커서 동작을 유지한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

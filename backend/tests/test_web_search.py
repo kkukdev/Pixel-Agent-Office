@@ -38,6 +38,7 @@ from app.main import app  # noqa: E402
 from app.modules.projects.projects_router import get_reviewable_repositories  # noqa: E402
 from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.modules.tasks import task_repository  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     plan_repository,
@@ -46,7 +47,6 @@ from app.tasks import (  # noqa: E402
     review_publication_repository,
     review_runner,
     task_leases,
-    task_repository,
     web_search_pipeline,
 )
 from app.tasks.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
@@ -860,7 +860,7 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
                 requested_repo_id=9999,
             )
 
-        with patch("app.tasks.tasks_router.load_agent_settings", return_value=self.agent_settings):
+        with patch("app.modules.tasks.tasks_router.load_agent_settings", return_value=self.agent_settings):
             cmd_resp = self.client.post(
                 "/api/tasks/commands",
                 headers={"X-Office-Action": "task-command-create"},

@@ -33,6 +33,7 @@ from app.infrastructure.github.github_review_publisher import GitHubReviewPublic
 from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.modules.tasks import task_repository  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     external_execution_repository,
@@ -43,9 +44,8 @@ from app.tasks import (  # noqa: E402
     research_scheduler,
     review_publication_repository,
     task_leases,
-    task_repository,
 )
-from app.tasks.command_repository import ClaimedCommandTask  # noqa: E402
+from app.modules.tasks.command_repository import ClaimedCommandTask  # noqa: E402
 from app.tasks.external_execution_repository import ExternalExecution  # noqa: E402
 from app.tasks.model_execution import TaskModelRunner  # noqa: E402
 from app.tasks.research_schedule_repository import ResearchScheduleRequest  # noqa: E402

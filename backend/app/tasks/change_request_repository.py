@@ -8,7 +8,7 @@ from sqlalchemy.engine import Connection
 
 from app.core.database import engine
 from app.tasks.permission_repository import expire_task_grants
-from app.tasks.task_history import record_task_status_change
+from app.modules.tasks.task_history import record_task_status_change
 
 
 ChangeDecision = Literal["approved", "denied"]

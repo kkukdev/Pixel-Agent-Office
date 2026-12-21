@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.core.operational_log import log_event
-from app.tasks.task_history import record_task_status_change
+from app.modules.tasks.task_history import record_task_status_change
 from app.tasks.task_leases import TaskLeaseLostError, finish_task_lease
 
 
