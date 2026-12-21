@@ -102,7 +102,9 @@ R2-02에서 LLM 계약, 레지스트리, HTTP 전송, 4개 공급자 어댑터�
 
 R2-03에서 GitHub App 인증·PR 조회·리뷰 게시 구현을 `backend/app/infrastructure/github/`로 옮겼다. R2-04부터 PR 조회·게시와 프로젝트 조회는 [`github_client.py`](../../backend/app/infrastructure/github/github_client.py)의 App 인증·설치 토큰·HTTP 클라이언트를 사용한다. `github_app.py`에서 기존 인증 및 PR 심볼을 호환 제공한다. 웹훅 라우터와 `/api/webhooks/github`는 기존 경로를 사용한다.
 
-R2-05에서 Tavily·Brave 검색, 본문 추출, 결과 정제와 폴백 구현을 [`infrastructure/search/web_search.py`](../../backend/app/infrastructure/search/web_search.py)로 옮겼다. 검색 설정 라우터와 작업 검색 파이프라인은 새 경로를 사용한다. 기존 `app.integrations.web_search`는 같은 구현을 참조하며, 공급자 호출과 응답 가공의 책임 분리는 R2-06에서 진행한다.
+R2-05에서 웹 검색 구현을 [`infrastructure/search/web_search.py`](../../backend/app/infrastructure/search/web_search.py)로 옮겼다. 검색 설정 라우터와 작업 검색 파이프라인은 새 경로를 사용한다. 기존 `app.integrations.web_search`도 같은 모듈을 참조한다.
+
+R2-06에서 Tavily·Brave의 HTTP 요청과 응답 변환을 [`providers.py`](../../backend/app/infrastructure/search/providers.py)로 분리했다. [`content.py`](../../backend/app/infrastructure/search/content.py)는 URL·텍스트 정제와 본문 절단을, [`formatting.py`](../../backend/app/infrastructure/search/formatting.py)는 프롬프트 참고 자료와 마크다운 출처 생성을, [`models.py`](../../backend/app/infrastructure/search/models.py)는 검색 결과·본문·오류 타입을 담당한다. `web_search.py`는 기존 호출 경로에서 설정 기본값, 공급자 폴백, URL별·전체 본문 예산 및 요청 추적을 적용한다.
 
 ## 4. 프론트엔드 목표 구조
 

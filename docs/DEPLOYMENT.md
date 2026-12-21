@@ -59,6 +59,8 @@ LLM API 키와 웹 검색 API 키(Tavily·Brave, 선택 사항)는 첫 로그인
 
 LLM과 웹 검색은 [공용 공급자 키 저장소](../backend/app/infrastructure/llm/provider_secrets.py)를 사용합니다. 키 파일에 항목이 정의돼 있으면 파일 값을 사용하고, 정의되지 않았을 때만 환경 변수를 확인합니다.
 
+웹 검색은 설정된 공급자 순서에 따라 실패 시 다음 공급자를 시도합니다. 본문 추출을 켜면 Tavily를 사용하며, 본문을 가져오지 못한 URL은 검색 결과의 스니펫을 사용합니다. 공급자 호출과 결과 가공의 코드 위치는 [백엔드 이전 계획](development/REFACTORING_PLAN.md#3-백엔드-목표-구조)에서 확인할 수 있습니다.
+
 역할·스케줄러·공급자·웹 검색 설정을 파일에서 관리하려면 `config/`의 예제 파일을 참고합니다. 통합 워커(`worker`)는 `config/agents.yaml`에 정의된 전체 역할을 동적으로 읽어 처리하므로 역할을 조정해도 `compose.yaml` 명령을 수정할 필요가 없습니다.
 
 ## Cloudflare Tunnel과 Access 연결
