@@ -1,5 +1,0 @@
-max_results: 5
-provider_order: [tavily, brave]
-role_defaults: {developer: auto, editor: auto, planner: auto, pm: off, qa: auto, 
-    researcher: on}
-timeout_seconds: 10
