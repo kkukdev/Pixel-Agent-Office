@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from threading import Event
 from typing import Literal
 
-from app.agent_settings import AgentSettingsError, load_agent_settings
+from app.modules.agents.agent_settings import AgentSettingsError, load_agent_settings
 from app.infrastructure.llm.llm import LLMProviderError
 from app.infrastructure.llm.llm_providers import provider_has_key
 from app.core.operational_log import configure_worker_logging, log_event

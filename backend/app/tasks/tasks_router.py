@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
 
-from app.agent_settings import AgentSettingsError, load_agent_settings
+from app.modules.agents.agent_settings import AgentSettingsError, load_agent_settings
 from app.modules.auth.github_auth import GitHubSession, require_github_session
 from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError
 from app.core.operational_log import log_event

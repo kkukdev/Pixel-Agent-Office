@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from app.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
+from app.modules.agents.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
 from app.core.database import engine
 from app.infrastructure.llm.llm import ChatMessage, LLMProviderError
 from app.infrastructure.llm.llm_providers import (

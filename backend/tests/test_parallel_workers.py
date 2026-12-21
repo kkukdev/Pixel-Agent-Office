@@ -30,7 +30,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.core import database as app_database  # noqa: E402
-from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
+from app.modules.agents.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
 from app.infrastructure.llm import provider_secrets  # noqa: E402
 from app.core.operational_log import worker_run_id  # noqa: E402
 from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402

@@ -22,8 +22,8 @@ REPO_ROOT = BACKEND_DIR.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import agent_settings  # noqa: E402
-from app.agent_settings import (  # noqa: E402
+from app.modules.agents import agent_settings  # noqa: E402
+from app.modules.agents.agent_settings import (  # noqa: E402
     AgentRole,
     AgentRoleLimitError,
     AgentRoleNotFoundError,

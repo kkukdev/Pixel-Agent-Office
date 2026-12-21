@@ -2,7 +2,7 @@
 
 import argparse
 
-from app.agent_settings import AgentSettingsError
+from app.modules.agents.agent_settings import AgentSettingsError
 from app.infrastructure.llm.llm import LLMProviderError
 from app.infrastructure.llm.llm_providers import require_provider_key
 from app.core.operational_log import configure_worker_logging, log_event

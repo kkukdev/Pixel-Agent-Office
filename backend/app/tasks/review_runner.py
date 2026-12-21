@@ -9,7 +9,7 @@ from typing import Literal
 import httpx2
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.agent_settings import AgentRole, load_agent_settings
+from app.modules.agents.agent_settings import AgentRole, load_agent_settings
 from app.core.database import engine
 from app.infrastructure.github.github_pull_requests import (
     PullRequestHeadChangedError,

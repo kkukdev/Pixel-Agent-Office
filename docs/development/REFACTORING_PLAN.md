@@ -110,6 +110,8 @@ R2-07에서 GitHub OAuth 라우터·관리자 세션과 Cloudflare Access 설정
 
 R2-22에서 프로젝트·PR 조회와 수동 리뷰 접수 라우터 및 허용 저장소 설정 로더를 [`modules/projects/`](../../backend/app/modules/projects/)로 옮겼다. FastAPI 조립, 작업 라우터, GitHub 연동과 리뷰 워커는 새 경로를 사용하며 `app.projects.*`도 같은 구현을 참조한다. `config/repos.yaml`의 위치와 형식, GitHub App 설치 범위 검사 및 `/api/projects` 하위 API 계약은 기존과 같다.
 
+R2-08에서 역할·좌석 설정을 [`modules/agents/`](../../backend/app/modules/agents/)로, 헬스체크·좌석 상태·작업 SSE를 [`modules/office/`](../../backend/app/modules/office/)로, 작업 큐·실행 임대 상태를 [`modules/operations/`](../../backend/app/modules/operations/)로 옮겼다. 이전 `app.agent_settings`, `app.office_router`, `app.operations_router` 경로에서도 각 구현을 참조한다. `config/agents.yaml`, 15개 좌석 ID, 기존 HTTP·SSE 계약을 유지한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

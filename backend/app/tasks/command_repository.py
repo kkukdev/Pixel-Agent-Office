@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app.agent_settings import AgentRole
+from app.modules.agents.agent_settings import AgentRole
 from app.search_settings import WebSearchMode
 from app.tasks.task_history import record_task_status_change
 from app.tasks.task_leases import AVAILABLE_LEASE_SEAT, RUN_SLOT_AVAILABLE, TASK_LEASE_SECONDS, seat_candidates

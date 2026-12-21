@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from app.agent_settings import AgentSettingsError, load_agent_settings
+from app.modules.agents.agent_settings import AgentSettingsError, load_agent_settings
 from app.modules.auth.github_auth import require_github_session
 from app.infrastructure.search.web_search import (
     PROBE_SEARCH_QUERY,

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from app.agent_settings import (
+from app.modules.agents.agent_settings import (
     AgentRoleLimitError,
     AgentRoleNotFoundError,
     AgentSettingsError,

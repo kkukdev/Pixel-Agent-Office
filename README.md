@@ -168,7 +168,10 @@ Pixel-Agent-Office/
 │   │   ├── infrastructure/llm/  # NVIDIA·OpenAI·Gemini·EXAONE 어댑터와 공용 공급자 키 저장소
 │   │   ├── infrastructure/search/  # Tavily·Brave 검색, 결과 정제 및 폴백
 │   │   ├── integrations/  # GitHub 웹훅 수신 및 이전 연동 경로 제공
+│   │   ├── modules/agents/    # 에이전트 역할·좌석 설정
 │   │   ├── modules/auth/  # GitHub OAuth PKCE·세션 및 Cloudflare Access 인증
+│   │   ├── modules/office/    # 헬스체크·좌석 상태 조회·작업 SSE
+│   │   ├── modules/operations/  # 작업 큐·실행 임대 상태 조회
 │   │   ├── modules/projects/  # 허용 저장소 설정과 프로젝트·PR 조회 및 리뷰 접수
 │   │   ├── projects/      # 이전 프로젝트 경로 호환
 │   │   ├── tasks/         # 작업 큐·임대·병렬 워커·PM 계획·정기 리서치·리뷰 게시

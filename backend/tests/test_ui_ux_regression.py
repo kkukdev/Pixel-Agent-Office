@@ -19,7 +19,7 @@ FRONTEND_ASSETS = REPO_ROOT / "frontend" / "public" / "assets"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.agent_settings import OFFICE_SEAT_IDS, load_agent_settings  # noqa: E402
+from app.modules.agents.agent_settings import OFFICE_SEAT_IDS, load_agent_settings  # noqa: E402
 from app.main import _extract_task_summary_fields, app  # noqa: E402
 
 
