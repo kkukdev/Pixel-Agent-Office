@@ -47,15 +47,31 @@ chmod 600 .env
 
 설치 환경에서 사용할 GitHub App을 등록하고 리뷰할 저장소에 설치합니다. PR을 읽고 리뷰를 생성하려면 `Contents`와 `Pull requests` 읽기 권한이 필요합니다. GitHub PR에 결과를 게시하려면 비공개 저장소와 `Pull requests` 쓰기 권한을 준비합니다. [GitHub App 등록 문서](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
 
+코드에서 설치 토큰과 저장소 접근은 [GitHub 클라이언트](../backend/app/infrastructure/github/github_client.py), PR 조회와 리뷰 게시는 같은 패키지의 [PR 조회 모듈](../backend/app/infrastructure/github/github_pull_requests.py)과 [리뷰 게시 모듈](../backend/app/infrastructure/github/github_review_publisher.py)이 담당합니다. 웹훅 수신은 [기존 라우터](../backend/app/integrations/github_webhook.py)의 `/api/webhooks/github`에서 처리합니다.
+
 - 서버 `.env`에 `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_AUTH_ADMIN_USER_ID`를 입력합니다. 관리자 식별자는 해당 GitHub 계정의 숫자 ID입니다.
 - GitHub App의 Redirect URI와 `.env`의 `GITHUB_AUTH_REDIRECT_URI`에 같은 운영 HTTPS 주소를 설정합니다. 예를 들어 운영 호스트가 `office.example.com`이면 주소는 `https://office.example.com/api/auth/github/callback`입니다.
 - `config/repos.yaml`에 오피스에서 사용할 `project_id`, 리뷰할 저장소의 `repo_id`, 해당 GitHub App의 `installation_id`를 입력합니다. GitHub App 개인 키는 `secrets/github-app.pem`에 저장하고 `chmod 600 secrets/github-app.pem`을 적용합니다.
+
+프로젝트 목록은 허용 목록과 로그인 사용자가 접근할 수 있는 App 설치·저장소의 조합을 대조합니다. PR 조회와 리뷰 접수는 해당 저장소로 제한된 설치 토큰의 범위를 확인합니다. 프로젝트 조회·리뷰 접수 라우터와 허용 목록 로더는 [프로젝트 모듈](../backend/app/modules/projects/)에 있습니다.
 
 ### 작업 실행 설정
 
 LLM API 키와 웹 검색 API 키(Tavily·Brave, 선택 사항)는 첫 로그인 후 관리자 설정 화면에서 등록할 수 있습니다. 파일로 미리 준비하려면 [`secrets/providers.env.example`](../secrets/providers.env.example)을 참고해 `secrets/providers.env`를 만들고 `chmod 600 secrets/providers.env`을 적용합니다. 역할별 모델 설정이 없으면 기본 공급자는 NVIDIA입니다.
 
-역할·스케줄러·공급자·웹 검색 설정을 파일에서 관리하려면 `config/`의 예제 파일을 참고합니다. 통합 워커(`worker`)는 `config/agents.yaml`에 정의된 전체 역할을 동적으로 읽어 처리하므로 역할을 조정해도 `compose.yaml` 명령을 수정할 필요가 없습니다.
+LLM과 웹 검색은 [공용 공급자 키 저장소](../backend/app/infrastructure/llm/provider_secrets.py)를 사용합니다. 키 파일에 항목이 정의돼 있으면 파일 값을 사용하고, 정의되지 않았을 때만 환경 변수를 확인합니다.
+
+웹 검색은 설정된 공급자 순서에 따라 실패 시 다음 공급자를 시도합니다. 본문 추출을 켜면 Tavily를 사용하며, 본문을 가져오지 못한 URL은 검색 결과의 스니펫을 사용합니다. 공급자 호출과 결과 가공의 코드 위치는 [백엔드 이전 계획](development/REFACTORING_PLAN.md#3-백엔드-목표-구조)에서 확인할 수 있습니다.
+
+명령과 PR 리뷰는 역할별 기본 검색 모드와 회전·쿼리·시간 예산을 [공용 검색 파이프라인](../backend/app/modules/research/web_search_pipeline.py)에서 적용합니다.
+
+역할·스케줄러·공급자·웹 검색 설정을 파일에서 관리하려면 `config/`의 예제 파일을 참고합니다. 통합 워커(`worker`)는 `config/agents.yaml`에 정의된 전체 역할을 동적으로 읽어 처리하므로 역할을 조정해도 `compose.yaml` 명령을 수정할 필요가 없습니다. [Compose](../compose.yaml)의 `python -m app.tasks.unified_worker --watch`는 기존 모듈 경로를 통해 [통합 워커](../backend/app/workers/unified_worker.py)의 `main()`을 호출합니다.
+
+역할별 주·예비 모델은 `config/providers.yaml`, 검색 공급자 순서와 역할별 검색 정책은 `config/search.yaml`에 저장합니다. 모델 설정 화면에서 조정하는 역할별 실행 한도는 `config/agents.yaml`, 전역·모델별 한도는 `config/scheduler.yaml`에 저장합니다. [공급자 설정 모듈](../backend/app/modules/providers/) · [검색 설정 모듈](../backend/app/modules/research/)
+
+모델 설정 화면에서 새 API 키를 등록하면 공급자 인증이 성공한 뒤 공용 키 파일을 갱신합니다. 키 등록·삭제와 모델 응답 확인의 운영 이벤트에는 공급자, 결과 또는 오류 코드가 기록됩니다. [공급자 설정 서비스](../backend/app/modules/providers/service.py)
+
+웹 검색 키는 Tavily 또는 Brave 테스트 검색으로 확인한 뒤 같은 키 파일에 저장합니다. 역할별 검색 모드는 `config/agents.yaml`에 정의된 역할을 기준으로 검증합니다. 본문 추출의 총 문자 예산은 URL 하나의 상한 이상이어야 하며, 총 검색 쿼리 상한은 최대 검색 회전 수 이상이어야 합니다. [검색 설정 서비스](../backend/app/modules/research/service.py)
 
 ## Cloudflare Tunnel과 Access 연결
 
@@ -112,9 +128,13 @@ done
 
 Cloudflare Access 인증을 마친 뒤 GitHub 연결 전에는 브라우저에서 `/api/auth/github/session`을 열었을 때 `401`을 확인합니다. 등록한 관리자 계정으로 GitHub 로그인을 완료한 뒤에는 같은 경로가 `200`을 반환합니다.
 
+GitHub 로그인·콜백·로그아웃·세션 라우터와 Cloudflare Access 검증 및 설정 모듈은 [`backend/app/modules/auth/`](../backend/app/modules/auth/)에 있습니다.
+
 연결한 저장소에서 수동 PR 리뷰를 한 건 요청합니다. 작업이 실행되고 설정한 `review_publish_mode`에 따라 결과가 오피스, GitHub PR 또는 양쪽에 표시되는지 확인합니다.
 
 ## 운영 상태와 로그 확인
+
+API와 워커는 [공통 운영 로그 모듈](../backend/app/core/operational_log.py)에서 JSON 로그를 표준 출력으로 기록합니다.
 
 운영 호스트에서 관리자 GitHub 로그인을 마친 뒤 `/api/operations/status`를 열어 작업 큐 상태를 확인합니다. `review`는 PR 리뷰 큐이고, `command:researcher`처럼 `command:`로 시작하는 큐는 역할별 명령을 처리합니다. 응답에는 상태별 작업 수, 유효·만료 임대 수, 전체 동시 실행 한도가 표시됩니다.
 
@@ -127,6 +147,8 @@ docker compose logs --no-color --since=30m worker | grep -F "$task_id"
 ```
 
 특정 역할 로그만 좁혀 보고 싶을 때는 `command:researcher` 또는 `"worker": "review"` 패턴으로 필터링할 수 있습니다. `task_claimed`는 작업을 가져온 시점, `task_outcome`은 결과 또는 대기 상태를 저장한 시점, `task_requeued`는 만료 임대를 복구한 시점입니다. `external_request_*` 이벤트에서 공급자, 호출 종류, 소요 시간과 실패 유형을 확인합니다. 작업 로그의 `run_id`로 워커의 시작과 종료, 재시작 전후의 실행을 구분할 수 있습니다. 작업 프롬프트, PR 변경 내용, 응답 본문과 자격 증명은 워커 이벤트 필드에 포함하지 않습니다.
+
+`task_requeued`는 [점유 트랜잭션](../backend/app/workers/task_claim.py)이 커밋된 뒤 기록됩니다. 복구된 작업을 같은 폴링에서 다시 점유할 수 있으며, 이전 임대 토큰으로 도착한 결과는 DB의 현재 실행 상태를 바꾸지 못합니다.
 
 ## 업데이트와 데이터 유지
 
@@ -142,6 +164,10 @@ SQLite와 작업 기록은 `data/`, 역할·저장소·공급자 설정은 `conf
 배포 데이터를 백업하거나 별도 환경에서 복원을 연습할 때는 [수동 백업과 복원 가이드](BACKUP_RESTORE.md)를 따릅니다.
 
 ## 첫 릴리스 이후 · GitHub 웹훅 연결
+
+수신 라우터와 전달 이력 저장소는 [리뷰 모듈](../backend/app/modules/reviews/)에 있습니다. GitHub에는 기존 `/api/webhooks/github` 주소를 등록합니다.
+
+자동·수동 리뷰 게시와 기존 게시 복구는 [게시 서비스](../backend/app/modules/reviews/publication_service.py)에서 처리합니다. 전송 결과가 불확실하면 기존 리뷰를 확인하고 확인 결과를 외부 실행 이력에 기록합니다.
 
 자동 PR 리뷰를 운영에 연결할 때 공용 Tunnel에 별도 웹훅 호스트(예: `webhook.example.com`)를 등록하고 원본을 `http://pixel-agent-office-web:8081`로 지정합니다. 이 호스트는 `POST /api/webhooks/github`만 전달하며, FastAPI가 GitHub 요청의 서명을 검증합니다.
 

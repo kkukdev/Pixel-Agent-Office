@@ -22,8 +22,8 @@ REPO_ROOT = BACKEND_DIR.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import agent_settings  # noqa: E402
-from app.agent_settings import (  # noqa: E402
+from app.modules.agents import agent_settings  # noqa: E402
+from app.modules.agents.agent_settings import (  # noqa: E402
     AgentRole,
     AgentRoleLimitError,
     AgentRoleNotFoundError,
@@ -31,20 +31,20 @@ from app.agent_settings import (  # noqa: E402
     load_agent_settings,
     save_role_parallel_limit,
 )
-from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
-from app.integrations.llm_providers import LLM_PROVIDERS, resolve_model_max_tokens  # noqa: E402
+from app.modules.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
+from app.infrastructure.llm.llm_providers import LLM_PROVIDERS, resolve_model_max_tokens  # noqa: E402
 from app.main import app  # noqa: E402
-from app.provider_settings import (  # noqa: E402
+from app.modules.providers.provider_settings import (  # noqa: E402
     MAX_MODEL_MAX_TOKENS,
     MIN_MODEL_MAX_TOKENS,
     ModelReference,
     ProviderSettings,
     RoleModels,
 )
-from app.provider_settings_router import ModelTestRequest, test_provider_model  # noqa: E402
-from app.tasks import scheduler_settings  # noqa: E402
-from app.tasks.command_runner import PM_PLAN_DEFAULT_MAX_TOKENS, _generate_plan  # noqa: E402
-from app.tasks.scheduler_settings import (  # noqa: E402
+from app.modules.providers.provider_settings_router import ModelTestRequest, test_provider_model  # noqa: E402
+from app.modules.scheduling import scheduler_settings  # noqa: E402
+from app.modules.tasks.command_runner import PM_PLAN_DEFAULT_MAX_TOKENS, _generate_plan  # noqa: E402
+from app.modules.scheduling.scheduler_settings import (  # noqa: E402
     SchedulerSettings,
     load_scheduler_settings,
     save_scheduler_settings,
@@ -112,7 +112,7 @@ class ModelSettingsMaxTokensTests(unittest.TestCase):
 
     def test_provider_model_test_endpoint_uses_request_or_probe_max_tokens(self) -> None:
         """모델 테스트 요청에 max_tokens가 있으면 그대로 전달하고, 없으면 probe_max_tokens를 사용한다."""
-        with patch("app.provider_settings_router.complete_model_text", return_value="OK") as mocked:
+        with patch("app.modules.providers.service.complete_model_text", return_value="OK") as mocked:
             response = test_provider_model(
                 "nvidia",
                 ModelTestRequest(model_id="moonshotai/kimi-k3.1-pro", max_tokens=16384),
@@ -147,7 +147,7 @@ class ModelSettingsMaxTokensTests(unittest.TestCase):
         ]
         sample_plan = '{"steps":[{"step_key":"impl","role_id":"developer","instruction":"구현","depends_on":[]}]}'
 
-        with patch("app.tasks.command_runner.complete_model_text", return_value=sample_plan) as mocked:
+        with patch("app.modules.tasks.command_runner.complete_model_text", return_value=sample_plan) as mocked:
             _generate_plan(
                 "기능 구현",
                 roles,

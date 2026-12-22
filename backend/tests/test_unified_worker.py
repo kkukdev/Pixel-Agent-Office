@@ -21,31 +21,27 @@ from unittest.mock import patch
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import IntegrityError
 
 BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import database as app_database, operational_log  # noqa: E402
-from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
-from app.integrations import provider_secrets  # noqa: E402
-from app.operational_log import worker_run_id  # noqa: E402
-from app.projects.repository_settings import AllowedRepository  # noqa: E402
-from app.provider_settings import ModelReference, RoleModels  # noqa: E402
-from app.tasks import (  # noqa: E402
-    command_runner,
-    command_worker,
-    research_schedule_repository,
-    research_scheduler,
-    review_runner,
-    review_worker,
-    task_leases,
-    task_repository,
-    unified_worker,
-)
-from app.tasks.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
-from app.tasks.scheduler_settings import SchedulerSettings  # noqa: E402
-from app.tasks.task_leases import read_leased_office_seats  # noqa: E402
+from app.core import database as app_database, operational_log  # noqa: E402
+from app.modules.agents.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
+from app.infrastructure.llm import provider_secrets  # noqa: E402
+from app.core.operational_log import worker_run_id  # noqa: E402
+from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
+from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.modules.tasks import task_repository  # noqa: E402
+from app.modules.reviews import review_runner  # noqa: E402
+from app.modules.scheduling import research_schedule_repository  # noqa: E402
+from app.modules.scheduling import research_scheduler  # noqa: E402
+from app.modules.tasks import command_runner  # noqa: E402
+from app.workers import command_worker, review_worker, task_leases, unified_dispatch, unified_worker  # noqa: E402
+from app.modules.scheduling.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
+from app.modules.scheduling.scheduler_settings import SchedulerSettings  # noqa: E402
+from app.workers.task_leases import read_leased_office_seats  # noqa: E402
 
 
 REPO_ID = 7101
@@ -202,7 +198,7 @@ class UnifiedWorkerTests(unittest.TestCase):
             )
 
         with (
-            patch.object(unified_worker, "load_agent_settings", return_value=self.agents),
+            patch.object(unified_dispatch, "load_agent_settings", return_value=self.agents),
             patch.object(review_runner, "load_scheduler_settings", return_value=scheduler),
             patch.object(review_runner, "load_agent_settings", return_value=self.agents),
             patch.object(review_runner, "load_allowed_repositories", return_value={PROJECT_ID: self.repo}),
@@ -343,7 +339,7 @@ class UnifiedWorkerTests(unittest.TestCase):
             return result
 
         with (
-            patch.object(unified_worker, "load_agent_settings", return_value=self.agents),
+            patch.object(unified_dispatch, "load_agent_settings", return_value=self.agents),
             patch.object(review_runner, "load_scheduler_settings", return_value=scheduler),
             patch.object(review_runner, "load_agent_settings", return_value=self.agents),
             patch.object(review_runner, "load_allowed_repositories", return_value={PROJECT_ID: self.repo}),
@@ -353,7 +349,7 @@ class UnifiedWorkerTests(unittest.TestCase):
             patch.object(command_runner, "load_agent_settings", return_value=self.agents),
             patch.object(command_runner, "resolve_role_models", return_value=self.models),
             patch.object(command_runner, "complete_model_text", side_effect=fake_complete_model_text),
-            patch.object(unified_worker, "execute_claimed_command_task", side_effect=tracked_cmd_execute),
+            patch.object(unified_dispatch, "execute_claimed_command_task", side_effect=tracked_cmd_execute),
         ):
             exit_code = unified_worker.watch_unified_tasks(
                 max_workers=6,
@@ -414,7 +410,7 @@ class UnifiedWorkerTests(unittest.TestCase):
         stopper.start()
         try:
             with (
-                patch.object(unified_worker, "load_agent_settings", return_value=self.agents),
+                patch.object(unified_dispatch, "load_agent_settings", return_value=self.agents),
                 patch.object(command_runner, "load_scheduler_settings", return_value=scheduler),
                 patch.object(command_runner, "load_agent_settings", return_value=self.agents),
                 patch.object(command_runner, "resolve_role_models", return_value=self.models),
@@ -436,6 +432,117 @@ class UnifiedWorkerTests(unittest.TestCase):
         self.assertEqual(statuses[first_id], "completed")
         self.assertEqual(statuses[second_id], "queued")
 
+
+    def test_expired_command_claim_rolls_back_recovery_and_rejects_late_result(self) -> None:
+        """실패한 점유의 만료 복구를 롤백하고 재점유 이전 토큰의 결과 저장을 차단"""
+        task_id = task_repository.create_command_task(
+            role_id="planner", routing_mode="direct", instruction="임대 교체 검증",
+            target_repo_id=None, web_search_mode="off",
+        )
+        with (
+            patch.object(command_runner, "load_scheduler_settings", return_value=SchedulerSettings()),
+            patch.object(command_runner, "load_agent_settings", return_value=self.agents),
+            patch.object(command_runner, "resolve_role_models", return_value=self.models),
+        ):
+            previous = command_runner.claim_next_command_execution(role_id="planner")
+            assert previous is not None
+            active: command_runner.ClaimedCommandExecution | None = None
+
+            def complete_after_reclaim(*_args: object, **_kwargs: object) -> str:
+                """기존 실행의 응답 도착 전에 임대 만료·복구·새 점유 재현"""
+                nonlocal active
+                with self.test_engine.begin() as connection:
+                    connection.execute(
+                        text("UPDATE tasks SET lease_expires_at = unixepoch() WHERE task_id = :task_id"),
+                        {"task_id": task_id},
+                    )
+
+                with patch.object(command_runner, "claim_next_command_task", side_effect=RuntimeError("claim failed")):
+                    with self.assertRaisesRegex(RuntimeError, "claim failed"):
+                        command_runner.claim_next_command_execution(role_id="planner")
+                with self.test_engine.connect() as connection:
+                    state = connection.execute(
+                        text("SELECT status, lease_token FROM tasks WHERE task_id = :task_id"),
+                        {"task_id": task_id},
+                    ).one()
+                self.assertEqual(tuple(state), ("running", previous.task.lease_token))
+                self.assertFalse(any(record["event"] == "task_requeued" for record in self.log_handler.records))
+
+                active = command_runner.claim_next_command_execution(role_id="planner")
+                return "늦은 결과"
+
+            with patch.object(command_runner, "complete_model_text", side_effect=complete_after_reclaim):
+                with self.assertRaises(task_leases.TaskLeaseLostError):
+                    command_runner.execute_claimed_command_task(previous)
+            assert active is not None
+            self.assertEqual(active.task.task_id, task_id)
+            self.assertNotEqual(active.task.lease_token, previous.task.lease_token)
+            with patch.object(command_runner, "complete_model_text", return_value="새 임대 결과"):
+                self.assertEqual(command_runner.execute_claimed_command_task(active), (task_id, "completed"))
+
+        with self.test_engine.connect() as connection:
+            history = connection.execute(
+                text("SELECT status FROM task_status_history WHERE task_id = :task_id ORDER BY rowid"),
+                {"task_id": task_id},
+            ).scalars().all()
+            result = connection.execute(
+                text("SELECT result_markdown FROM tasks WHERE task_id = :task_id"), {"task_id": task_id},
+            ).scalar_one()
+        self.assertEqual(history, ["queued", "running", "queued", "running", "completed"])
+        self.assertEqual(result, "새 임대 결과")
+        self.assertEqual(sum(record["event"] == "task_requeued" for record in self.log_handler.records), 1)
+
+    def test_command_result_and_parent_plan_rollback_together(self) -> None:
+        """부모 계획 상태 기록이 실패하면 하위 결과·임대·완료 이력도 함께 롤백"""
+        parent_id = task_repository.create_command_task(
+            role_id="pm", routing_mode="orchestrated", instruction="하위 단계 실행",
+            target_repo_id=None, web_search_mode="off",
+        )
+        plan_json = json.dumps({
+            "steps": [{"step_key": "step-1", "role_id": "planner", "instruction": "한 단계 실행", "depends_on": []}]
+        })
+        with (
+            patch.object(command_runner, "load_scheduler_settings", return_value=SchedulerSettings()),
+            patch.object(command_runner, "load_agent_settings", return_value=self.agents),
+            patch.object(command_runner, "resolve_role_models", return_value=self.models),
+            patch.object(command_runner, "complete_model_text", side_effect=[plan_json, "중간 결과", "최종 결과"]),
+        ):
+            self.assertEqual(command_runner.run_next_command_task(role_id="pm"), (parent_id, "waiting_children"))
+            active = command_runner.claim_next_command_execution(role_id="planner")
+            assert active is not None
+            child_id = active.task.task_id
+            with self.test_engine.begin() as connection:
+                connection.execute(text("""
+                    CREATE TRIGGER reject_parent_completion BEFORE INSERT ON task_status_history
+                    WHEN NEW.previous_status = 'waiting_children' AND NEW.status = 'completed'
+                    BEGIN
+                        SELECT RAISE(ABORT, 'parent history failed');
+                    END
+                """))
+            with self.assertRaisesRegex(IntegrityError, "parent history failed"):
+                command_runner.execute_claimed_command_task(active)
+
+            with self.test_engine.begin() as connection:
+                tasks = connection.execute(text(
+                    "SELECT task_id, status, lease_token, result_markdown FROM tasks"
+                )).all()
+                statuses = connection.execute(
+                    text("SELECT status FROM task_status_history WHERE task_id = :child_id ORDER BY rowid"),
+                    {"child_id": child_id},
+                ).scalars().all()
+                connection.execute(text("DROP TRIGGER reject_parent_completion"))
+            self.assertCountEqual(tasks, [
+                (parent_id, "waiting_children", None, None),
+                (child_id, "running", active.task.lease_token, None),
+            ])
+            self.assertEqual(statuses[-1], "running")
+            self.assertEqual(command_runner.execute_claimed_command_task(active), (child_id, "completed"))
+
+        with self.test_engine.connect() as connection:
+            rows = connection.execute(text("SELECT status, result_markdown FROM tasks")).all()
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row.status == "completed" and "최종 결과" in row.result_markdown for row in rows))
+
     def test_missing_repos_config_skips_review_lane_without_stopping_commands(self) -> None:
         """config/repos.yaml 미존재 시 리뷰 레인만 1회 로그 후 건너뛰고 역할 명령은 정상 처리"""
         scheduler = SchedulerSettings(max_concurrent_tasks=2)
@@ -447,7 +554,7 @@ class UnifiedWorkerTests(unittest.TestCase):
         )
 
         with (
-            patch.object(unified_worker, "load_agent_settings", return_value=self.agents),
+            patch.object(unified_dispatch, "load_agent_settings", return_value=self.agents),
             patch.object(review_runner, "load_scheduler_settings", return_value=scheduler),
             patch.object(review_runner, "load_agent_settings", return_value=self.agents),
             patch.object(review_runner, "resolve_role_models", return_value=self.models),
@@ -476,9 +583,14 @@ class UnifiedWorkerTests(unittest.TestCase):
         self.assertEqual(skipped_logs[0].get("operation"), "review")
 
     def test_legacy_individual_workers_remain_compatible(self) -> None:
-        """기존 개별 review_worker·command_worker 모듈과 단건 실행 진입점이 그대로 유지됨"""
-        self.assertTrue(callable(review_worker.main))
-        self.assertTrue(callable(command_worker.main))
+        """기존 워커 모듈의 구현 공유 및 역할 명령 단건 실행 호환 검증"""
+        from app.tasks import command_worker as legacy_command_worker
+        from app.tasks import review_worker as legacy_review_worker
+        from app.tasks import unified_worker as legacy_unified_worker
+
+        self.assertIs(legacy_command_worker, command_worker)
+        self.assertIs(legacy_review_worker, review_worker)
+        self.assertIs(legacy_unified_worker, unified_worker)
 
         scheduler = SchedulerSettings(max_concurrent_tasks=2)
         cmd_id = task_repository.create_command_task(

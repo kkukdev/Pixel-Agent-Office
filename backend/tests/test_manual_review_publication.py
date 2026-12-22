@@ -26,31 +26,29 @@ BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import database as app_database  # noqa: E402
-from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
-from app.integrations import github_app  # noqa: E402
-from app.integrations.github_app import GitHubReviewPublicationError, sync_pull_request_review  # noqa: E402
+from app.core import database as app_database  # noqa: E402
+from app.modules.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
+from app.infrastructure.github import github_app, github_client, github_pull_requests  # noqa: E402
+from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError, sync_pull_request_review  # noqa: E402
 from app.main import app, get_reviewable_repositories  # noqa: E402
-from app.projects.repository_settings import AllowedRepository  # noqa: E402
-from app.tasks import (  # noqa: E402
-    external_execution_repository,
-    review_publication_repository,
-    review_runner,
-    task_leases,
-    task_repository,
-)
-from app.tasks.external_execution_repository import (  # noqa: E402
+from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
+from app.modules.tasks import task_repository  # noqa: E402
+from app.modules.reviews import external_execution_repository, publication_service  # noqa: E402
+from app.modules.reviews import review_publication_repository  # noqa: E402
+from app.modules.reviews import review_runner  # noqa: E402
+from app.workers import task_leases  # noqa: E402
+from app.modules.reviews.external_execution_repository import (  # noqa: E402
     confirm_external_execution,
     discard_unsubmitted_external_execution,
     reserve_manual_external_execution,
 )
-from app.tasks.review_publication_repository import (  # noqa: E402
+from app.modules.reviews.publication_service import publish_review_report  # noqa: E402
+from app.modules.reviews.review_publication_repository import (  # noqa: E402
     extract_report_commit_shas,
-    publish_review_report,
     save_review_publication_commits,
     snapshot_review_publication,
 )
-from app.tasks.task_repository import (  # noqa: E402
+from app.modules.tasks.task_repository import (  # noqa: E402
     ClaimedReviewTask,
     claim_review_task,
     create_review_task,
@@ -180,11 +178,47 @@ def _fake_open_project(client: _FakeGitHubClient):
     return _cm
 
 
+class GitHubAppCompatibilityTests(unittest.TestCase):
+    """기존 GitHub App import 경로의 클라이언트 및 PR 심볼 호환 검증"""
+
+    def test_legacy_app_exports_reference_canonical_symbols(self) -> None:
+        """인증 구현 분리 이후에도 기존 import가 동일 함수와 예외 타입을 참조하는지 확인"""
+        from app.integrations import github_app as legacy_github_app
+
+        self.assertIs(legacy_github_app, github_app)
+        self.assertIs(legacy_github_app.create_app_jwt, github_client.create_app_jwt)
+        self.assertIs(legacy_github_app.list_open_pull_requests, github_pull_requests.list_open_pull_requests)
+        self.assertIs(legacy_github_app.sync_pull_request_review, sync_pull_request_review)
+        self.assertIs(legacy_github_app.GitHubReviewPublicationError, GitHubReviewPublicationError)
+
+
 class SyncPullRequestReviewVisibilityTests(unittest.TestCase):
+    def test_automatic_publication_reuses_prepared_report_and_preserves_error_modes(self) -> None:
+        """게시 재시도 시 준비된 보고서를 재사용하고 both 모드의 내부 결과 보존 확인"""
+        task = ClaimedReviewTask("fixture-task", REPO_ID, PULL_NUMBER, "fixture-lease", "B")
+        repository = AllowedRepository(project_id=PROJECT_ID, repo_id=REPO_ID, installation_id=INSTALLATION_ID)
+        error = GitHubReviewPublicationError("github_publish_unconfirmed")
+        with (
+            patch.object(publication_service, "prepare_review_publication") as prepare,
+            patch.object(publication_service, "_publish_claimed_review", side_effect=error) as publish,
+        ):
+            for mode, result, error_code in (("both", "fixture report", None), ("github", None, error.code)):
+                with self.subTest(mode=mode):
+                    outcome = publication_service.resolve_automatic_publication(
+                        task, repository, mode=mode, was_prepared=True,
+                        base_sha=BASE_SHA, head_sha=HEAD_SHA, report_markdown="fixture report",
+                    )
+                    self.assertEqual(outcome.result_markdown, result)
+                    self.assertEqual(outcome.error_code, error_code)
+                    self.assertEqual(outcome.publication_error, error.code)
+            prepare.assert_not_called()
+            self.assertEqual(publish.call_count, 2)
+            publish.assert_called_with(task, repository, base_sha=BASE_SHA, head_sha=HEAD_SHA, report_markdown="fixture report")
+
     def test_auto_publish_keeps_private_restriction_while_manual_allows_public(self) -> None:
         """자동 게시(allow_public=False)는 공개 저장소를 차단하고, 수동 게시(allow_public=True)만 허용해야 한다."""
         public_client = _FakeGitHubClient(visibility="public")
-        with patch.object(github_app, "_open_project", _fake_open_project(public_client)):
+        with patch.object(github_client, "_open_project", _fake_open_project(public_client)):
             with self.assertRaises(GitHubReviewPublicationError) as auto_ctx:
                 sync_pull_request_review(
                     PROJECT_ID,
@@ -226,7 +260,7 @@ class SyncPullRequestReviewVisibilityTests(unittest.TestCase):
     def test_manual_publish_still_rejects_unexpected_visibility_or_changed_pr(self) -> None:
         """allow_public=True여도 unknown visibility, repo_id 불일치, HEAD/상태 변경은 차단해야 한다."""
         internal_repo_client = _FakeGitHubClient(visibility="internal")
-        with patch.object(github_app, "_open_project", _fake_open_project(internal_repo_client)):
+        with patch.object(github_client, "_open_project", _fake_open_project(internal_repo_client)):
             with self.assertRaises(GitHubReviewPublicationError) as ctx:
                 sync_pull_request_review(
                     PROJECT_ID,
@@ -242,7 +276,7 @@ class SyncPullRequestReviewVisibilityTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "github_publish_visibility")
 
         changed_head_client = _FakeGitHubClient(visibility="public", pr_head_sha=OTHER_SHA)
-        with patch.object(github_app, "_open_project", _fake_open_project(changed_head_client)):
+        with patch.object(github_client, "_open_project", _fake_open_project(changed_head_client)):
             with self.assertRaises(GitHubReviewPublicationError) as head_ctx:
                 sync_pull_request_review(
                     PROJECT_ID,
@@ -259,7 +293,7 @@ class SyncPullRequestReviewVisibilityTests(unittest.TestCase):
         self.assertEqual(changed_head_client.posted_bodies, [])
 
         closed_pr_client = _FakeGitHubClient(visibility="public", pr_state="closed")
-        with patch.object(github_app, "_open_project", _fake_open_project(closed_pr_client)):
+        with patch.object(github_client, "_open_project", _fake_open_project(closed_pr_client)):
             with self.assertRaises(GitHubReviewPublicationError) as closed_ctx:
                 sync_pull_request_review(
                     PROJECT_ID,
@@ -313,7 +347,7 @@ class ManualReviewPublicationDbTests(unittest.TestCase):
             task_repository,
         ):
             self._stack.enter_context(patch.object(mod, "engine", self.test_engine))
-        self._stack.enter_context(patch.object(github_app, "create_app_jwt", return_value="test-app-jwt"))
+        self._stack.enter_context(patch.object(github_client, "create_app_jwt", return_value="test-app-jwt"))
 
         self.repo = AllowedRepository(
             project_id=PROJECT_ID,
@@ -461,7 +495,7 @@ class ManualReviewPublicationDbTests(unittest.TestCase):
         self.assertEqual(fourth.external_id, "777")
 
         fake_client = _FakeGitHubClient(visibility="public")
-        with patch.object(github_app, "_open_project", _fake_open_project(fake_client)):
+        with patch.object(github_client, "_open_project", _fake_open_project(fake_client)):
             url = publish_review_report(
                 task_id=task_id,
                 project_id=PROJECT_ID,
@@ -485,7 +519,7 @@ class ManualReviewPublicationDbTests(unittest.TestCase):
         self.assertEqual(missing_header.status_code, 403)
 
         fake_client = _FakeGitHubClient(visibility="public", post_review_id=5501)
-        with patch.object(github_app, "_open_project", _fake_open_project(fake_client)):
+        with patch.object(github_client, "_open_project", _fake_open_project(fake_client)):
             published = self.client.post(
                 f"/api/tasks/{task_id}/review-publication",
                 headers={"X-Office-Action": "task-review-publish"},
@@ -516,7 +550,7 @@ class ManualReviewPublicationDbTests(unittest.TestCase):
         """PR 변경 시 409와 error_code를 저장하고, POST 후 불확실 실패는 재시도 시 기존 리뷰를 찾아 복구해야 한다."""
         changed_task_id = self._insert_review_task()
         changed_client = _FakeGitHubClient(visibility="public", pr_head_sha=OTHER_SHA)
-        with patch.object(github_app, "_open_project", _fake_open_project(changed_client)):
+        with patch.object(github_client, "_open_project", _fake_open_project(changed_client)):
             resp = self.client.post(
                 f"/api/tasks/{changed_task_id}/review-publication",
                 headers={"X-Office-Action": "task-review-publish"},
@@ -536,7 +570,7 @@ class ManualReviewPublicationDbTests(unittest.TestCase):
             visibility="public",
             post_error=httpx2.ReadTimeout("timeout after post"),
         )
-        with patch.object(github_app, "_open_project", _fake_open_project(failing_client)):
+        with patch.object(github_client, "_open_project", _fake_open_project(failing_client)):
             first_try = self.client.post(
                 f"/api/tasks/{legacy_task_id}/review-publication",
                 headers={"X-Office-Action": "task-review-publish"},
@@ -564,7 +598,7 @@ class ManualReviewPublicationDbTests(unittest.TestCase):
                 }
             ],
         )
-        with patch.object(github_app, "_open_project", _fake_open_project(recovery_client)):
+        with patch.object(github_client, "_open_project", _fake_open_project(recovery_client)):
             recovered = self.client.post(
                 f"/api/tasks/{legacy_task_id}/review-publication",
                 headers={"X-Office-Action": "task-review-publish"},

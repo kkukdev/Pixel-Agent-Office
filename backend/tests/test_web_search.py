@@ -26,35 +26,35 @@ BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import database as app_database, operational_log, search_settings  # noqa: E402
-from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
-from app.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
-from app.integrations import provider_secrets, web_search  # noqa: E402
-from app.integrations.github_pull_requests import PullRequestDiff  # noqa: E402
-from app.integrations.llm import LLMProviderError  # noqa: E402
+from app.modules.research import search_settings  # noqa: E402
+from app.core import database as app_database, operational_log  # noqa: E402
+from app.modules.agents.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
+from app.modules.auth.github_auth import GitHubSession, require_github_session  # noqa: E402
+from app.infrastructure.llm import provider_secrets  # noqa: E402
+from app.infrastructure.search import web_search  # noqa: E402
+from app.infrastructure.github.github_pull_requests import PullRequestDiff  # noqa: E402
+from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
-from app.projects.projects_router import get_reviewable_repositories  # noqa: E402
-from app.projects.repository_settings import AllowedRepository  # noqa: E402
-from app.provider_settings import ModelReference, RoleModels  # noqa: E402
-from app.tasks import (  # noqa: E402
-    command_runner,
-    plan_repository,
-    research_schedule_repository,
-    research_scheduler,
-    review_publication_repository,
-    review_runner,
-    task_leases,
-    task_repository,
-    web_search_pipeline,
-)
-from app.tasks.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
-from app.tasks.scheduler_settings import SchedulerSettings  # noqa: E402
-from app.tasks.tool_permissions import (  # noqa: E402
+from app.modules.projects.projects_router import get_reviewable_repositories  # noqa: E402
+from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
+from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.modules.tasks import task_repository  # noqa: E402
+from app.modules.reviews import review_publication_repository  # noqa: E402
+from app.modules.reviews import review_runner  # noqa: E402
+from app.modules.orchestration import plan_repository  # noqa: E402
+from app.modules.scheduling import research_schedule_repository  # noqa: E402
+from app.modules.scheduling import research_scheduler  # noqa: E402
+from app.modules.research import web_search_pipeline  # noqa: E402
+from app.modules.tasks import command_runner  # noqa: E402
+from app.workers import task_leases  # noqa: E402
+from app.modules.scheduling.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
+from app.modules.scheduling.scheduler_settings import SchedulerSettings  # noqa: E402
+from app.modules.permissions.tool_permissions import (  # noqa: E402
     ReviewToolPermissionError,
     require_review_tool_permission,
     require_web_search_permission,
 )
-from app.integrations.web_search import (  # noqa: E402
+from app.infrastructure.search.web_search import (  # noqa: E402
     MAX_SNIPPET_LENGTH,
     TAVILY_EXTRACT_URL,
     ExtractedContent,
@@ -70,11 +70,15 @@ from app.integrations.web_search import (  # noqa: E402
     trim_extracted_content,
     validate_search_key,
 )
-from app.search_settings import (  # noqa: E402
+from app.modules.research.search_settings import (  # noqa: E402
     SearchSettings,
     SearchSettingsError,
     load_search_settings,
     save_search_settings,
+)
+from app.modules.research.search_queries import (  # noqa: E402
+    parse_search_plan,
+    parse_sufficiency_evaluation,
 )
 
 
@@ -104,6 +108,33 @@ class _FakeHttpResponse:
         if self._invalid_json:
             raise ValueError("invalid json")
         return self._payload
+
+
+class SearchQueryParsingTests(unittest.TestCase):
+    """계획·충분성 파서의 잘못된 입력 처리와 보강 검색어 정제 검증"""
+
+    def test_search_plan_preserves_flag_on_invalid_queries(self) -> None:
+        """쿼리 형식 오류와 판정값 오류의 서로 다른 기본값 반환 검증"""
+        self.assertEqual(parse_search_plan('{"should_search": true, "queries": "fixture"}'), (False, True, ()))
+        self.assertEqual(parse_search_plan('{"should_search": "true"}'), (False, False, ()))
+        self.assertEqual(parse_search_plan('{"should_search": false}'), (True, False, ()))
+
+    def test_sufficiency_filters_previous_queries_without_mutating_keys(self) -> None:
+        """기존 검색어와 중복·빈 항목 제거 및 보강 개수 제한 검증"""
+        response = "```JSON\n" + json.dumps({
+            "sufficient": False,
+            "queries": ["  First   QUERY ", None, "next query", "NEXT QUERY", "  ", "last query", "over limit"],
+        }) + "\n```"
+        seen_keys = {"first query"}
+        self.assertEqual(
+            parse_sufficiency_evaluation(response, max_queries=2, exclude_keys=seen_keys),
+            (True, False, ("next query", "last query")),
+        )
+        self.assertEqual(seen_keys, {"first query"})
+        self.assertEqual(
+            parse_sufficiency_evaluation("invalid JSON", max_queries=2, exclude_keys=seen_keys),
+            (False, True, ()),
+        )
 
 
 class SearchSettingsTests(unittest.TestCase):
@@ -594,8 +625,25 @@ class SearchSettingsRouterTests(unittest.TestCase):
                 )
                 self.assertEqual(forbidden.status_code, 403)
 
+                # 인증에 실패한 새 키와 공급자 응답은 파일·HTTP 응답에 남기지 않음
+                raw_provider_error = "fixture-search-provider-raw-response"
+                rejected_key = "fixture-rejected-search-key"
+                with patch(
+                    "app.modules.research.service.validate_search_key",
+                    side_effect=WebSearchError("authentication", raw_provider_error),
+                ):
+                    rejected = self.client.put(
+                        "/api/search-settings/providers/tavily/key",
+                        headers={"X-Office-Action": "search-provider-key-update"},
+                        json={"api_key": rejected_key},
+                    )
+                self.assertEqual(rejected.status_code, 422)
+                self.assertNotIn(rejected_key, rejected.text)
+                self.assertNotIn(raw_provider_error, rejected.text)
+                self.assertFalse(secrets_path.exists())
+
                 # 키 검증 후 저장
-                with patch("app.search_settings_router.validate_search_key") as mocked_validate:
+                with patch("app.modules.research.service.validate_search_key") as mocked_validate:
                     saved = self.client.put(
                         "/api/search-settings/providers/tavily/key",
                         headers={"X-Office-Action": "search-provider-key-update"},
@@ -616,13 +664,14 @@ class SearchSettingsRouterTests(unittest.TestCase):
                         ),
                     ),
                 )
-                with patch("app.search_settings_router.search_web", return_value=fake_response):
+                with patch("app.modules.research.service.search_web", return_value=fake_response) as mocked_search:
                     tested = self.client.post(
                         "/api/search-settings/providers/tavily/test",
                         headers={"X-Office-Action": "search-provider-test"},
                         json={"query": "Python"},
                     )
                 self.assertEqual(tested.status_code, 200)
+                mocked_search.assert_called_once_with("Python", provider="tavily", max_results=3)
                 self.assertEqual(tested.json()["result_count"], 1)
                 self.assertEqual(tested.json()["sample_titles"], ["Python Official"])
 
@@ -668,6 +717,7 @@ class SearchSettingsRouterTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(bad_rounds_budget.status_code, 422)
+                self.assertFalse(config_path.exists())
 
                 saved_policy = self.client.put(
                     "/api/search-settings/policy",
@@ -839,7 +889,20 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
                 requested_repo_id=9999,
             )
 
-        with patch("app.tasks.tasks_router.load_agent_settings", return_value=self.agent_settings):
+        with (
+            patch("app.modules.tasks.service.load_agent_settings", return_value=self.agent_settings),
+            patch("app.modules.tasks.tasks_router.get_reviewable_repositories") as resolve_projects,
+        ):
+            conflicting_role = self.client.post(
+                "/api/tasks/commands",
+                headers={"X-Office-Action": "task-command-create"},
+                json={
+                    "role_id": "planner",
+                    "instruction": "@developer 최신 웹 표준 정리",
+                    "project_id": "demo-project",
+                    "web_search_mode": "on",
+                },
+            )
             cmd_resp = self.client.post(
                 "/api/tasks/commands",
                 headers={"X-Office-Action": "task-command-create"},
@@ -849,13 +912,15 @@ class WebSearchPipelineIntegrationTests(unittest.TestCase):
                     "web_search_mode": "on",
                 },
             )
+        self.assertEqual(conflicting_role.status_code, 422)
+        resolve_projects.assert_not_called()
         self.assertEqual(cmd_resp.status_code, 202)
         cmd_id = cmd_resp.json()["task_id"]
         cmd_detail = self.client.get(f"/api/tasks/{cmd_id}")
         self.assertEqual(cmd_detail.status_code, 200)
         self.assertEqual(cmd_detail.json()["web_search_mode"], "on")
 
-        with patch("app.projects.projects_router.pull_request_exists", return_value=True):
+        with patch("app.modules.projects.projects_router.pull_request_exists", return_value=True):
             rev_resp = self.client.post(
                 "/api/projects/demo-project/reviews",
                 headers={"X-Office-Action": "review-create"},

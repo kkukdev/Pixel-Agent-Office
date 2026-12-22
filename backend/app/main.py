@@ -5,21 +5,21 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.auth.github_auth import github_auth_router
-from app.integrations.github_webhook import github_webhook_router
-from app.office_router import office_router
-from app.operational_log import configure_api_logging, log_event
-from app.operations_router import operations_router
-from app.projects.projects_router import (
+from app.modules.auth.github_auth import github_auth_router
+from app.modules.reviews.github_webhook import github_webhook_router
+from app.modules.office.office_router import office_router
+from app.core.operational_log import configure_api_logging, log_event
+from app.modules.operations.operations_router import operations_router
+from app.modules.projects.projects_router import (
     ReviewableRepositories,
     get_reviewable_repositories,
     projects_router,
 )
-from app.provider_settings_router import provider_settings_router
-from app.search_settings_router import search_settings_router
-from app.tasks.research_schedule_router import research_schedules_router
-from app.tasks.task_schemas import _extract_task_summary_fields
-from app.tasks.tasks_router import tasks_router
+from app.modules.providers.provider_settings_router import provider_settings_router
+from app.modules.research.search_settings_router import search_settings_router
+from app.modules.scheduling.research_schedule_router import research_schedules_router
+from app.modules.tasks.task_schemas import _extract_task_summary_fields
+from app.modules.tasks.tasks_router import tasks_router
 
 
 @asynccontextmanager

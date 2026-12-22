@@ -29,23 +29,21 @@ BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import database as app_database  # noqa: E402
-from app.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
-from app.integrations import provider_secrets  # noqa: E402
-from app.operational_log import worker_run_id  # noqa: E402
-from app.projects.repository_settings import AllowedRepository  # noqa: E402
-from app.provider_settings import ModelReference, RoleModels  # noqa: E402
-from app.tasks import (  # noqa: E402
-    command_runner,
-    research_schedule_repository,
-    research_scheduler,
-    review_runner,
-    task_leases,
-    task_repository,
-)
-from app.tasks.scheduler_settings import SchedulerSettings  # noqa: E402
-from app.tasks.task_leases import TaskLeaseLostError, read_leased_office_seats  # noqa: E402
-from app.tasks.worker_loop import watch_parallel_tasks  # noqa: E402
+from app.core import database as app_database  # noqa: E402
+from app.modules.agents.agent_settings import AgentRole, AgentSeat, AgentSettings  # noqa: E402
+from app.infrastructure.llm import provider_secrets  # noqa: E402
+from app.core.operational_log import worker_run_id  # noqa: E402
+from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
+from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.modules.tasks import task_repository  # noqa: E402
+from app.modules.reviews import review_runner  # noqa: E402
+from app.modules.scheduling import research_schedule_repository  # noqa: E402
+from app.modules.scheduling import research_scheduler  # noqa: E402
+from app.modules.tasks import command_runner  # noqa: E402
+from app.workers import task_leases  # noqa: E402
+from app.modules.scheduling.scheduler_settings import SchedulerSettings  # noqa: E402
+from app.workers.task_leases import TaskLeaseLostError, read_leased_office_seats  # noqa: E402
+from app.workers.worker_loop import watch_parallel_tasks  # noqa: E402
 
 
 REPO_ID = 3001

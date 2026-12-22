@@ -21,35 +21,33 @@ from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import IntegrityError
 
 BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import database, operational_log  # noqa: E402
-from app.agent_settings import AgentRole, AgentSeat  # noqa: E402
-from app.auth.github_auth import GitHubSession, SESSION_COOKIE, require_github_session  # noqa: E402
-from app.integrations.github_review_publisher import GitHubReviewPublicationError  # noqa: E402
-from app.integrations.llm import LLMProviderError  # noqa: E402
+from app.core import database, operational_log  # noqa: E402
+from app.modules.agents.agent_settings import AgentRole, AgentSeat  # noqa: E402
+from app.modules.auth.github_auth import GitHubSession, SESSION_COOKIE, require_github_session  # noqa: E402
+from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError  # noqa: E402
+from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
-from app.provider_settings import ModelReference, RoleModels  # noqa: E402
-from app.tasks import (  # noqa: E402
-    command_runner,
-    external_execution_repository,
-    model_execution,
-    plan_repository,
-    research_retry_repository,
-    research_schedule_repository,
-    research_scheduler,
-    review_publication_repository,
-    task_leases,
-    task_repository,
-)
-from app.tasks.command_repository import ClaimedCommandTask  # noqa: E402
-from app.tasks.external_execution_repository import ExternalExecution  # noqa: E402
-from app.tasks.model_execution import TaskModelRunner  # noqa: E402
-from app.tasks.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
-from app.tasks.scheduler_settings import SchedulerSettings  # noqa: E402
+from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
+from app.modules.tasks import task_repository  # noqa: E402
+from app.modules.reviews import external_execution_repository  # noqa: E402
+from app.modules.reviews import publication_service, review_publication_repository  # noqa: E402
+from app.modules.orchestration import plan_repository  # noqa: E402
+from app.modules.scheduling import research_retry_repository  # noqa: E402
+from app.modules.scheduling import research_schedule_repository  # noqa: E402
+from app.modules.scheduling import research_scheduler  # noqa: E402
+from app.modules.tasks import command_runner  # noqa: E402
+from app.workers import model_execution, task_leases  # noqa: E402
+from app.modules.tasks.command_repository import ClaimedCommandTask  # noqa: E402
+from app.modules.reviews.external_execution_repository import ExternalExecution  # noqa: E402
+from app.workers.model_execution import TaskModelRunner  # noqa: E402
+from app.modules.scheduling.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
+from app.modules.scheduling.scheduler_settings import SchedulerSettings  # noqa: E402
 
 
 class _MemoryLogHandler(logging.Handler):
@@ -135,6 +133,7 @@ class OperationalLoggingUnitTests(unittest.TestCase):
     def test_provider_key_update_logs_event_without_leaking_api_key(self) -> None:
         """공급자 API 키 저장·실패 로그에 키 원문이 절대 노출되지 않음"""
         fake_api_key = "fake-provider-key-sentinel-abcd1234"
+        upstream_detail = "fixture-provider-raw-response"
         app.dependency_overrides[require_github_session] = lambda: GitHubSession(
             session_id="sess-test",
             access_token="fake-oauth-token-sentinel",
@@ -144,23 +143,38 @@ class OperationalLoggingUnitTests(unittest.TestCase):
 
         client = TestClient(app)
         with (
-            patch("app.provider_settings_router.validate_provider_key"),
-            patch("app.provider_settings_router.save_provider_key"),
+            patch("app.modules.providers.service.validate_provider_key") as validate_key,
+            patch("app.modules.providers.service.save_provider_key") as save_key,
         ):
             response = client.put(
                 "/api/model-settings/providers/nvidia/key",
                 headers={"X-Office-Action": "provider-key-update"},
                 json={"api_key": fake_api_key},
             )
+            validate_key.side_effect = LLMProviderError("authentication", upstream_detail)
+            failed = client.put(
+                "/api/model-settings/providers/nvidia/key",
+                headers={"X-Office-Action": "provider-key-update"},
+                json={"api_key": fake_api_key},
+            )
+            save_key.assert_called_once_with("NVIDIA_API_KEY", fake_api_key)
         self.assertEqual(response.status_code, 204)
+        self.assertEqual(failed.status_code, 422)
+        self.assertNotIn(fake_api_key, failed.text)
+        self.assertNotIn(upstream_detail, failed.text)
 
-        self.assertEqual(len(self.handler.records), 1)
+        self.assertEqual(len(self.handler.records), 2)
         record = self.handler.records[0]
         self.assertEqual(record["event"], "provider_key_updated")
         self.assertEqual(record["provider"], "nvidia")
         self.assertEqual(record["status"], "saved")
+        failure_record = self.handler.records[1]
+        self.assertEqual(failure_record["event"], "provider_key_update_failed")
+        self.assertEqual(failure_record["error_code"], "authentication")
+        self.assertEqual(failure_record["http_status"], 422)
         all_logs = "\n".join(self.handler.raw_messages)
         self.assertNotIn(fake_api_key, all_logs)
+        self.assertNotIn(upstream_detail, all_logs)
         self.assertNotIn("fake-oauth-token-sentinel", all_logs)
 
     def test_expired_github_session_logs_without_leaking_tokens(self) -> None:
@@ -235,12 +249,12 @@ class OperationalLoggingUnitTests(unittest.TestCase):
         )
 
         with patch.object(
-            review_publication_repository,
+            publication_service,
             "sync_pull_request_review",
             side_effect=ValueError("raw-reconcile-secret-text"),
         ):
             with self.assertRaises(GitHubReviewPublicationError) as caught:
-                review_publication_repository.publish_review_report(
+                publication_service.publish_review_report(
                     task_id="task-pub-1",
                     project_id="sample-repo",
                     pull_number=12,
@@ -263,14 +277,14 @@ class OperationalLoggingUnitTests(unittest.TestCase):
         self.handler.raw_messages.clear()
         with (
             patch.object(
-                review_publication_repository,
+                publication_service,
                 "sync_pull_request_review",
                 return_value=("rev-99", "https://github.com/org/repo/pull/12#pullrequestreview-99"),
             ),
-            patch.object(review_publication_repository, "confirm_external_execution", return_value=False),
+            patch.object(publication_service, "confirm_external_execution", return_value=False),
         ):
             with self.assertRaises(GitHubReviewPublicationError) as caught_confirm:
-                review_publication_repository.publish_review_report(
+                publication_service.publish_review_report(
                     task_id="task-pub-2",
                     project_id="sample-repo",
                     pull_number=12,
@@ -417,7 +431,7 @@ class OperationalLoggingDbFlowTests(unittest.TestCase):
         self.assertNotIn(secret_instruction, "\n".join(self.handler.raw_messages))
 
     def test_research_scheduler_and_retry_emit_structured_logs_without_instruction(self) -> None:
-        """정기 리서치 회차 등록 및 재시도 예약 로그 기록 및 조사 내용 비노출 검증"""
+        """정기 리서치 재시도 트랜잭션 롤백, 운영 로그 기록 및 조사 내용 비노출 검증"""
         secret_topic = "SECRET-RESEARCH-TOPIC-KEYWORD-77"
         now = datetime.now(UTC) + timedelta(minutes=2)
         local_time = (now + timedelta(hours=9)).strftime("%H:%M")
@@ -447,6 +461,36 @@ class OperationalLoggingDbFlowTests(unittest.TestCase):
                 ),
                 {"task_id": task_id},
             )
+            connection.execute(text("""
+                CREATE TRIGGER reject_research_attempt BEFORE INSERT ON research_run_attempts
+                BEGIN
+                    SELECT RAISE(ABORT, 'attempt record failed');
+                END
+            """))
+
+        with self.assertRaisesRegex(IntegrityError, "attempt record failed"):
+            with self.engine.begin() as connection:
+                research_retry_repository.finish_research_attempt(
+                    connection, task_id, lease_token="res-lease", result_markdown=None,
+                    error_code="upstream_timeout", retryable=True,
+                )
+
+        with self.engine.begin() as connection:
+            state = connection.execute(
+                text("""
+                    SELECT task.status, task.lease_token, run.attempt_count, run.next_retry_at
+                    FROM tasks AS task
+                    JOIN research_schedule_runs AS run ON run.task_id = task.task_id
+                    WHERE task.task_id = :task_id
+                """), {"task_id": task_id},
+            ).one()
+            retries = connection.execute(
+                text("SELECT count(*) FROM task_status_history WHERE task_id = :task_id AND status = 'waiting_retry'"),
+                {"task_id": task_id},
+            ).scalar_one()
+            self.assertEqual(tuple(state), ("running", "res-lease", 0, None))
+            self.assertEqual(retries, 0)
+            connection.execute(text("DROP TRIGGER reject_research_attempt"))
             outcome = research_retry_repository.finish_research_attempt(
                 connection,
                 task_id,
