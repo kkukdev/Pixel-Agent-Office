@@ -3,12 +3,12 @@ import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
 import { AlertBanner, Badge, Button, Tabs, type TabOption } from '../../shared/ui'
+import { extractResultSources } from './resultSources'
 import {
     formatSearchStopReasonLabel,
     formatSearchTraceSummary,
     type TaskSearchTrace,
-} from '../reviews/reviewTaskValidation'
-import { extractResultSources } from './resultSources'
+} from './taskDetailValidation'
 import './TaskResultViewer.css'
 
 

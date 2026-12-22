@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { ApiError, getErrorMessage, requestVoid } from '../../shared/api/apiClient'
 import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { Badge, Button } from '../../shared/ui'
+import type { ChangeFollowUp, RequirementChangeRequest } from '../tasks/taskDetailValidation'
 import {
     ReviewDecisionCard,
     type DecisionCardState,
@@ -10,20 +11,10 @@ import {
 } from './ReviewDecisionCard'
 
 
-type ChangeDecision = 'approved' | 'denied'
-type ChangeFollowUp = 'explore_alternatives' | 'pm_replan' | 'stop'
-type ChangeAction = ChangeDecision | ChangeFollowUp
+export type { RequirementChangeRequest }
 
-export type RequirementChangeRequest = {
-    request_id: string
-    original_requirement: string
-    proposed_change: string
-    reason: string
-    impact: string
-    alternatives: string | null
-    status: 'pending' | 'approved' | 'denied'
-    follow_up: ChangeFollowUp | null
-}
+type ChangeDecision = 'approved' | 'denied'
+type ChangeAction = ChangeDecision | ChangeFollowUp
 
 const ACTION_LABELS: Record<ChangeAction, string> = {
     approved: '승인',

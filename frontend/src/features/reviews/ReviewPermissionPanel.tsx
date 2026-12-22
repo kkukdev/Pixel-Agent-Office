@@ -3,17 +3,11 @@ import { useState } from 'react'
 import { ApiError, getErrorMessage, requestVoid } from '../../shared/api/apiClient'
 import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { Badge, Button } from '../../shared/ui'
+import type { PendingPermissionRequest } from '../tasks/taskDetailValidation'
 import { ReviewDecisionCard, type ReviewDecisionFeedback } from './ReviewDecisionCard'
 
 
-export type { ReviewDecisionFeedback }
-
-export type PendingPermissionRequest = {
-    request_id: string
-    tool_action: string
-    resource_repo_id: string
-    reason: string
-}
+export type { PendingPermissionRequest, ReviewDecisionFeedback }
 
 type Decision = 'approved' | 'denied'
 

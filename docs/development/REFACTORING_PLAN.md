@@ -181,6 +181,8 @@ R3-04에서 [웹 검색 설정](../../frontend/src/features/settings/web-search/
 
 R3-05에서 [작업 API](../../frontend/src/features/tasks/tasksApi.ts)와 [명령 폼 훅](../../frontend/src/features/tasks/useTaskCommandForm.ts)에 명령 등록, 목록(`limit=20`), 요약 카운트(`limit=100`), PM 계획 조회 계약을 모았다. [작업 기능 진입점](../../frontend/src/features/tasks/index.ts)을 통해 워크스페이스와 헤더 타입을 연결하고 기존 `shared/api` transport와 SSE 갱신 계약을 유지한다.
 
+R3-06에서 기존 `ReviewTaskDetail`의 공통 작업 상세 조회·헤더·우선순위·검색 trace 검증을 [작업 상세 뷰](../../frontend/src/features/tasks/TaskDetailView.tsx)·[상세 훅](../../frontend/src/features/tasks/useTaskDetail.ts)·[상세 검증](../../frontend/src/features/tasks/taskDetailValidation.ts)으로 옮겨 `features/tasks/` 소유로 정리했다. PR 리뷰 대상 선택, 권한·변경안 결정과 GitHub 리뷰 게시는 `features/reviews/`에 유지하고 두 기능 간 순환 import를 제거했다.
+
 PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize, 모바일 터치, 좌석 이동을 회귀 검증한다. 프레임별 React 상태 갱신은 피한다.
 
 ## 5. 코드 규칙과 품질 게이트

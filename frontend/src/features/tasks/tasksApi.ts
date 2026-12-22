@@ -1,7 +1,8 @@
 /** 작업 목록·요약·PM 계획 조회 및 역할 명령 등록 API 계약 모듈 */
 
-import { requestJson } from '../../shared/api/apiClient'
+import { requestJson, requestVoid } from '../../shared/api/apiClient'
 import type { PermissionMode } from './PermissionModeSelector'
+import { isValidTaskDetail, type TaskDetail } from './taskDetailValidation'
 import type { TaskSummary } from './taskSummary'
 import type { WebSearchMode } from './webSearchMode'
 
@@ -44,6 +45,11 @@ export function buildTaskListPath(limit: number): string {
 /** 지정 PM 부모 작업의 하위 계획 조회 API 경로 구성 */
 export function buildTaskPlanPath(taskId: string): string {
     return `${TASKS_API_PATH}/${encodeURIComponent(taskId)}/plan`
+}
+
+/** 지정 작업 상세 조회 API 경로 구성 */
+export function buildTaskDetailPath(taskId: string): string {
+    return `${TASKS_API_PATH}/${encodeURIComponent(taskId)}`
 }
 
 /** 역할 ID에 따른 라우팅 모드(PM 자동 계획 또는 직접 실행) 반환 */
@@ -121,4 +127,53 @@ export function isValidPlannedTask(step: unknown): step is PlannedTask {
         && Array.isArray(candidate.depends_on)
         && candidate.depends_on.every((id) => typeof id === 'string')
     )
+}
+
+/**
+ * 지정 작업 ID의 상세 정보 조회 및 런타임 스키마 검증
+ *
+ * @param taskId 조회할 작업 UUID
+ * @param signal 요청 취소용 AbortSignal
+ * @returns 검증된 작업 상세 객체
+ */
+export async function readTaskDetail(taskId: string, signal: AbortSignal): Promise<TaskDetail> {
+    const payload = await requestJson<unknown>(buildTaskDetailPath(taskId), {
+        signal,
+        fallbackMessage: '작업 상태를 불러오지 못했습니다.',
+        statusMessages: {
+            401: 'GitHub 계정을 다시 연결해 주세요.',
+            404: '작업을 찾을 수 없습니다.',
+        },
+    })
+    if (!isValidTaskDetail(payload, taskId)) {
+        throw new Error('작업 상세 응답 형식이 올바르지 않습니다.')
+    }
+    return payload
+}
+
+/**
+ * 대기(`queued`) 상태 작업의 실행 우선순위 변경 요청
+ *
+ * @param taskId 대상 작업 UUID
+ * @param priority 저장할 정수 우선순위 값
+ * @param signal 요청 취소용 AbortSignal(선택)
+ */
+export function updateTaskPriority(
+    taskId: string,
+    priority: number,
+    signal?: AbortSignal,
+): Promise<void> {
+    return requestVoid(`${buildTaskDetailPath(taskId)}/priority`, {
+        method: 'PATCH',
+        action: 'task-priority-update',
+        jsonBody: { priority },
+        expectedStatus: 204,
+        signal,
+        fallbackMessage: '우선순위를 저장하지 못했습니다.',
+        statusMessages: {
+            401: 'GitHub 계정을 다시 연결해 주세요.',
+            404: '작업을 찾을 수 없습니다.',
+            409: '대기 중인 작업만 우선순위를 변경할 수 있습니다.',
+        },
+    })
 }

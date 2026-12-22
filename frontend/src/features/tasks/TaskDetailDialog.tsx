@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
 import { Button } from '../../shared/ui'
-import { ReviewTaskDetail } from '../reviews/ReviewTaskDetail'
+import { TaskDetailView } from './TaskDetailView'
 import './TaskDetailDialog.css'
 
 
@@ -119,7 +119,7 @@ export function TaskDetailDialog({
                 </div>
             </header>
             <div className="task-detail-dialog-content" ref={contentRef}>
-                <ReviewTaskDetail
+                <TaskDetailView
                     key={taskId}
                     taskId={taskId}
                     eventRevision={eventRevision}

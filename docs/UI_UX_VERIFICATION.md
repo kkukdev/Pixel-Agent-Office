@@ -51,6 +51,16 @@
 
 실제 검색 공급자 호출 및 브라우저 조작은 이 검증에 포함하지 않았습니다.
 
+### 작업 상세·리뷰 동작 경계 회귀 검증 (R3-06)
+
+[작업 상세 검증](../frontend/src/features/tasks/taskDetailValidation.ts), [상세 조회 훅](../frontend/src/features/tasks/useTaskDetail.ts), SSR 렌더링과 정적 순환 참조 검사로 다음 항목을 확인했습니다.
+
+- 4종 작업 유형(`command` 직접·PM 계획, `research`, `review` 및 `task_kind` 누락 레거시 PR 리뷰, 일반 `task`)의 스키마 검증, 제목 도출, 검색 trace 요약 및 결과 마크다운·출처 렌더링 확인
+- 일반·리서치 작업에서는 PR 게시 카드를 숨기고 완료된 PR·레거시 리뷰에서만 게시 동작 표시, 수동 게시 후 즉시 반영, 권한·변경안 결정 후 재조회, SSE 리비전 재조회 및 모달 재진입 시 초기 상태 복원 확인
+- `features/tasks/`와 `features/reviews/` 간 순환 import 0건 및 기존 CSS 번들 일치 확인
+
+실제 GitHub 게시 호출 및 브라우저 조작은 이 검증에 포함하지 않았습니다.
+
 ## 3. 회귀 검증 중 발견 및 반영한 수정 사항
 
 1. **`TaskResultViewer.tsx` 프로토콜 상대 URL(`//...`) 차단 보강**: `sanitizeUrl`에서 `/`로 시작하는 상대 경로 허용 시 `//evil.example` 형태의 프로토콜 상대 외부 이동이 통과할 수 있던 엣지 케이스를 `!trimmed.startsWith('//')` 조건으로 차단했습니다.

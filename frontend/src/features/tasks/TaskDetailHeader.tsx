@@ -1,19 +1,19 @@
 import { Badge, Button, getTaskStatusTone } from '../../shared/ui'
+import { extractResultSources } from './resultSources'
+import {
+    formatSearchStopReasonLabel,
+    formatSearchTraceSummary,
+    resolveTaskHeading,
+    type TaskDetail,
+} from './taskDetailValidation'
 import {
     ACTIVE_PULSE_STATUSES,
     formatTaskTimestamp,
     roleLabels,
     statusLabels,
     taskKindLabels,
-} from '../tasks/taskStatusLabels'
-import { extractResultSources } from '../tasks/resultSources'
-import { formatWebSearchModeLabel } from '../tasks/webSearchMode'
-import {
-    formatSearchStopReasonLabel,
-    formatSearchTraceSummary,
-    resolveTaskHeading,
-    type ReviewTask,
-} from './reviewTaskValidation'
+} from './taskStatusLabels'
+import { formatWebSearchModeLabel } from './webSearchMode'
 
 
 const PERMISSION_MODE_META: Record<string, { label: string; tone: 'neutral' | 'brand' | 'warning' }> = {
@@ -60,7 +60,7 @@ export function TaskDetailBreadcrumb({
 
 
 export interface TaskDetailHeaderProps {
-    task: ReviewTask
+    task: TaskDetail
     isRefreshDisabled: boolean
     onRefresh: () => void
 }
