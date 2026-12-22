@@ -10,7 +10,7 @@ import {
     validateModelLimitRows,
     type ModelLimitDraftRow,
     type ModelSettingsSnapshot,
-} from './modelSettingsValidation'
+} from './model/modelSettingsValidation'
 import './SchedulerLimitsPanel.css'
 
 

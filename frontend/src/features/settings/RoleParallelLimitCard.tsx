@@ -3,7 +3,7 @@ import { useId, useState } from 'react'
 import { getErrorMessage, requestVoid } from '../../shared/api/apiClient'
 import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import { AlertBanner, Badge, Button } from '../../shared/ui'
-import { MODEL_SETTINGS_PATH, type RoleSettings } from './modelSettingsValidation'
+import { MODEL_SETTINGS_PATH, type RoleSettings } from './model/modelSettingsValidation'
 
 
 export interface RoleParallelLimitCardProps {

@@ -11,7 +11,7 @@ import { useOfficeWorkspaceSync } from './app/useOfficeWorkspaceSync'
 import { WorkspaceView } from './app/WorkspaceView'
 import type { AccountAuthStatus } from './features/auth/GitHubAccount'
 import { ResearchSchedules } from './features/research/ResearchSchedules'
-import { ModelSettings } from './features/settings/ModelSettings'
+import { ModelSettings } from './features/settings/model'
 import { TaskDetailDialog } from './features/tasks/TaskDetailDialog'
 
 

@@ -1,8 +1,8 @@
 import { useId, useState } from 'react'
 
-import { getErrorMessage, requestVoid } from '../../shared/api/apiClient'
-import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
-import { AlertBanner, Badge, Button, ConfirmDialog } from '../../shared/ui'
+import { getErrorMessage, requestVoid } from '../../../shared/api/apiClient'
+import { classifyClientError, logClientEvent } from '../../../shared/log/clientLog'
+import { AlertBanner, Badge, Button, ConfirmDialog } from '../../../shared/ui'
 import { MODEL_SETTINGS_PATH, type ProviderSettings } from './modelSettingsValidation'
 import './ProviderKeyCard.css'
 
