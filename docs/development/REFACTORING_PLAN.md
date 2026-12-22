@@ -136,6 +136,8 @@ R2-18에서 명령·리뷰가 공유하는 검색 실행을 [`modules/research/w
 
 R2-19에서 검색 계획·충분성 평가 응답 파싱과 검색어 중복 제거를 [`search_queries.py`](../../backend/app/modules/research/search_queries.py)로 분리했다. 파이프라인은 정제된 검색어에 남은 예산을 적용하고 실행 결과에 중단 사유를 기록한다. [`search_trace.py`](../../backend/app/modules/research/search_trace.py)는 모드·상태 타입과 저장용 JSON을 정의한다. 작업 상세 스키마는 이력 타입을 직접 참조하며 명령·리뷰 실행기는 기존 저장 경계에서 이력을 직렬화한다.
 
+R2-20에서 역할 명령 실행을 [`modules/tasks/command_runner.py`](../../backend/app/modules/tasks/command_runner.py)로, 통합·개별 워커와 공용 루프·임대·모델 실행을 [`workers/`](../../backend/app/workers/)로 옮겼다. `app.tasks`의 이전 모듈은 같은 구현을 참조하며, 기존 워커 CLI 세 종류는 각 워커의 `main()`을 실행한다. Compose 워커 명령과 Alembic head `0020`을 유지한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

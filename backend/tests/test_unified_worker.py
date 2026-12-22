@@ -36,16 +36,11 @@ from app.modules.tasks import task_repository  # noqa: E402
 from app.modules.reviews import review_runner  # noqa: E402
 from app.modules.scheduling import research_schedule_repository  # noqa: E402
 from app.modules.scheduling import research_scheduler  # noqa: E402
-from app.tasks import (  # noqa: E402
-    command_runner,
-    command_worker,
-    review_worker,
-    task_leases,
-    unified_worker,
-)
+from app.modules.tasks import command_runner  # noqa: E402
+from app.workers import command_worker, review_worker, task_leases, unified_worker  # noqa: E402
 from app.modules.scheduling.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
 from app.modules.scheduling.scheduler_settings import SchedulerSettings  # noqa: E402
-from app.tasks.task_leases import read_leased_office_seats  # noqa: E402
+from app.workers.task_leases import read_leased_office_seats  # noqa: E402
 
 
 REPO_ID = 7101
@@ -476,9 +471,14 @@ class UnifiedWorkerTests(unittest.TestCase):
         self.assertEqual(skipped_logs[0].get("operation"), "review")
 
     def test_legacy_individual_workers_remain_compatible(self) -> None:
-        """기존 개별 review_worker·command_worker 모듈과 단건 실행 진입점이 그대로 유지됨"""
-        self.assertTrue(callable(review_worker.main))
-        self.assertTrue(callable(command_worker.main))
+        """기존 워커 모듈의 구현 공유 및 역할 명령 단건 실행 호환 검증"""
+        from app.tasks import command_worker as legacy_command_worker
+        from app.tasks import review_worker as legacy_review_worker
+        from app.tasks import unified_worker as legacy_unified_worker
+
+        self.assertIs(legacy_command_worker, command_worker)
+        self.assertIs(legacy_review_worker, review_worker)
+        self.assertIs(legacy_unified_worker, unified_worker)
 
         scheduler = SchedulerSettings(max_concurrent_tasks=2)
         cmd_id = task_repository.create_command_task(

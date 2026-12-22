@@ -133,7 +133,7 @@ uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 uv run python -m app.tasks.unified_worker --watch
 ```
 
-> 특정 레인만 단독으로 디버깅할 때는 기존 개별 진입점(`review_worker --watch`, `command_worker --role <역할> --watch`)도 그대로 사용할 수 있습니다.
+위 명령은 [통합 워커 구현](backend/app/workers/unified_worker.py)의 `main()`을 실행합니다. 특정 레인을 단독으로 디버깅할 때는 `python -m app.tasks.review_worker --watch` 또는 `python -m app.tasks.command_worker --role <역할> --watch`를 사용합니다.
 
 ### 3. 프런트엔드 개발 서버 실행 (`frontend/` 디렉토리)
 
@@ -176,9 +176,10 @@ Pixel-Agent-Office/
 │   │   ├── modules/projects/  # 허용 저장소 설정과 프로젝트·PR 조회 및 리뷰 접수
 │   │   ├── modules/providers/ # 역할별 공급자·모델 설정 API
 │   │   ├── modules/research/  # 웹 검색 설정 API와 명령·리뷰 공용 검색 파이프라인
-│   │   ├── modules/tasks/     # 작업 API·조회·저장 및 상태 이력
+│   │   ├── modules/tasks/     # 작업 API·조회·저장, 상태 이력 및 역할 명령 실행
 │   │   ├── projects/      # 이전 프로젝트 경로 호환
-│   │   ├── tasks/         # 임대·병렬 워커·PM 계획·정기 리서치·리뷰 게시 및 이전 작업 경로 호환
+│   │   ├── tasks/         # 이전 작업 모듈 및 워커 CLI 호환
+│   │   ├── workers/       # 통합·개별 워커, 병렬 실행 루프, 임대 및 모델 폴백
 │   │   └── main.py        # FastAPI 진입점 및 수명주기 로거 초기화
 │   ├── migrations/        # Alembic SQLite 스키마 마이그레이션
 │   └── tests/             # 단위·회귀·병렬 워커·운영 로그 테스트

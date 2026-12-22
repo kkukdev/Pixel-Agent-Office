@@ -40,14 +40,11 @@ from app.modules.orchestration import plan_repository  # noqa: E402
 from app.modules.scheduling import research_retry_repository  # noqa: E402
 from app.modules.scheduling import research_schedule_repository  # noqa: E402
 from app.modules.scheduling import research_scheduler  # noqa: E402
-from app.tasks import (  # noqa: E402
-    command_runner,
-    model_execution,
-    task_leases,
-)
+from app.modules.tasks import command_runner  # noqa: E402
+from app.workers import model_execution, task_leases  # noqa: E402
 from app.modules.tasks.command_repository import ClaimedCommandTask  # noqa: E402
 from app.modules.reviews.external_execution_repository import ExternalExecution  # noqa: E402
-from app.tasks.model_execution import TaskModelRunner  # noqa: E402
+from app.workers.model_execution import TaskModelRunner  # noqa: E402
 from app.modules.scheduling.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
 from app.modules.scheduling.scheduler_settings import SchedulerSettings  # noqa: E402
 

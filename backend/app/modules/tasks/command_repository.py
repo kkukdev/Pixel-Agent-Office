@@ -9,7 +9,7 @@ from sqlalchemy.engine import Connection
 from app.modules.agents.agent_settings import AgentRole
 from app.modules.research.search_settings import WebSearchMode
 from app.modules.tasks.task_history import record_task_status_change
-from app.tasks.task_leases import AVAILABLE_LEASE_SEAT, RUN_SLOT_AVAILABLE, TASK_LEASE_SECONDS, seat_candidates
+from app.workers.task_leases import AVAILABLE_LEASE_SEAT, RUN_SLOT_AVAILABLE, TASK_LEASE_SECONDS, seat_candidates
 from app.modules.tasks.task_repository import CommandRoutingMode
 from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 

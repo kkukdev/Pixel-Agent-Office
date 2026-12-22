@@ -7,7 +7,7 @@ from sqlalchemy.engine import Connection
 
 from app.core.operational_log import log_event
 from app.modules.tasks.task_history import record_task_status_change
-from app.tasks.task_leases import TaskLeaseLostError, finish_task_lease
+from app.workers.task_leases import TaskLeaseLostError, finish_task_lease
 
 
 INITIAL_RETRY_DELAY_SECONDS = 30

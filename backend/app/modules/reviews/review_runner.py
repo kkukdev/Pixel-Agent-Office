@@ -26,12 +26,12 @@ from app.infrastructure.llm.llm_providers import (
 from app.core.operational_log import log_event, trace_external_request
 from app.modules.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.modules.providers.provider_settings import ModelReference, resolve_role_models
-from app.tasks.model_execution import TaskModelRunner
+from app.workers.model_execution import TaskModelRunner
 from app.modules.reviews.review_batches import ReviewBatchError, build_review_batches
 from app.modules.reviews.publication_service import resolve_automatic_publication
 from app.modules.reviews.review_publication_repository import snapshot_review_publication
 from app.modules.scheduling.scheduler_settings import SchedulerSettings, load_scheduler_settings
-from app.tasks.task_leases import TASK_LEASE_SECONDS, TaskLeaseLostError, extend_task_lease
+from app.workers.task_leases import TASK_LEASE_SECONDS, TaskLeaseLostError, extend_task_lease
 from app.modules.reviews.review_task_repository import (
     ClaimedReviewTask,
     ReviewLeaseLostError,

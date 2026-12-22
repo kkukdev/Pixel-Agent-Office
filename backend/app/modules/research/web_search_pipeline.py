@@ -41,8 +41,8 @@ from app.modules.research.search_trace import (
     WebSearchTrace,
     serialize_search_trace as serialize_search_trace,
 )
-from app.tasks.model_execution import TaskModelRunner
-from app.tasks.task_leases import TASK_LEASE_SECONDS, extend_task_lease
+from app.workers.model_execution import TaskModelRunner
+from app.workers.task_leases import TASK_LEASE_SECONDS, extend_task_lease
 from app.modules.permissions.tool_permissions import (
     PermissionMode,
     require_review_tool_permission,

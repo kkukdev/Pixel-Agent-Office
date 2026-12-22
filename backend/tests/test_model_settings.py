@@ -43,7 +43,7 @@ from app.modules.providers.provider_settings import (  # noqa: E402
 )
 from app.modules.providers.provider_settings_router import ModelTestRequest, test_provider_model  # noqa: E402
 from app.modules.scheduling import scheduler_settings  # noqa: E402
-from app.tasks.command_runner import PM_PLAN_DEFAULT_MAX_TOKENS, _generate_plan  # noqa: E402
+from app.modules.tasks.command_runner import PM_PLAN_DEFAULT_MAX_TOKENS, _generate_plan  # noqa: E402
 from app.modules.scheduling.scheduler_settings import (  # noqa: E402
     SchedulerSettings,
     load_scheduler_settings,
@@ -147,7 +147,7 @@ class ModelSettingsMaxTokensTests(unittest.TestCase):
         ]
         sample_plan = '{"steps":[{"step_key":"impl","role_id":"developer","instruction":"구현","depends_on":[]}]}'
 
-        with patch("app.tasks.command_runner.complete_model_text", return_value=sample_plan) as mocked:
+        with patch("app.modules.tasks.command_runner.complete_model_text", return_value=sample_plan) as mocked:
             _generate_plan(
                 "기능 구현",
                 roles,

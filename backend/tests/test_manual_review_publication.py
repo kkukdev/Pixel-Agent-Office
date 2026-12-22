@@ -36,9 +36,7 @@ from app.modules.tasks import task_repository  # noqa: E402
 from app.modules.reviews import external_execution_repository, publication_service  # noqa: E402
 from app.modules.reviews import review_publication_repository  # noqa: E402
 from app.modules.reviews import review_runner  # noqa: E402
-from app.tasks import (  # noqa: E402
-    task_leases,
-)
+from app.workers import task_leases  # noqa: E402
 from app.modules.reviews.external_execution_repository import (  # noqa: E402
     confirm_external_execution,
     discard_unsubmitted_external_execution,

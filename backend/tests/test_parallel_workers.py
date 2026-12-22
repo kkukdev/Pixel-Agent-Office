@@ -39,13 +39,11 @@ from app.modules.tasks import task_repository  # noqa: E402
 from app.modules.reviews import review_runner  # noqa: E402
 from app.modules.scheduling import research_schedule_repository  # noqa: E402
 from app.modules.scheduling import research_scheduler  # noqa: E402
-from app.tasks import (  # noqa: E402
-    command_runner,
-    task_leases,
-)
+from app.modules.tasks import command_runner  # noqa: E402
+from app.workers import task_leases  # noqa: E402
 from app.modules.scheduling.scheduler_settings import SchedulerSettings  # noqa: E402
-from app.tasks.task_leases import TaskLeaseLostError, read_leased_office_seats  # noqa: E402
-from app.tasks.worker_loop import watch_parallel_tasks  # noqa: E402
+from app.workers.task_leases import TaskLeaseLostError, read_leased_office_seats  # noqa: E402
+from app.workers.worker_loop import watch_parallel_tasks  # noqa: E402
 
 
 REPO_ID = 3001

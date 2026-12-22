@@ -46,7 +46,7 @@
 
 1. R2는 공통 기반과 외부 어댑터, 인증·프로젝트·오피스·설정, 작업·권한·리뷰, 계획·예약·검색, 워커 순으로 진행한다. 프로젝트 이동 R2-22는 인증 R2-07 직후, 정기 리서치 이동 R2-23은 PM 계획 R2-17 직후에 수행한다. 기존 작업 ID와 커밋 단위를 사용한다.
 2. R3에서 프론트엔드 기능 경계, R4에서 PixiJS 연결과 엔진 책임을 정리한다. 파일 이동 커밋과 로직 추출 커밋의 검증 결과를 각각 남긴다.
-3. `app.main:app`과 `python -m app.tasks.unified_worker --watch`를 유지한다. R2-20에서 워커가 이동하면 기존 모듈은 새 `main()`을 부르는 진입점을 둔다. `app.tasks.command_worker`의 `--role`과 `app.tasks.review_worker`의 기존 인자 및 종료 동작도 보존한다.
+3. `app.main:app`과 `python -m app.tasks.unified_worker --watch`를 유지한다. R2-20에서 워커 구현을 [`app/workers/`](../../backend/app/workers/)로 옮겼으며 기존 CLI 모듈은 각 워커의 `main()`을 호출한다. `app.tasks.command_worker`의 `--role`과 `app.tasks.review_worker`의 기존 인자 및 종료 동작도 보존한다.
 4. 이미 사용 중인 GitHub 심볼 재노출은 호환 진입점에서 처리한다. 저수준 GitHub App 클라이언트가 PR 조회·게시 모듈을 역으로 가져오는 경로를 제거한다. 테스트에서 패치하는 함수와 모듈 속성은 이관된 호출이 실제로 조회하는 곳에 연결한다.
 5. 내부 호환 모듈은 해당 이전 작업부터 R5-01 검토까지 유지한다. R5-01에서 코드·테스트·README·Compose와 운영 호출자의 사용 여부를 확인한 뒤 승인된 항목을 제거한다. 운영 CLI처럼 계속 제공해야 하는 진입점의 변경은 별도 승인을 받는다.
 

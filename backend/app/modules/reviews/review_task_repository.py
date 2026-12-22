@@ -10,7 +10,7 @@ from sqlalchemy.engine import Connection
 from app.modules.agents.agent_settings import AgentRole
 from app.modules.research.search_settings import WebSearchMode
 from app.modules.scheduling.scheduler_settings import DEFAULT_MAX_CONCURRENT_TASKS
-from app.tasks.task_leases import (
+from app.workers.task_leases import (
     AVAILABLE_LEASE_SEAT,
     RUN_SLOT_AVAILABLE,
     TASK_LEASE_SECONDS,

@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import text
 
 from app.core.database import engine
-from app.tasks.task_leases import TaskLeaseLostError
+from app.workers.task_leases import TaskLeaseLostError
 
 
 # GitHub POST 요청 전송 전에 중단된 것이 확정적인 사전 검사 오류 코드
