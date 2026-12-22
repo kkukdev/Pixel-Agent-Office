@@ -34,19 +34,19 @@ from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.modules.tasks import task_repository  # noqa: E402
+from app.modules.reviews import external_execution_repository  # noqa: E402
+from app.modules.reviews import review_publication_repository  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
-    external_execution_repository,
     model_execution,
     plan_repository,
     research_retry_repository,
     research_schedule_repository,
     research_scheduler,
-    review_publication_repository,
     task_leases,
 )
 from app.modules.tasks.command_repository import ClaimedCommandTask  # noqa: E402
-from app.tasks.external_execution_repository import ExternalExecution  # noqa: E402
+from app.modules.reviews.external_execution_repository import ExternalExecution  # noqa: E402
 from app.tasks.model_execution import TaskModelRunner  # noqa: E402
 from app.tasks.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
 from app.tasks.scheduler_settings import SchedulerSettings  # noqa: E402

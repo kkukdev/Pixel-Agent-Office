@@ -33,18 +33,18 @@ from app.infrastructure.github.github_review_publisher import GitHubReviewPublic
 from app.main import app, get_reviewable_repositories  # noqa: E402
 from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.modules.tasks import task_repository  # noqa: E402
+from app.modules.reviews import external_execution_repository  # noqa: E402
+from app.modules.reviews import review_publication_repository  # noqa: E402
+from app.modules.reviews import review_runner  # noqa: E402
 from app.tasks import (  # noqa: E402
-    external_execution_repository,
-    review_publication_repository,
-    review_runner,
     task_leases,
 )
-from app.tasks.external_execution_repository import (  # noqa: E402
+from app.modules.reviews.external_execution_repository import (  # noqa: E402
     confirm_external_execution,
     discard_unsubmitted_external_execution,
     reserve_manual_external_execution,
 )
-from app.tasks.review_publication_repository import (  # noqa: E402
+from app.modules.reviews.review_publication_repository import (  # noqa: E402
     extract_report_commit_shas,
     publish_review_report,
     save_review_publication_commits,

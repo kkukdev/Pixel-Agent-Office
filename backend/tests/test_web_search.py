@@ -39,13 +39,13 @@ from app.modules.projects.projects_router import get_reviewable_repositories  # 
 from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.modules.tasks import task_repository  # noqa: E402
+from app.modules.reviews import review_publication_repository  # noqa: E402
+from app.modules.reviews import review_runner  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     plan_repository,
     research_schedule_repository,
     research_scheduler,
-    review_publication_repository,
-    review_runner,
     task_leases,
     web_search_pipeline,
 )

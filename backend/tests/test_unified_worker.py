@@ -33,12 +33,12 @@ from app.core.operational_log import worker_run_id  # noqa: E402
 from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.modules.tasks import task_repository  # noqa: E402
+from app.modules.reviews import review_runner  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     command_worker,
     research_schedule_repository,
     research_scheduler,
-    review_runner,
     review_worker,
     task_leases,
     unified_worker,

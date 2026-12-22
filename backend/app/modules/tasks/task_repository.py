@@ -8,7 +8,7 @@ from sqlalchemy.engine import Connection
 
 from app.core.database import engine
 from app.modules.research.search_settings import WebSearchMode
-from app.tasks.review_task_repository import (
+from app.modules.reviews.review_task_repository import (
     REVIEW_LEASE_SECONDS,
     ClaimedReviewTask,
     ReviewLeaseLostError,

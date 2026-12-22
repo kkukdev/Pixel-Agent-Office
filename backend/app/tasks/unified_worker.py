@@ -17,7 +17,7 @@ from app.tasks.command_runner import (
     claim_next_command_execution,
     execute_claimed_command_task,
 )
-from app.tasks.review_runner import (
+from app.modules.reviews.review_runner import (
     ClaimedReviewExecution,
     claim_next_review_execution,
     execute_claimed_review_task,

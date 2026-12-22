@@ -15,10 +15,10 @@ from app.modules.permissions.change_request_repository import (
     choose_change_follow_up,
     decide_requirement_change,
 )
-from app.tasks.external_execution_repository import reserve_manual_external_execution
+from app.modules.reviews.external_execution_repository import reserve_manual_external_execution
 from app.modules.permissions.permission_repository import decide_review_permission
 from app.tasks.plan_repository import PlannedTask, TaskPlanRequest, save_task_plan
-from app.tasks.review_publication_repository import (
+from app.modules.reviews.review_publication_repository import (
     extract_report_commit_shas,
     publish_review_report,
     read_manual_publication_target,
