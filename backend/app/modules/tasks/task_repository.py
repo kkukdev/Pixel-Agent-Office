@@ -26,7 +26,7 @@ from app.modules.tasks.task_query_repository import (
     list_tasks,
     read_task_snapshot,
 )
-from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
+from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
 CommandRoutingMode = Literal["direct", "orchestrated"]

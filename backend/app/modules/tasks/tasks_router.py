@@ -11,12 +11,12 @@ from app.modules.auth.github_auth import GitHubSession, require_github_session
 from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError
 from app.core.operational_log import log_event
 from app.modules.projects.projects_router import ReviewableRepositories, get_reviewable_repositories
-from app.tasks.change_request_repository import (
+from app.modules.permissions.change_request_repository import (
     choose_change_follow_up,
     decide_requirement_change,
 )
 from app.tasks.external_execution_repository import reserve_manual_external_execution
-from app.tasks.permission_repository import decide_review_permission
+from app.modules.permissions.permission_repository import decide_review_permission
 from app.tasks.plan_repository import PlannedTask, TaskPlanRequest, save_task_plan
 from app.tasks.review_publication_repository import (
     extract_report_commit_shas,

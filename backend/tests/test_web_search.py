@@ -51,7 +51,7 @@ from app.tasks import (  # noqa: E402
 )
 from app.tasks.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
 from app.tasks.scheduler_settings import SchedulerSettings  # noqa: E402
-from app.tasks.tool_permissions import (  # noqa: E402
+from app.modules.permissions.tool_permissions import (  # noqa: E402
     ReviewToolPermissionError,
     require_review_tool_permission,
     require_web_search_permission,

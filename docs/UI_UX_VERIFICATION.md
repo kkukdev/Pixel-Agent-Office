@@ -25,3 +25,7 @@
 
 1. **`TaskResultViewer.tsx` 프로토콜 상대 URL(`//...`) 차단 보강**: `sanitizeUrl`에서 `/`로 시작하는 상대 경로 허용 시 `//evil.example` 형태의 프로토콜 상대 외부 이동이 통과할 수 있던 엣지 케이스를 `!trimmed.startsWith('//')` 조건으로 차단했습니다.
 2. **자동 회귀 테스트 추가 (`backend/tests/test_ui_ux_regression.py`)**: 15석 좌석 ID 일치, `config/agents.example.yaml` 12종 외형 검증, 참조 PNG 에셋 전수 확인, `TaskSummary` 4종 유형 추출, 프런트엔드 보안·다이얼로그 위생(`window.confirm`/`dangerouslySetInnerHTML`/`rehype-raw` 금지)을 반복 검증할 수 있게 구성했습니다.
+
+## 4. 권한 모듈 이전의 백엔드 회귀 검증
+
+AT-06의 권한 결정과 변경안 후속 선택은 기존 작업 API를 사용합니다. [권한 모듈](../backend/app/modules/permissions/) 이전은 A/B/C 판정, 승인·거절, 후속 선택 3종, 상태 이력과 SSE 순서를 합성 SQLite 및 ASGI 요청으로 비교하는 범위입니다.

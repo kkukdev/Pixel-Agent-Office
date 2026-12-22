@@ -18,7 +18,7 @@ from app.tasks.task_leases import (
     finish_task_lease,
     seat_candidates,
 )
-from app.tasks.tool_permissions import PermissionMode
+from app.modules.permissions.tool_permissions import PermissionMode
 
 
 REVIEW_LEASE_SECONDS = TASK_LEASE_SECONDS

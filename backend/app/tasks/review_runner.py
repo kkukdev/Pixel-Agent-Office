@@ -48,7 +48,7 @@ from app.tasks.review_task_repository import (
     requeue_expired_review_tasks,
     save_review_checkpoint,
 )
-from app.tasks.tool_permissions import ReviewToolPermissionError, require_review_tool_permission
+from app.modules.permissions.tool_permissions import ReviewToolPermissionError, require_review_tool_permission
 from app.tasks.web_search_pipeline import (
     append_search_sources_markdown,
     run_web_search_pipeline,

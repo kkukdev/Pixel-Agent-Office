@@ -19,7 +19,7 @@ from app.core.operational_log import log_event
 from app.modules.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.modules.research.search_settings import WebSearchMode
 from app.modules.tasks.task_repository import create_review_task
-from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
+from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
 projects_router = APIRouter(

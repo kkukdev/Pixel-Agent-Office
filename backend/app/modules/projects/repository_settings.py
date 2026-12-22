@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapte
 from ruamel.yaml import YAML
 
 from app.core.paths import PROJECT_ROOT
-from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
+from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
 REPOSITORIES_PATH = PROJECT_ROOT / "config" / "repos.yaml"

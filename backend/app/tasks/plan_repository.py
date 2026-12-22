@@ -9,7 +9,7 @@ from sqlalchemy.engine import Connection
 
 from app.core.database import engine
 from app.core.operational_log import log_event
-from app.tasks.permission_repository import expire_task_grants
+from app.modules.permissions.permission_repository import expire_task_grants
 from app.modules.tasks.task_history import record_task_status_change
 from app.modules.tasks.task_repository import insert_command_task
 

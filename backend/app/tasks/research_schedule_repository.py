@@ -11,7 +11,7 @@ from sqlalchemy.engine import Connection
 
 from app.core.database import engine
 from app.modules.research.search_settings import WebSearchMode
-from app.tasks.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
+from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
 DEFAULT_LEAD_MINUTES = 30

@@ -30,7 +30,7 @@ from app.modules.providers.provider_settings import ModelReference
 from app.modules.research.search_settings import SearchSettings, WebSearchMode, load_search_settings
 from app.tasks.model_execution import TaskModelRunner
 from app.tasks.task_leases import TASK_LEASE_SECONDS, extend_task_lease
-from app.tasks.tool_permissions import (
+from app.modules.permissions.tool_permissions import (
     PermissionMode,
     require_review_tool_permission,
     require_web_search_permission,

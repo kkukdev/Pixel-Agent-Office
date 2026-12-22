@@ -172,6 +172,7 @@ Pixel-Agent-Office/
 │   │   ├── modules/auth/  # GitHub OAuth PKCE·세션 및 Cloudflare Access 인증
 │   │   ├── modules/office/    # 헬스체크·좌석 상태 조회·작업 SSE
 │   │   ├── modules/operations/  # 작업 큐·실행 임대 상태 조회
+│   │   ├── modules/permissions/  # 도구 권한 정책·요청·요구사항 변경안
 │   │   ├── modules/projects/  # 허용 저장소 설정과 프로젝트·PR 조회 및 리뷰 접수
 │   │   ├── modules/providers/ # 역할별 공급자·모델 설정 API
 │   │   ├── modules/research/  # 웹 검색 공급자·역할별 검색 정책 설정 API

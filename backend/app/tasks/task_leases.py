@@ -8,7 +8,7 @@ from sqlalchemy.engine import Connection
 
 from app.modules.agents.agent_settings import AgentRole, AgentSeat
 from app.core.database import engine
-from app.tasks.permission_repository import expire_task_grants
+from app.modules.permissions.permission_repository import expire_task_grants
 from app.modules.tasks.task_history import record_task_status_change
 
 
