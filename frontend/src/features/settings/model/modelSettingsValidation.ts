@@ -123,6 +123,35 @@ export function parseMaxTokensInput(raw: string): ParsedMaxTokens {
 }
 
 /**
+ * 역할의 주·예비 모델 ID와 최대 출력 토큰을 검증하고 저장 가능한 모델 쌍 반환
+ *
+ * @param primary 주 모델 초안
+ * @param fallback 예비 모델 초안 또는 미사용 상태
+ * @param primaryTokens 주 모델의 토큰 입력 검증 결과
+ * @param fallbackTokens 예비 모델의 토큰 입력 검증 결과
+ */
+export function validateRoleModels(
+    primary: ModelConfig,
+    fallback: ModelConfig | null,
+    primaryTokens: ParsedMaxTokens,
+    fallbackTokens: ParsedMaxTokens,
+) {
+    const primaryId = normalizedModelId(primary)
+    const fallbackId = fallback ? normalizedModelId(fallback) : ''
+    const duplicate = fallback !== null && primary.provider === fallback.provider && primaryId !== '' && primaryId === fallbackId
+    if (!primaryId || !primaryTokens.valid || duplicate || (fallback && (!fallbackId || !fallbackTokens.valid))) {
+        return { primaryId, fallbackId, duplicate, models: null }
+    }
+
+    const models: RoleModelPair = {
+        primary: { provider: primary.provider, model_id: primaryId, max_tokens: primaryTokens.value },
+        fallback: fallback && { provider: fallback.provider, model_id: fallbackId, max_tokens: fallbackTokens.value },
+    }
+    return { primaryId, fallbackId, duplicate, models }
+}
+
+
+/**
  * 동시 실행 한도용 양의 정수 또는 0 이상 정수 입력값 검증
  *
  * @param raw 사용자가 입력한 숫자 문자열

@@ -1,21 +1,13 @@
-import { useState } from 'react'
-
-import { getErrorMessage, requestVoid } from '../../../shared/api/apiClient'
-import { classifyClientError, logClientEvent } from '../../../shared/log/clientLog'
 import { AlertBanner, Badge, Button } from '../../../shared/ui'
 import {
-    MODEL_SETTINGS_PATH,
-    formatMaxTokensDraft,
-    normalizedModelId,
-    parseMaxTokensInput,
     resolveEffectiveModelLimit,
-    type ModelConfig,
     type ModelSettingsSnapshot,
-    type ParsedMaxTokens,
     type ProviderSettings,
     type RoleModelPair,
     type RoleSettings,
 } from './modelSettingsValidation'
+import { useRoleModelForm } from './useRoleModelForm'
+import type { RunModelSettingsRequest } from './useModelSettingsRequest'
 import { ModelSlotFields } from './ModelSlotFields'
 import './RoleModelForm.css'
 
@@ -26,7 +18,8 @@ export interface RoleModelFormProps {
     catalogs: Record<string, string[]>
     loadingCatalogs: ReadonlySet<string>
     onRefreshCatalog: (provider: ProviderSettings) => void
-    onSaving: (saving: boolean) => void
+    disabled: boolean
+    runRequest: RunModelSettingsRequest
     onSaved: (models: RoleModelPair) => void
 }
 
@@ -43,154 +36,17 @@ export function RoleModelForm({
     catalogs,
     loadingCatalogs,
     onRefreshCatalog,
-    onSaving,
+    disabled,
+    runRequest,
     onSaved,
 }: RoleModelFormProps) {
-    const [primary, setPrimary] = useState(role.models.primary)
-    const [fallback, setFallback] = useState(role.models.fallback)
-    const [primaryMaxTokensInput, setPrimaryMaxTokensInput] = useState(
-        () => formatMaxTokensDraft(role.models.primary.max_tokens),
-    )
-    const [fallbackMaxTokensInput, setFallbackMaxTokensInput] = useState(
-        () => formatMaxTokensDraft(role.models.fallback?.max_tokens),
-    )
-    const [saving, setSaving] = useState(false)
-    const [testingSlot, setTestingSlot] = useState<'primary' | 'fallback' | null>(null)
-    const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
-    const [testFeedback, setTestFeedback] = useState<{
-        slot: 'primary' | 'fallback'
-        error: boolean
-        text: string
-    } | null>(null)
-
-    const primaryId = normalizedModelId(primary)
-    const fallbackId = fallback ? normalizedModelId(fallback) : ''
-    const primaryMaxTokens = parseMaxTokensInput(primaryMaxTokensInput)
-    const fallbackMaxTokens = fallback
-        ? parseMaxTokensInput(fallbackMaxTokensInput)
-        : ({ valid: true, value: null } as const)
-    // 동일 공급자·모델 ID를 주/예비 모델에 중복 지정하는 구성 차단
-    const duplicate = fallback !== null && primary.provider === fallback.provider && primaryId !== '' && primaryId === fallbackId
-    const canSave = primaryId !== ''
-        && primaryMaxTokens.valid
-        && (fallback === null || (fallbackId !== '' && fallbackMaxTokens.valid))
-        && !duplicate
-    const isBusy = saving || testingSlot !== null
-
-    async function test(slot: 'primary' | 'fallback', model: ModelConfig, parsedMaxTokens: ParsedMaxTokens) {
-        const modelId = normalizedModelId(model)
-        if (!modelId || !parsedMaxTokens.valid || isBusy) return
-        setTestingSlot(slot)
-        onSaving(true)
-        setTestFeedback(null)
-        const startedAt = performance.now()
-        try {
-            const payload = parsedMaxTokens.value !== null
-                ? { model_id: modelId, max_tokens: parsedMaxTokens.value }
-                : { model_id: modelId }
-            await requestVoid(`${MODEL_SETTINGS_PATH}/${encodeURIComponent(model.provider)}/test`, {
-                method: 'POST',
-                action: `${model.provider}-model-test`,
-                jsonBody: payload,
-                fallbackMessage: '모델 ID를 확인해 주세요.',
-            })
-            logClientEvent('role_model_tested', {
-                area: 'settings',
-                action: slot,
-                roleId: role.role_id,
-                provider: model.provider,
-                modelId,
-                status: 'ok',
-                elapsedMs: Math.round(performance.now() - startedAt),
-            })
-            const tokenNote = parsedMaxTokens.value !== null
-                ? ` · max_tokens ${parsedMaxTokens.value.toLocaleString()}`
-                : ''
-            setTestFeedback({
-                slot,
-                error: false,
-                text: `${slot === 'primary' ? '주 모델' : '예비 모델'} (${modelId}${tokenNote}) · 텍스트 응답 정상 확인`,
-            })
-        } catch (error) {
-            logClientEvent(
-                'role_model_test_failed',
-                {
-                    area: 'settings',
-                    action: slot,
-                    roleId: role.role_id,
-                    provider: model.provider,
-                    modelId,
-                    elapsedMs: Math.round(performance.now() - startedAt),
-                    errorCode: classifyClientError(error),
-                },
-                'warn',
-            )
-            setTestFeedback({
-                slot,
-                error: true,
-                text: getErrorMessage(error, '모델 응답 확인 실패'),
-            })
-        } finally {
-            setTestingSlot(null)
-            onSaving(false)
-        }
-    }
-
-    async function save() {
-        if (!canSave || isBusy || !primaryMaxTokens.valid || !fallbackMaxTokens.valid) return
-        setSaving(true)
-        onSaving(true)
-        setFeedback(null)
-        const models: RoleModelPair = {
-            primary: {
-                provider: primary.provider,
-                model_id: primaryId,
-                max_tokens: primaryMaxTokens.value,
-            },
-            fallback: fallback && {
-                provider: fallback.provider,
-                model_id: fallbackId,
-                max_tokens: fallbackMaxTokens.value,
-            },
-        }
-        try {
-            await requestVoid(`${MODEL_SETTINGS_PATH}/roles/${encodeURIComponent(role.role_id)}`, {
-                method: 'PUT',
-                action: 'role-models-update',
-                jsonBody: models,
-                fallbackMessage: '모델 ID를 확인해 주세요.',
-            })
-            setPrimary(models.primary)
-            setFallback(models.fallback)
-            setPrimaryMaxTokensInput(formatMaxTokensDraft(models.primary.max_tokens))
-            setFallbackMaxTokensInput(formatMaxTokensDraft(models.fallback?.max_tokens))
-            logClientEvent('role_models_saved', {
-                area: 'settings',
-                roleId: role.role_id,
-                provider: models.primary.provider,
-                modelId: models.primary.model_id,
-                status: 'saved',
-            })
-            onSaved(models)
-            setFeedback({ error: false, text: `${role.label} 모델 설정을 저장했습니다. 다음 작업부터 적용됩니다.` })
-        } catch (error) {
-            logClientEvent(
-                'role_models_save_failed',
-                {
-                    area: 'settings',
-                    roleId: role.role_id,
-                    provider: models.primary.provider,
-                    modelId: models.primary.model_id,
-                    errorCode: classifyClientError(error),
-                },
-                'warn',
-            )
-            setFeedback({ error: true, text: getErrorMessage(error, '모델 설정 저장 실패') })
-        } finally {
-            setSaving(false)
-            onSaving(false)
-        }
-    }
+    const {
+        primary, changePrimary, fallback, changeFallback,
+        primaryMaxTokensInput, setPrimaryMaxTokensInput, fallbackMaxTokensInput, setFallbackMaxTokensInput,
+        primaryId, fallbackId, primaryMaxTokens, fallbackMaxTokens, duplicate, canSave,
+        saving, testingSlot, feedback, testFeedback, save, test,
+    } = useRoleModelForm(role, disabled, runRequest, onSaved)
+    const isBusy = disabled || saving || testingSlot !== null
 
     const primaryLimit = primaryId ? resolveEffectiveModelLimit(settings, role.max_parallel_runs, primary) : null
     const fallbackLimit = fallback && fallbackId ? resolveEffectiveModelLimit(settings, role.max_parallel_runs, fallback) : null
@@ -216,11 +72,7 @@ export function RoleModelForm({
                         isLoadingCatalog={loadingCatalogs.has(primary.provider)}
                         onRefreshCatalog={onRefreshCatalog}
                         isTesting={testingSlot === 'primary'}
-                        onChange={(nextModel, resetMaxTokens) => {
-                            if (!nextModel) return
-                            setPrimary(nextModel)
-                            if (resetMaxTokens) setPrimaryMaxTokensInput('')
-                        }}
+                        onChange={changePrimary}
                         onMaxTokensInputChange={setPrimaryMaxTokensInput}
                         onTest={(model) => test('primary', model, primaryMaxTokens)}
                     />
@@ -236,10 +88,7 @@ export function RoleModelForm({
                         onRefreshCatalog={onRefreshCatalog}
                         optional
                         isTesting={testingSlot === 'fallback'}
-                        onChange={(nextModel, resetMaxTokens) => {
-                            setFallback(nextModel)
-                            if (!nextModel || resetMaxTokens) setFallbackMaxTokensInput('')
-                        }}
+                        onChange={changeFallback}
                         onMaxTokensInputChange={setFallbackMaxTokensInput}
                         onTest={(model) => test('fallback', model, fallbackMaxTokens)}
                     />

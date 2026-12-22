@@ -113,6 +113,7 @@ Pixel Agent Office의 웹 UI/UX 개편을 위한 정보 구조(IA), 화면 배�
 
 - **정기 리서치**: 상단/하단 내비게이션에서 `정기 리서치`로 이동해 예약 등록(`지정 시각 시작` vs `지정 시각까지 전달 목표`)과 등록 예약의 일시 중지·재개·삭제(공통 확인 다이얼로그)·회차별 정시/지연 전달 이력을 관리합니다.
 - **모델 설정**: `모델 설정` 화면에서 공급자별 API 키 상태(설정됨/미설정, 키 교체·삭제, 모델 목록 조회)와 역할별 주/예비 모델·응답 테스트·적용 동시 실행 한도를 분리된 영역에서 관리합니다. 화면 조합과 키 카드·모델 입력은 [모델 설정 기능](../frontend/src/features/settings/model/)이 담당하며, 실행 한도와 웹 검색 패널은 모델 설정의 기존 하위 탭으로 연결됩니다.
+  - [모델 설정 API](../frontend/src/features/settings/model/modelSettingsApi.ts)는 공급자 키·카탈로그·응답 확인·역할 저장 요청을 구성합니다. 공급자별 카탈로그는 [조회 훅](../frontend/src/features/settings/model/useModelSettings.ts)이 최신 요청을 추적하고, [역할 폼 훅](../frontend/src/features/settings/model/useRoleModelForm.ts)은 슬롯 초안과 검증·테스트 결과를 관리합니다. 폼을 떠나면 테스트를 취소하며, 저장 중인 변경은 결과를 원래 역할에 반영합니다.
 
 ## 5. 구현 단계 연계 메모
 
