@@ -1,5 +1,5 @@
 import { GitHubAccount, type AccountAuthStatus } from '../features/auth/GitHubAccount'
-import type { TaskSummaryCounts } from '../features/tasks/useTaskSummaryCounts'
+import type { TaskSummaryCounts } from '../features/tasks'
 import type { ConnectionStatus } from '../shared/api/useTaskEvents'
 import { Badge, Tabs, type BadgeTone, type TabOption } from '../shared/ui'
 import './AppHeader.css'

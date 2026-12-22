@@ -18,6 +18,10 @@ pnpm dev
 
 [모델 설정 기능](src/features/settings/model/)에서 화면 조합, 공급자 키 카드, 역할별 모델 폼, 주·예비 모델 입력, 입력 검증과 관련 CSS를 관리합니다. [앱 셸](src/App.tsx)은 [모델 설정 진입점](src/features/settings/model/index.ts)에서 화면을 가져옵니다.
 
+## 작업 지시와 목록
+
+[작업 기능](src/features/tasks/)의 [작업 API](src/features/tasks/tasksApi.ts)가 역할 명령 등록(`/api/tasks/commands`), 작업 목록(`/api/tasks?limit=20`), 요약 카운트(`/api/tasks?limit=100`)와 PM 계획 조회 계약을 소유하며 [공통 HTTP 클라이언트](src/shared/api/apiClient.ts)를 재사용합니다. [워크스페이스 화면](src/app/WorkspaceView.tsx)은 [작업 기능 진입점](src/features/tasks/index.ts)에서 작업 지시 패널과 목록을 가져옵니다.
+
 ## 린트 및 빌드
 
 `frontend/`에서 실행합니다.

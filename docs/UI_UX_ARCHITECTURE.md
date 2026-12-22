@@ -121,6 +121,7 @@ Pixel Agent Office의 웹 UI/UX 개편을 위한 정보 구조(IA), 화면 배�
 
 - **호환성 유지 API 확장**: 4단계 작업 목록 카드 개편 시 백엔드 `GET /api/tasks`의 `TaskSummary`에 선택적 요약 필드(작업 유형, 담당 역할, 명령/PR 요약, 생성 시각)를 추가하되 기존 `task_id`, `target_repo_id`, `status` 계약은 그대로 유지합니다.
 - 작업 목록과 SSE의 `task_snapshot`은 동일한 작업 요약 모델을 사용합니다. 작업 상세의 검색 이력은 저장된 값이 없거나 형식이 유효하지 않으면 `null`을 반환합니다. [작업 조회 서비스](../backend/app/modules/tasks/service.py)
+- 프런트엔드 작업 지시와 목록은 [작업 API](../frontend/src/features/tasks/tasksApi.ts)와 [명령 폼 훅](../frontend/src/features/tasks/useTaskCommandForm.ts)으로 요청·중복 전송 방지·PM/직접 라우팅 상태를 분리합니다. 작업 목록(`limit=20`)과 상단 요약 카운트(`limit=100`)는 같은 목록 endpoint 계약을 공유하며, [워크스페이스 화면](../frontend/src/app/WorkspaceView.tsx)은 [작업 기능 진입점](../frontend/src/features/tasks/index.ts)으로 조합합니다.
 - PM 타임라인은 계획 조회 API의 하위 단계·선행 작업을 표시합니다. 선행 단계가 완료되면 후속 단계가 대기열에 들어가고, 실패가 전파되면 해당 후속 단계가 차단됩니다. [PM 계획 저장소](../backend/app/modules/orchestration/plan_repository.py)
 - 정기 리서치 화면은 예약과 회차 조회에서 전달 목표, 작업 상태, 시도 이력을 표시합니다. [예약 라우터](../backend/app/modules/scheduling/research_schedule_router.py)
 - **상세 시각 디자인·에셋 규격**: 컬러 토큰, 타이포그래피, 16px 기존 에셋 활용 및 보강 소품 규격은 다음 단계 문서(`docs/DESIGN_SYSTEM.md`)에서 정의합니다.

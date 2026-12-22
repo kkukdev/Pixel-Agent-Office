@@ -2,31 +2,9 @@ import type { ReactNode } from 'react'
 
 import { useApiList } from '../../shared/api/useApiList'
 import { AlertBanner, Badge, getTaskStatusTone } from '../../shared/ui'
+import { buildTaskPlanPath, isValidPlannedTask, type PlannedTask } from './tasksApi'
 import { ACTIVE_PULSE_STATUSES, roleLabels, statusLabels } from './taskStatusLabels'
 import './TaskPlanDetails.css'
-
-
-type PlannedTask = {
-    task_id: string
-    role_id: string
-    instruction: string
-    status: string
-    depends_on: string[]
-}
-
-
-function isValidPlannedTask(step: unknown): step is PlannedTask {
-    if (typeof step !== 'object' || step === null) return false
-    const candidate = step as Partial<PlannedTask>
-    return (
-        typeof candidate.task_id === 'string'
-        && typeof candidate.role_id === 'string'
-        && typeof candidate.instruction === 'string'
-        && typeof candidate.status === 'string'
-        && Array.isArray(candidate.depends_on)
-        && candidate.depends_on.every((id) => typeof id === 'string')
-    )
-}
 
 
 function TaskPlanSection({
@@ -67,7 +45,7 @@ export function TaskPlanDetails({
     refreshCount: number
     onSelectTask: (taskId: string) => void
 }) {
-    const state = useApiList<PlannedTask>(`/api/tasks/${encodeURIComponent(taskId)}/plan`, refreshCount)
+    const state = useApiList<PlannedTask>(buildTaskPlanPath(taskId), refreshCount)
 
     if (state.status === 'loading') {
         return (
