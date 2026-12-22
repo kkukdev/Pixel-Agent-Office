@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.modules.auth.github_auth import require_github_session
 from app.core.database import engine
-from app.tasks.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
+from app.modules.scheduling.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
 
 
 operations_router = APIRouter(prefix="/api/operations", dependencies=[Depends(require_github_session)])

@@ -42,9 +42,9 @@ from app.modules.providers.provider_settings import (  # noqa: E402
     RoleModels,
 )
 from app.modules.providers.provider_settings_router import ModelTestRequest, test_provider_model  # noqa: E402
-from app.tasks import scheduler_settings  # noqa: E402
+from app.modules.scheduling import scheduler_settings  # noqa: E402
 from app.tasks.command_runner import PM_PLAN_DEFAULT_MAX_TOKENS, _generate_plan  # noqa: E402
-from app.tasks.scheduler_settings import (  # noqa: E402
+from app.modules.scheduling.scheduler_settings import (  # noqa: E402
     SchedulerSettings,
     load_scheduler_settings,
     save_scheduler_settings,

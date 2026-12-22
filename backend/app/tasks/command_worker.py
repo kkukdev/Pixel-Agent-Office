@@ -14,7 +14,7 @@ from app.tasks.command_runner import (
     execute_claimed_command_task,
     run_next_command_task,
 )
-from app.tasks.scheduler_settings import SchedulerSettingsError
+from app.modules.scheduling.scheduler_settings import SchedulerSettingsError
 from app.tasks.task_leases import TaskLeaseLostError
 from app.tasks.worker_loop import watch_parallel_tasks
 

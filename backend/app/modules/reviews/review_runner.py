@@ -30,7 +30,7 @@ from app.tasks.model_execution import TaskModelRunner
 from app.modules.reviews.review_batches import ReviewBatchError, build_review_batches
 from app.modules.reviews.publication_service import resolve_automatic_publication
 from app.modules.reviews.review_publication_repository import snapshot_review_publication
-from app.tasks.scheduler_settings import SchedulerSettings, load_scheduler_settings
+from app.modules.scheduling.scheduler_settings import SchedulerSettings, load_scheduler_settings
 from app.tasks.task_leases import TASK_LEASE_SECONDS, TaskLeaseLostError, extend_task_lease
 from app.modules.reviews.review_task_repository import (
     ClaimedReviewTask,

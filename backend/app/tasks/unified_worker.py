@@ -22,7 +22,7 @@ from app.modules.reviews.review_runner import (
     claim_next_review_execution,
     execute_claimed_review_task,
 )
-from app.tasks.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
+from app.modules.scheduling.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
 from app.tasks.task_leases import TaskLeaseLostError
 from app.tasks.worker_loop import (
     DEFAULT_MAX_WORKERS,

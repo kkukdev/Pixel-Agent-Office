@@ -17,7 +17,7 @@ from app.modules.projects.projects_router import (
 )
 from app.modules.providers.provider_settings_router import provider_settings_router
 from app.modules.research.search_settings_router import search_settings_router
-from app.tasks.research_schedule_router import research_schedules_router
+from app.modules.scheduling.research_schedule_router import research_schedules_router
 from app.modules.tasks.task_schemas import _extract_task_summary_fields
 from app.modules.tasks.tasks_router import tasks_router
 

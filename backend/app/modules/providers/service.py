@@ -24,7 +24,7 @@ from app.modules.providers.provider_settings import (
     save_role_models,
 )
 from app.modules.providers.schemas import ModelSettingsView, ProviderView, RoleModelView
-from app.tasks.scheduler_settings import (
+from app.modules.scheduling.scheduler_settings import (
     ModelRunLimit,
     SchedulerSettings,
     load_scheduler_settings,

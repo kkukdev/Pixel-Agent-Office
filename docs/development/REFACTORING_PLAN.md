@@ -130,6 +130,8 @@ R2-16에서 자동·수동 게시 정책과 외부 실행의 예약·게시·재
 
 R2-17에서 PM 계획 스키마와 하위 작업 부착·진행·집계를 [`modules/orchestration/plan_repository.py`](../../backend/app/modules/orchestration/plan_repository.py)로 옮겼다. 작업 API와 명령 워커는 새 경로를 사용하며, 하위 작업 완료·실패와 부모 집계는 기존 연결과 상태 이력을 사용한다.
 
+R2-23에서 정기 리서치 예약 API·정의·회차·재시도 및 실행 한도 설정을 [`modules/scheduling/`](../../backend/app/modules/scheduling/)로 옮겼다. 기존 `/api/research-schedules` 경로, 현지 날짜와 유예 시간 계산, 재시도 지연 및 `config/scheduler.yaml`의 위치를 유지한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

@@ -25,9 +25,9 @@ from app.modules.tasks.command_repository import (
 )
 from app.tasks.model_execution import TaskModelRunner
 from app.modules.orchestration.plan_repository import TaskPlanRequest, advance_task_plan, attach_task_plan
-from app.tasks.research_retry_repository import finish_research_attempt
-from app.tasks.research_scheduler import enqueue_due_research_runs
-from app.tasks.scheduler_settings import load_scheduler_settings
+from app.modules.scheduling.research_retry_repository import finish_research_attempt
+from app.modules.scheduling.research_scheduler import enqueue_due_research_runs
+from app.modules.scheduling.scheduler_settings import load_scheduler_settings
 from app.tasks.task_leases import (
     TASK_LEASE_SECONDS,
     TaskLeaseLostError,

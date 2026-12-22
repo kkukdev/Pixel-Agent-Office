@@ -12,7 +12,7 @@ from app.modules.reviews.review_runner import (
     execute_claimed_review_task,
     run_next_review_task,
 )
-from app.tasks.scheduler_settings import SchedulerSettingsError
+from app.modules.scheduling.scheduler_settings import SchedulerSettingsError
 from app.tasks.worker_loop import watch_parallel_tasks
 
 

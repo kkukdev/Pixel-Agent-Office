@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from app.infrastructure.llm.gemini import normalize_gemini_model_id
 from app.infrastructure.llm.llm_providers import LLM_PROVIDERS
 from app.modules.providers.provider_settings import ModelId, ModelMaxTokens, ProviderId, RoleModels
-from app.tasks.scheduler_settings import ModelRunLimit
+from app.modules.scheduling.scheduler_settings import ModelRunLimit
 
 
 class RoleModelView(BaseModel):

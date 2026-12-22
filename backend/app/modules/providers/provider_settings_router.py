@@ -22,7 +22,7 @@ from app.modules.providers.schemas import (
     RoleParallelLimitUpdate,
     SchedulerSettingsUpdate,
 )
-from app.tasks.scheduler_settings import SchedulerSettingsError
+from app.modules.scheduling.scheduler_settings import SchedulerSettingsError
 
 
 provider_settings_router = APIRouter(prefix="/api/model-settings", dependencies=[Depends(require_github_session)])

@@ -37,13 +37,13 @@ from app.modules.projects.repository_settings import AllowedRepository  # noqa: 
 from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.modules.tasks import task_repository  # noqa: E402
 from app.modules.reviews import review_runner  # noqa: E402
+from app.modules.scheduling import research_schedule_repository  # noqa: E402
+from app.modules.scheduling import research_scheduler  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
-    research_schedule_repository,
-    research_scheduler,
     task_leases,
 )
-from app.tasks.scheduler_settings import SchedulerSettings  # noqa: E402
+from app.modules.scheduling.scheduler_settings import SchedulerSettings  # noqa: E402
 from app.tasks.task_leases import TaskLeaseLostError, read_leased_office_seats  # noqa: E402
 from app.tasks.worker_loop import watch_parallel_tasks  # noqa: E402
 
