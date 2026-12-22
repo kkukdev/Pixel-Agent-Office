@@ -3,7 +3,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from json import dumps
-from typing import Literal
 
 from pydantic import ValidationError
 
@@ -17,6 +16,7 @@ from app.infrastructure.llm.llm_providers import (
 )
 from app.core.operational_log import log_event, trace_external_request
 from app.modules.providers.provider_settings import ModelReference, resolve_role_models
+from app.modules.tasks.command_outcome import CommandExecutionStatus, persist_command_outcome
 from app.modules.tasks.command_repository import (
     ClaimedCommandTask,
     claim_next_command_task,
@@ -24,16 +24,11 @@ from app.modules.tasks.command_repository import (
     requeue_expired_command_tasks,
 )
 from app.workers.model_execution import TaskModelRunner
-from app.modules.orchestration.plan_repository import TaskPlanRequest, advance_task_plan, attach_task_plan
-from app.modules.scheduling.research_retry_repository import finish_research_attempt
+from app.modules.orchestration.plan_repository import TaskPlanRequest
 from app.modules.scheduling.research_scheduler import enqueue_due_research_runs
 from app.modules.scheduling.scheduler_settings import load_scheduler_settings
-from app.workers.task_leases import (
-    TASK_LEASE_SECONDS,
-    TaskLeaseLostError,
-    extend_task_lease,
-    finish_task_lease,
-)
+from app.workers.task_claim import claim_transaction
+from app.workers.task_leases import TASK_LEASE_SECONDS, extend_task_lease
 from app.modules.permissions.tool_permissions import ReviewToolPermissionError
 from app.modules.research.web_search_pipeline import (
     append_search_sources_markdown,
@@ -171,9 +166,6 @@ def _generate_plan(
     return plan
 
 
-CommandExecutionStatus = Literal["completed", "failed", "waiting_children", "waiting_retry"]
-
-
 @dataclass(frozen=True)
 class ClaimedCommandExecution:
     """병렬 워커 스레드로 전달할 점유된 역할 명령 실행 컨텍스트"""
@@ -205,8 +197,7 @@ def claim_next_command_execution(
     if role_id == "researcher":
         enqueue_due_research_runs()
 
-    recovered_task_ids: list[str] = []
-    with engine.begin() as connection:
+    with claim_transaction(engine, worker=worker) as (connection, recovered_task_ids):
         requeue_expired_command_tasks(connection, role_id, recovered_task_ids=recovered_task_ids)
         task = claim_next_command_task(
             connection,
@@ -223,9 +214,6 @@ def claim_next_command_execution(
             else ()
         )
 
-    for task_id in recovered_task_ids:
-        log_event("task_requeued", worker=worker, task_id=task_id, status="queued", error_code="lease_expired")
-
     if task is None:
         return None
 
@@ -238,48 +226,6 @@ def claim_next_command_execution(
         prerequisites=prerequisites,
         model_runner=model_runner,
     )
-
-
-def _persist_command_outcome(
-    claimed: ClaimedCommandExecution,
-    *,
-    plan: TaskPlanRequest | None,
-    result: str | None,
-    error_code: str | None,
-    retryable: bool,
-    search_trace_json: str | None = None,
-) -> CommandExecutionStatus:
-    """실행 결과를 임대 토큰 검증 하에 DB에 저장하고 후속 계획 진행 및 최종 상태 반환"""
-    task = claimed.task
-    status: CommandExecutionStatus = "completed" if error_code is None else "failed"
-    with engine.begin() as connection:
-        if plan is not None:
-            if not attach_task_plan(connection, task.task_id, plan, lease_token=task.lease_token):
-                raise TaskLeaseLostError("PM 작업의 실행 임대를 잃어 계획을 저장하지 못했습니다.")
-            return "waiting_children"
-
-        # 정기 리서치 소속 작업이면 재시도 정책 및 시도 이력 저장 경로 우선 처리
-        outcome = (
-            finish_research_attempt(
-                connection, task.task_id, lease_token=task.lease_token,
-                result_markdown=result, error_code=error_code, retryable=retryable,
-                search_trace_json=search_trace_json,
-            )
-            if claimed.role_id == "researcher"
-            else None
-        )
-        if outcome is not None:
-            return outcome
-
-        if not finish_task_lease(
-            connection, task.task_id, lease_token=task.lease_token, task_kind=task.routing_mode,
-            result_markdown=result, error_code=error_code,
-            search_trace_json=search_trace_json,
-        ):
-            raise TaskLeaseLostError("명령의 실행 임대를 잃어 결과를 저장하지 못했습니다.")
-        if task.parent_task_id is not None:
-            advance_task_plan(connection, task.parent_task_id)
-    return status
 
 
 def execute_claimed_command_task(
@@ -365,14 +311,18 @@ def execute_claimed_command_task(
         error_code = "command_execution_failed"
         log_event("task_error", worker=worker, task_id=task.task_id, error_code=error_code, error_type=type(error).__name__)
 
-    status = _persist_command_outcome(
-        claimed,
-        plan=plan,
-        result=result,
-        error_code=error_code,
-        retryable=retryable,
-        search_trace_json=search_trace_json,
-    )
+    # 외부 모델 호출이 끝난 뒤 결과와 후속 상태를 한 트랜잭션에 반영
+    with engine.begin() as connection:
+        status = persist_command_outcome(
+            connection,
+            task,
+            role_id=role_id,
+            plan=plan,
+            result=result,
+            error_code=error_code,
+            retryable=retryable,
+            search_trace_json=search_trace_json,
+        )
     if plan is not None and status == "waiting_children":
         log_event(
             "pm_plan_created",

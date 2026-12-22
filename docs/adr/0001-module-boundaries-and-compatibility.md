@@ -52,6 +52,8 @@
 
 R2-04에서는 [GitHub 클라이언트](../../backend/app/infrastructure/github/github_client.py)에 App 인증, 설치 토큰, HTTP 요청 및 사용자 저장소 조회를 모았다. PR 조회·게시 모듈이 이 클라이언트를 사용하고, `github_app.py`는 기존 import와 PR 심볼의 지연 재노출을 담당한다. 테스트에서 App 인증이나 프로젝트 연결을 대체할 때는 실제 호출 대상인 `github_client`를 패치한다.
 
+R2-21부터 [통합 레인 분배](../../backend/app/workers/unified_dispatch.py)는 각 레인의 점유·실행 유스케이스를 호출한다. [공통 점유 트랜잭션](../../backend/app/workers/task_claim.py)은 만료 임대 복구, 점유, 상태 이력에 같은 연결을 제공하고 커밋 후 복구 로그를 기록한다. 외부 실행이 끝나면 [명령 결과 저장](../../backend/app/modules/tasks/command_outcome.py)과 [리뷰 결과 저장](../../backend/app/modules/reviews/review_task_repository.py)이 각자의 쓰기 연결에서 현재 임대를 검증하고 이력과 후속 상태를 함께 저장한다.
+
 ## 검증 기준과 복귀 조건
 
 | 검증 시점 | 비교 기준 |

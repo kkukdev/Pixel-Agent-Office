@@ -31,6 +31,7 @@ from app.modules.reviews.review_batches import ReviewBatchError, build_review_ba
 from app.modules.reviews.publication_service import resolve_automatic_publication
 from app.modules.reviews.review_publication_repository import snapshot_review_publication
 from app.modules.scheduling.scheduler_settings import SchedulerSettings, load_scheduler_settings
+from app.workers.task_claim import claim_transaction
 from app.workers.task_leases import TASK_LEASE_SECONDS, TaskLeaseLostError, extend_task_lease
 from app.modules.reviews.review_task_repository import (
     ClaimedReviewTask,
@@ -280,6 +281,7 @@ def _run_claimed_review_task(
         error_code = "review_execution_failed"
         log_event("task_error", worker="review", task_id=task.task_id, error_code=error_code, error_type=type(error).__name__)
 
+    # 리뷰 상태·임대 해제와 게시 결과를 같은 연결에서 한 번에 반영
     with engine.begin() as connection:
         saved = finish_review_task(
             connection,
@@ -467,8 +469,7 @@ def claim_next_review_execution(
     }
 
     allowed_repo_ids = tuple(project_ids_by_repo)
-    recovered_task_ids: list[str] = []
-    with engine.begin() as connection:
+    with claim_transaction(engine, worker="review") as (connection, recovered_task_ids):
         requeue_expired_review_tasks(connection, allowed_repo_ids, recovered_task_ids=recovered_task_ids)
         task = claim_next_review_task(
             connection,
@@ -479,9 +480,6 @@ def claim_next_review_execution(
             max_model_parallel_runs=scheduler.model_limit(primary_model),
             seat_role=developer,
         )
-
-    for task_id in recovered_task_ids:
-        log_event("task_requeued", worker="review", task_id=task_id, status="queued", error_code="lease_expired")
 
     if task is None:
         return None

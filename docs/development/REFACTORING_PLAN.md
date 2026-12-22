@@ -138,6 +138,8 @@ R2-19에서 검색 계획·충분성 평가 응답 파싱과 검색어 중복 �
 
 R2-20에서 역할 명령 실행을 [`modules/tasks/command_runner.py`](../../backend/app/modules/tasks/command_runner.py)로, 통합·개별 워커와 공용 루프·임대·모델 실행을 [`workers/`](../../backend/app/workers/)로 옮겼다. `app.tasks`의 이전 모듈은 같은 구현을 참조하며, 기존 워커 CLI 세 종류는 각 워커의 `main()`을 실행한다. Compose 워커 명령과 Alembic head `0020`을 유지한다.
 
+R2-21에서 [통합 레인 분배](../../backend/app/workers/unified_dispatch.py)를 워커 CLI에서 분리했다. [공통 점유 트랜잭션](../../backend/app/workers/task_claim.py)은 명령·리뷰의 만료 임대 복구와 다음 작업의 점유 및 이력을 같은 연결에 묶는다. [명령 결과 저장](../../backend/app/modules/tasks/command_outcome.py)은 별도 쓰기 트랜잭션에서 동일한 임대 토큰을 검증하고 후속 PM 단계 또는 리서치 재시도 상태를 작업 이력과 함께 반영한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

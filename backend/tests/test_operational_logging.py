@@ -21,6 +21,7 @@ from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import IntegrityError
 
 BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -430,7 +431,7 @@ class OperationalLoggingDbFlowTests(unittest.TestCase):
         self.assertNotIn(secret_instruction, "\n".join(self.handler.raw_messages))
 
     def test_research_scheduler_and_retry_emit_structured_logs_without_instruction(self) -> None:
-        """정기 리서치 회차 등록 및 재시도 예약 로그 기록 및 조사 내용 비노출 검증"""
+        """정기 리서치 재시도 트랜잭션 롤백, 운영 로그 기록 및 조사 내용 비노출 검증"""
         secret_topic = "SECRET-RESEARCH-TOPIC-KEYWORD-77"
         now = datetime.now(UTC) + timedelta(minutes=2)
         local_time = (now + timedelta(hours=9)).strftime("%H:%M")
@@ -460,6 +461,36 @@ class OperationalLoggingDbFlowTests(unittest.TestCase):
                 ),
                 {"task_id": task_id},
             )
+            connection.execute(text("""
+                CREATE TRIGGER reject_research_attempt BEFORE INSERT ON research_run_attempts
+                BEGIN
+                    SELECT RAISE(ABORT, 'attempt record failed');
+                END
+            """))
+
+        with self.assertRaisesRegex(IntegrityError, "attempt record failed"):
+            with self.engine.begin() as connection:
+                research_retry_repository.finish_research_attempt(
+                    connection, task_id, lease_token="res-lease", result_markdown=None,
+                    error_code="upstream_timeout", retryable=True,
+                )
+
+        with self.engine.begin() as connection:
+            state = connection.execute(
+                text("""
+                    SELECT task.status, task.lease_token, run.attempt_count, run.next_retry_at
+                    FROM tasks AS task
+                    JOIN research_schedule_runs AS run ON run.task_id = task.task_id
+                    WHERE task.task_id = :task_id
+                """), {"task_id": task_id},
+            ).one()
+            retries = connection.execute(
+                text("SELECT count(*) FROM task_status_history WHERE task_id = :task_id AND status = 'waiting_retry'"),
+                {"task_id": task_id},
+            ).scalar_one()
+            self.assertEqual(tuple(state), ("running", "res-lease", 0, None))
+            self.assertEqual(retries, 0)
+            connection.execute(text("DROP TRIGGER reject_research_attempt"))
             outcome = research_retry_repository.finish_research_attempt(
                 connection,
                 task_id,
