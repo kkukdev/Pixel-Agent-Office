@@ -134,6 +134,8 @@ R2-23에서 정기 리서치 예약 API·정의·회차·재시도 및 실행 �
 
 R2-18에서 명령·리뷰가 공유하는 검색 실행을 [`modules/research/web_search_pipeline.py`](../../backend/app/modules/research/web_search_pipeline.py)로 옮겼다. 기존 검색 모드, 역할 기본값, 질의·본문 추출 예산, 출처와 작업 상세의 검색 이력 계약을 유지한다. 기존 `app.tasks.web_search_pipeline`도 같은 모듈을 참조한다.
 
+R2-19에서 검색 계획·충분성 평가 응답 파싱과 검색어 중복 제거를 [`search_queries.py`](../../backend/app/modules/research/search_queries.py)로 분리했다. 파이프라인은 정제된 검색어에 남은 예산을 적용하고 실행 결과에 중단 사유를 기록한다. [`search_trace.py`](../../backend/app/modules/research/search_trace.py)는 모드·상태 타입과 저장용 JSON을 정의한다. 작업 상세 스키마는 이력 타입을 직접 참조하며 명령·리뷰 실행기는 기존 저장 경계에서 이력을 직렬화한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

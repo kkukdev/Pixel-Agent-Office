@@ -45,7 +45,7 @@
     - 누락 복구 유예 시간과 지수 백오프 자동 재시도(최대 5회), 회차별 전달 상태(`정시 완료`·`지연 완료`·`목표 시각 지남`·`미전달`)와 시도 타임라인을 추적합니다.
 - **멀티 LLM 공급자, 웹 검색 및 동시 실행 한도 제어**
     - **NVIDIA Build**, **OpenAI**, **Google Gemini**, **EXAONE** 4종 공급자를 지원하며, 하위 탭으로 정리된 관리자 설정 화면에서 API 키 검증·저장, 모델 카탈로그 조회, 단문 응답 테스트를 수행합니다.
-    - **Tavily · Brave Search API** 기반 모델 독립적 2단계 웹 검색 파이프라인을 제공해, 모든 모델에서 최신 문서를 검색하고 검증된 참고 출처(`## 참고 출처`)를 결과에 자동 첨부합니다.
+    - **Tavily · Brave Search API** 기반 공용 웹 검색은 수집한 자료가 부족하면 설정된 회전·쿼리·시간 예산 안에서 재검색합니다. 검색 결과를 사용한 답변에는 `## 참고 출처`를, 작업 상세에는 검색 회전과 중단 이유를 표시합니다. [웹 검색 구조](docs/development/REFACTORING_PLAN.md#3-백엔드-목표-구조)
     - 역할별 주 모델·예비 모델(자동 폴백)·`max_tokens`와 오피스 전역(`max_concurrent_tasks`)·모델별·역할별(0~배정 좌석 수) 동시 실행 한도를 워커 재시작 없이 실시간 반영합니다.
 - **권한 경계(A/B/C), 장애 복구 및 구조화 운영 로그**
     - 작업별 권한 모드 `A(승인형)` · `B(반자율형, 기본)` · `C(자율형)`을 지원하며, 임시 도구 권한 요청과 요구사항 변경안(승인·거절 후 대안 탐색/PM 재계획/중단)을 웹에서 결정할 수 있습니다.
@@ -89,7 +89,7 @@ flowchart LR
 | 데이터 저장  | SQLite (WAL, `busy_timeout=5000`)                   | 영속 작업 큐, 실행 임대, 예약·시도 이력, 웹훅 멱등성  |
 | 실시간 통신  | Server-Sent Events (SSE)                            | 작업 상태 변경 및 오피스 캐릭터 상태 실시간 동기화    |
 | AI 모델      | NVIDIA Build, OpenAI, Google Gemini, EXAONE         | 역할별 주·예비 모델 호출, 폴백, `max_tokens` 제어     |
-| 웹 검색      | Tavily API, Brave Search API                        | 전 모델 공용 2단계 웹 검색, 폴백 및 출처 링크 첨부    |
+| 웹 검색      | Tavily API, Brave Search API                        | 전 모델 공용 다회전 웹 검색, 폴백 및 출처 첨부       |
 | GitHub 연동  | GitHub App (OAuth PKCE, 설치 토큰, Webhook)         | 단일 관리자 인증, 단일 저장소 한정 PR 리뷰·게시       |
 | 배포 및 보안 | Docker Compose, Nginx, Cloudflare Tunnel·Access     | Linux `linux/amd64` 셀프호스팅 및 외부 접근 보호      |
 

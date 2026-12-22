@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from urllib.parse import urlsplit
 
 
+MAX_QUERY_LENGTH = 400
 MAX_URL_LENGTH = 2048
 MIN_EXTRACT_PARTIAL_CHARS = 40
 

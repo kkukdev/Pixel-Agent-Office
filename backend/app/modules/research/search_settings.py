@@ -12,11 +12,11 @@ from ruamel.yaml.error import YAMLError
 
 from app.core.paths import PROJECT_ROOT
 from app.modules.providers.provider_settings import RoleId
+from app.modules.research.search_trace import WebSearchMode as WebSearchMode
 
 
 SEARCH_SETTINGS_PATH = PROJECT_ROOT / "config" / "search.yaml"
 SearchProviderId = Literal["tavily", "brave"]
-WebSearchMode = Literal["auto", "on", "off"]
 
 DEFAULT_SEARCH_PROVIDER_ORDER: tuple[SearchProviderId, ...] = ("tavily", "brave")
 DEFAULT_SEARCH_MAX_RESULTS = 5

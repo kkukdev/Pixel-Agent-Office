@@ -38,8 +38,8 @@ from app.modules.permissions.tool_permissions import ReviewToolPermissionError
 from app.modules.research.web_search_pipeline import (
     append_search_sources_markdown,
     run_web_search_pipeline,
-    serialize_search_trace,
 )
+from app.modules.research.search_trace import serialize_search_trace
 
 
 PM_PLAN_TIMEOUT_SECONDS = 300.0

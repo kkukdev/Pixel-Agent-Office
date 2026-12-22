@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 from typing import Literal
 
@@ -13,7 +13,6 @@ from app.infrastructure.llm.llm_providers import (
     resolve_model_max_tokens,
 )
 from app.infrastructure.search.web_search import (
-    MAX_QUERY_LENGTH,
     ExtractedContent,
     WebSearchError,
     WebSearchResponse,
@@ -27,7 +26,21 @@ from app.infrastructure.search.web_search import (
 )
 from app.core.operational_log import log_event, trace_external_request
 from app.modules.providers.provider_settings import ModelReference
-from app.modules.research.search_settings import SearchSettings, WebSearchMode, load_search_settings
+from app.modules.research.search_queries import (
+    MAX_PIPELINE_QUERIES as MAX_PIPELINE_QUERIES,
+    normalize_query_key,
+    parse_search_plan,
+    parse_sufficiency_evaluation,
+)
+from app.modules.research.search_settings import SearchSettings, load_search_settings
+from app.modules.research.search_trace import (
+    SearchRoundTrace,
+    SearchStopReason,
+    WebSearchMode,
+    WebSearchPipelineStatus,
+    WebSearchTrace,
+    serialize_search_trace as serialize_search_trace,
+)
 from app.tasks.model_execution import TaskModelRunner
 from app.tasks.task_leases import TASK_LEASE_SECONDS, extend_task_lease
 from app.modules.permissions.tool_permissions import (
@@ -37,7 +50,6 @@ from app.modules.permissions.tool_permissions import (
 )
 
 
-MAX_PIPELINE_QUERIES = 3
 MAX_FOLLOWUP_QUERIES = 2
 SEARCH_PLAN_DEFAULT_MAX_TOKENS = 1024
 SEARCH_PLAN_TIMEOUT_SECONDS = 90.0
@@ -47,81 +59,12 @@ PREREQUISITE_PLAN_MAX_CHARS = 1500
 COMMAND_FALLBACK_QUERY_MAX_CHARS = 200
 EVALUATION_EVIDENCE_MAX_CHARS = 5000
 
-WebSearchPipelineStatus = Literal["disabled", "skipped_no_key", "not_needed", "searched", "failed"]
 SearchContextKind = Literal["command", "review"]
-SearchStopReason = Literal[
-    "disabled",
-    "skipped_no_key",
-    "not_needed",
-    "sufficient",
-    "max_rounds",
-    "query_budget",
-    "time_budget",
-    "no_new_queries",
-    "search_failed",
-]
 
 _JSON_RETRY_PROMPT = (
     "이전 응답을 유효한 JSON 객체로 해석하지 못했습니다. "
     "코드 블록이나 추가 설명 없이 지정된 키를 포함한 JSON 객체 하나만 다시 출력하세요."
 )
-
-
-@dataclass(frozen=True)
-class SearchRoundTrace:
-    """단일 검색 회전의 실행 건수·추출 건수·충분성 판정 메타데이터"""
-
-    round_number: int
-    query_count: int
-    result_count: int
-    extracted_count: int
-    sufficient: bool | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        """JSON 직렬화용 회전 메타데이터 사전 반환"""
-        return {
-            "round_number": self.round_number,
-            "query_count": self.query_count,
-            "result_count": self.result_count,
-            "extracted_count": self.extracted_count,
-            "sufficient": self.sufficient,
-        }
-
-
-@dataclass(frozen=True)
-class WebSearchTrace:
-    """작업 상세 저장 및 UI 표시용 다회전 웹 검색 과정 요약"""
-
-    effective_mode: WebSearchMode
-    status: WebSearchPipelineStatus
-    rounds_completed: int
-    max_rounds: int
-    total_queries: int
-    extracted_count: int
-    source_count: int
-    stop_reason: SearchStopReason
-    rounds: tuple[SearchRoundTrace, ...] = ()
-
-    def to_dict(self) -> dict[str, object]:
-        """JSON 직렬화 및 API 응답용 요약 사전 반환"""
-        return {
-            "effective_mode": self.effective_mode,
-            "status": self.status,
-            "rounds_completed": self.rounds_completed,
-            "max_rounds": self.max_rounds,
-            "total_queries": self.total_queries,
-            "extracted_count": self.extracted_count,
-            "source_count": self.source_count,
-            "stop_reason": self.stop_reason,
-            "rounds": [item.to_dict() for item in self.rounds],
-        }
-
-
-def serialize_search_trace(trace: WebSearchTrace | None) -> str | None:
-    """웹 검색 조사 과정 요약을 DB 저장용 JSON 문자열로 직렬화"""
-    if trace is None:
-        return None
-    return json.dumps(trace.to_dict(), ensure_ascii=False, separators=(",", ":"))
 
 
 @dataclass(frozen=True)
@@ -136,11 +79,6 @@ class WebSearchPipelineResult:
     prompt_block: str = ""
     sources_markdown: str = ""
     trace: WebSearchTrace | None = None
-
-
-def _normalize_query_key(query: str) -> str:
-    """중복 쿼리 비교용 소문자·단일 공백 정규화 키 생성"""
-    return " ".join(query.lower().split())
 
 
 def _select_top_extract_urls(
@@ -180,92 +118,6 @@ def resolve_effective_web_search_mode(
         return requested_mode
     resolved = load_search_settings() if settings is None else settings
     return resolved.mode_for_role(role_id)
-
-
-def _strip_json_wrapper(raw_response: str) -> str:
-    """마크다운 코드 펜스 또는 앞뒤 설명 문구가 섞인 LLM 응답에서 JSON 객체 추출"""
-    stripped = raw_response.strip()
-    opening, _, contents = stripped.partition("\n")
-    if opening.lower().strip() in {"```json", "```"} and contents.rstrip().endswith("```"):
-        stripped = contents.rstrip().removesuffix("```").strip()
-    start = stripped.find("{")
-    end = stripped.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        return stripped[start : end + 1]
-    return stripped
-
-
-def _dedupe_queries(
-    raw_queries: object,
-    *,
-    limit: int,
-    exclude_keys: set[str] | None = None,
-) -> tuple[str, ...]:
-    """쿼리 목록을 정제하고 기존 실행 쿼리와 중복 없이 최대 개수만큼 추출"""
-    if not isinstance(raw_queries, list) or limit <= 0:
-        return ()
-
-    deduped: list[str] = []
-    seen_keys: set[str] = set(exclude_keys) if exclude_keys else set()
-    for candidate in raw_queries:
-        if not isinstance(candidate, str):
-            continue
-        cleaned = sanitize_search_text(candidate, max_length=MAX_QUERY_LENGTH)
-        if not cleaned:
-            continue
-        key = _normalize_query_key(cleaned)
-        if key in seen_keys:
-            continue
-        seen_keys.add(key)
-        deduped.append(cleaned)
-        if len(deduped) >= limit:
-            break
-    return tuple(deduped)
-
-
-def _parse_search_plan(raw_response: str) -> tuple[bool, bool, tuple[str, ...]]:
-    """초기 검색 계획 JSON 응답을 `(파싱 성공 여부, 검색 필요 여부, 쿼리 목록)`으로 파싱"""
-    try:
-        payload = json.loads(_strip_json_wrapper(raw_response))
-    except ValueError:
-        return False, False, ()
-    if not isinstance(payload, dict):
-        return False, False, ()
-
-    raw_should_search = payload.get("should_search")
-    if not isinstance(raw_should_search, bool):
-        return False, False, ()
-    raw_queries = payload.get("queries", [])
-    if not isinstance(raw_queries, list):
-        return False, raw_should_search, ()
-
-    queries = _dedupe_queries(raw_queries, limit=MAX_PIPELINE_QUERIES)
-    return True, raw_should_search, queries
-
-
-def _parse_sufficiency_evaluation(
-    raw_response: str,
-    *,
-    max_queries: int,
-    exclude_keys: set[str],
-) -> tuple[bool, bool, tuple[str, ...]]:
-    """충분성 판단 JSON 응답을 `(파싱 성공 여부, 충분 여부, 추가 쿼리 목록)`으로 파싱"""
-    try:
-        payload = json.loads(_strip_json_wrapper(raw_response))
-    except ValueError:
-        return False, True, ()
-    if not isinstance(payload, dict):
-        return False, True, ()
-
-    raw_sufficient = payload.get("sufficient")
-    if not isinstance(raw_sufficient, bool):
-        return False, True, ()
-    raw_queries = payload.get("queries", [])
-    if not isinstance(raw_queries, list):
-        return False, raw_sufficient, ()
-
-    queries = _dedupe_queries(raw_queries, limit=max_queries, exclude_keys=exclude_keys)
-    return True, raw_sufficient, queries
 
 
 def _build_search_plan_messages(
@@ -439,6 +291,29 @@ def _count_unique_sources(responses: Sequence[WebSearchResponse]) -> int:
     return len({item.url for response in responses for item in response.results})
 
 
+def _skipped_search_result(
+    effective_mode: WebSearchMode,
+    reason: Literal["disabled", "skipped_no_key", "not_needed"],
+    *,
+    max_rounds: int,
+) -> WebSearchPipelineResult:
+    """외부 검색을 실행하지 않은 종료 결과와 빈 이력 생성"""
+    return WebSearchPipelineResult(
+        effective_mode=effective_mode,
+        status=reason,
+        trace=WebSearchTrace(
+            effective_mode=effective_mode,
+            status=reason,
+            rounds_completed=0,
+            max_rounds=max_rounds,
+            total_queries=0,
+            extracted_count=0,
+            source_count=0,
+            stop_reason=reason,
+        ),
+    )
+
+
 def run_web_search_pipeline(
     *,
     task_id: str,
@@ -480,19 +355,8 @@ def run_web_search_pipeline(
         requested_mode, role_id=role_id, settings=resolved_settings
     )
     if effective_mode == "off":
-        return WebSearchPipelineResult(
-            effective_mode="off",
-            status="disabled",
-            trace=WebSearchTrace(
-                effective_mode="off",
-                status="disabled",
-                rounds_completed=0,
-                max_rounds=resolved_settings.max_rounds,
-                total_queries=0,
-                extracted_count=0,
-                source_count=0,
-                stop_reason="disabled",
-            ),
+        return _skipped_search_result(
+            "off", "disabled", max_rounds=resolved_settings.max_rounds,
         )
 
     # 리뷰와 일반 명령 모두 web.search 도구 권한 정책을 공통 적용
@@ -515,19 +379,8 @@ def run_web_search_pipeline(
             status="skipped_no_key",
             error_code="configuration",
         )
-        return WebSearchPipelineResult(
-            effective_mode=effective_mode,
-            status="skipped_no_key",
-            trace=WebSearchTrace(
-                effective_mode=effective_mode,
-                status="skipped_no_key",
-                rounds_completed=0,
-                max_rounds=resolved_settings.max_rounds,
-                total_queries=0,
-                extracted_count=0,
-                source_count=0,
-                stop_reason="skipped_no_key",
-            ),
+        return _skipped_search_result(
+            effective_mode, "skipped_no_key", max_rounds=resolved_settings.max_rounds,
         )
 
     deadline = monotonic() + float(resolved_settings.max_pipeline_seconds)
@@ -545,7 +398,7 @@ def run_web_search_pipeline(
         operation="plan_web_search",
         messages=plan_messages,
     )
-    parsed_ok, should_search, initial_queries = _parse_search_plan(raw_plan)
+    parsed_ok, should_search, initial_queries = parse_search_plan(raw_plan)
     if not parsed_ok and monotonic() < deadline:
         log_event("web_search_plan_retry", task_id=task_id, role_id=role_id, operation="plan_web_search")
         retry_messages: list[ChatMessage] = [
@@ -560,23 +413,12 @@ def run_web_search_pipeline(
             operation="plan_web_search",
             messages=retry_messages,
         )
-        parsed_ok, should_search, initial_queries = _parse_search_plan(raw_plan)
+        parsed_ok, should_search, initial_queries = parse_search_plan(raw_plan)
 
     if effective_mode == "auto" and (not should_search or not initial_queries):
         log_event("web_search_skipped", task_id=task_id, role_id=role_id, status="not_needed")
-        return WebSearchPipelineResult(
-            effective_mode=effective_mode,
-            status="not_needed",
-            trace=WebSearchTrace(
-                effective_mode=effective_mode,
-                status="not_needed",
-                rounds_completed=0,
-                max_rounds=resolved_settings.max_rounds,
-                total_queries=0,
-                extracted_count=0,
-                source_count=0,
-                stop_reason="not_needed",
-            ),
+        return _skipped_search_result(
+            effective_mode, "not_needed", max_rounds=resolved_settings.max_rounds,
         )
 
     pending_queries = initial_queries
@@ -588,19 +430,8 @@ def run_web_search_pipeline(
             pending_queries = (fallback_query,) if fallback_query else ()
         if not pending_queries:
             log_event("web_search_skipped", task_id=task_id, role_id=role_id, status="not_needed")
-            return WebSearchPipelineResult(
-                effective_mode=effective_mode,
-                status="not_needed",
-                trace=WebSearchTrace(
-                    effective_mode=effective_mode,
-                    status="not_needed",
-                    rounds_completed=0,
-                    max_rounds=resolved_settings.max_rounds,
-                    total_queries=0,
-                    extracted_count=0,
-                    source_count=0,
-                    stop_reason="not_needed",
-                ),
+            return _skipped_search_result(
+                effective_mode, "not_needed", max_rounds=resolved_settings.max_rounds,
             )
 
     executed_queries: list[str] = []
@@ -629,11 +460,8 @@ def run_web_search_pipeline(
             stop_reason = "query_budget"
             break
 
-        round_queries = _dedupe_queries(
-            list(pending_queries),
-            limit=remaining_query_budget,
-            exclude_keys=seen_query_keys,
-        )
+        # 계획·충분성 파싱에서 이미 정제·중복 제거한 검색어에 남은 예산만 적용
+        round_queries = pending_queries[:remaining_query_budget]
         if not round_queries:
             stop_reason = "no_new_queries"
             break
@@ -645,7 +473,7 @@ def run_web_search_pipeline(
             if round_number > 1 and monotonic() >= deadline:
                 hit_time_budget = True
                 break
-            seen_query_keys.add(_normalize_query_key(query))
+            seen_query_keys.add(normalize_query_key(query))
             executed_queries.append(query)
             round_executed_count += 1
             try:
@@ -706,58 +534,27 @@ def run_web_search_pipeline(
                         remaining_extract_chars = max(0, remaining_extract_chars - len(item.content))
                         round_extracted_count += 1
 
-        round_result_count = sum(len(resp.results) for resp in round_responses)
-        if not all_responses:
-            stop_reason = "search_failed"
-            round_traces.append(
-                SearchRoundTrace(
-                    round_number=round_number,
-                    query_count=round_executed_count,
-                    result_count=round_result_count,
-                    extracted_count=round_extracted_count,
-                    sufficient=None,
-                )
-            )
-            break
-
-        if hit_time_budget or monotonic() >= deadline:
-            stop_reason = "time_budget"
-            round_traces.append(
-                SearchRoundTrace(
-                    round_number=round_number,
-                    query_count=round_executed_count,
-                    result_count=round_result_count,
-                    extracted_count=round_extracted_count,
-                    sufficient=None,
-                )
-            )
-            break
-
-        if round_number >= resolved_settings.max_rounds:
-            stop_reason = "max_rounds"
-            round_traces.append(
-                SearchRoundTrace(
-                    round_number=round_number,
-                    query_count=round_executed_count,
-                    result_count=round_result_count,
-                    extracted_count=round_extracted_count,
-                    sufficient=None,
-                )
-            )
-            break
-
+        round_trace = SearchRoundTrace(
+            round_number=round_number,
+            query_count=round_executed_count,
+            result_count=sum(len(response.results) for response in round_responses),
+            extracted_count=round_extracted_count,
+        )
         next_query_budget = resolved_settings.max_total_queries - len(executed_queries)
-        if next_query_budget <= 0:
-            stop_reason = "query_budget"
-            round_traces.append(
-                SearchRoundTrace(
-                    round_number=round_number,
-                    query_count=round_executed_count,
-                    result_count=round_result_count,
-                    extracted_count=round_extracted_count,
-                    sufficient=None,
-                )
-            )
+        round_stop_reason: SearchStopReason | None = None
+        # 종료 조건이 겹치면 실패 → 시간 → 회전 → 쿼리 순으로 기존 사유 기록
+        if not all_responses:
+            round_stop_reason = "search_failed"
+        elif hit_time_budget or monotonic() >= deadline:
+            round_stop_reason = "time_budget"
+        elif round_number >= resolved_settings.max_rounds:
+            round_stop_reason = "max_rounds"
+        elif next_query_budget <= 0:
+            round_stop_reason = "query_budget"
+
+        if round_stop_reason is not None:
+            round_traces.append(round_trace)
+            stop_reason = round_stop_reason
             break
 
         max_followup = min(MAX_FOLLOWUP_QUERIES, next_query_budget)
@@ -778,7 +575,7 @@ def run_web_search_pipeline(
             messages=eval_messages,
             force_extend_lease=True,
         )
-        eval_ok, is_sufficient, followup_queries = _parse_sufficiency_evaluation(
+        eval_ok, is_sufficient, followup_queries = parse_sufficiency_evaluation(
             raw_eval,
             max_queries=max_followup,
             exclude_keys=seen_query_keys,
@@ -803,7 +600,7 @@ def run_web_search_pipeline(
                 messages=retry_eval_messages,
                 force_extend_lease=True,
             )
-            eval_ok, is_sufficient, followup_queries = _parse_sufficiency_evaluation(
+            eval_ok, is_sufficient, followup_queries = parse_sufficiency_evaluation(
                 raw_eval,
                 max_queries=max_followup,
                 exclude_keys=seen_query_keys,
@@ -814,15 +611,7 @@ def run_web_search_pipeline(
             is_sufficient = True
             followup_queries = ()
 
-        round_traces.append(
-            SearchRoundTrace(
-                round_number=round_number,
-                query_count=round_executed_count,
-                result_count=round_result_count,
-                extracted_count=round_extracted_count,
-                sufficient=is_sufficient,
-            )
-        )
+        round_traces.append(replace(round_trace, sufficient=is_sufficient))
 
         if is_sufficient:
             stop_reason = "sufficient"

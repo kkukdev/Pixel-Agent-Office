@@ -78,6 +78,10 @@ from app.modules.research.search_settings import (  # noqa: E402
     load_search_settings,
     save_search_settings,
 )
+from app.modules.research.search_queries import (  # noqa: E402
+    parse_search_plan,
+    parse_sufficiency_evaluation,
+)
 
 
 class _MemoryLogHandler(logging.Handler):
@@ -106,6 +110,33 @@ class _FakeHttpResponse:
         if self._invalid_json:
             raise ValueError("invalid json")
         return self._payload
+
+
+class SearchQueryParsingTests(unittest.TestCase):
+    """계획·충분성 파서의 잘못된 입력 처리와 보강 검색어 정제 검증"""
+
+    def test_search_plan_preserves_flag_on_invalid_queries(self) -> None:
+        """쿼리 형식 오류와 판정값 오류의 서로 다른 기본값 반환 검증"""
+        self.assertEqual(parse_search_plan('{"should_search": true, "queries": "fixture"}'), (False, True, ()))
+        self.assertEqual(parse_search_plan('{"should_search": "true"}'), (False, False, ()))
+        self.assertEqual(parse_search_plan('{"should_search": false}'), (True, False, ()))
+
+    def test_sufficiency_filters_previous_queries_without_mutating_keys(self) -> None:
+        """기존 검색어와 중복·빈 항목 제거 및 보강 개수 제한 검증"""
+        response = "```JSON\n" + json.dumps({
+            "sufficient": False,
+            "queries": ["  First   QUERY ", None, "next query", "NEXT QUERY", "  ", "last query", "over limit"],
+        }) + "\n```"
+        seen_keys = {"first query"}
+        self.assertEqual(
+            parse_sufficiency_evaluation(response, max_queries=2, exclude_keys=seen_keys),
+            (True, False, ("next query", "last query")),
+        )
+        self.assertEqual(seen_keys, {"first query"})
+        self.assertEqual(
+            parse_sufficiency_evaluation("invalid JSON", max_queries=2, exclude_keys=seen_keys),
+            (False, True, ()),
+        )
 
 
 class SearchSettingsTests(unittest.TestCase):

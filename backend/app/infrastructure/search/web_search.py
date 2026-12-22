@@ -7,6 +7,7 @@ from app.core.operational_log import log_event, trace_external_request
 from app.infrastructure.llm.llm import LLMProviderError
 from app.infrastructure.llm.provider_secrets import read_provider_key, save_provider_key
 from app.infrastructure.search.content import (
+    MAX_QUERY_LENGTH as MAX_QUERY_LENGTH,
     MAX_URL_LENGTH as MAX_URL_LENGTH,
     MIN_EXTRACT_PARTIAL_CHARS as MIN_EXTRACT_PARTIAL_CHARS,
     sanitize_search_text,
@@ -43,7 +44,6 @@ from app.modules.research.search_settings import (
 )
 
 
-MAX_QUERY_LENGTH = 400
 PROBE_SEARCH_QUERY = "Python programming language"
 
 
