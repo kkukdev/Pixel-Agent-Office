@@ -61,6 +61,16 @@
 
 실제 GitHub 게시 호출 및 브라우저 조작은 이 검증에 포함하지 않았습니다.
 
+### 정기 리서치 폼·회차 동기화 회귀 검증 (R3-07)
+
+[예약 API](../frontend/src/features/research/researchScheduleApi.ts), [시각 포맷 유틸리티](../frontend/src/features/research/researchTimeFormat.ts)와 3종 상태 훅([등록 폼](../frontend/src/features/research/useResearchScheduleForm.ts)·[예약 목록](../frontend/src/features/research/useResearchScheduleList.ts)·[회차 타임라인](../frontend/src/features/research/useResearchRunTimeline.ts)) 테스트로 다음 항목을 확인했습니다.
+
+- 전달 목표(`deliver_by`)의 전날 경계(`00:15` − 30분 → `전날 23:45`)·무효 입력 차단, UTC 오프셋 및 현지 시각 포맷, 페이지네이션(`limit=21&offset=...`)과 회차 경로 빌더 확인
+- 모드 C 자율형 확인 체크 가드, 등록 실패 시 입력 보존·재시도·연속 중복 제출 차단·언마운트 요청 취소, 일시 중지/재개(`PATCH`)·삭제(`DELETE` 및 펼침 접힘) 동기화 확인
+- 회차 조회 오류 후 수동 새로고침 복구, SSE `eventRevision` 증가 시 회차 재조회, 60초 주기 타이머 등록 및 언마운트 정리 확인
+
+실제 백엔드 서버 연동 및 브라우저 조작은 이 검증에 포함하지 않았습니다.
+
 ## 3. 회귀 검증 중 발견 및 반영한 수정 사항
 
 1. **`TaskResultViewer.tsx` 프로토콜 상대 URL(`//...`) 차단 보강**: `sanitizeUrl`에서 `/`로 시작하는 상대 경로 허용 시 `//evil.example` 형태의 프로토콜 상대 외부 이동이 통과할 수 있던 엣지 케이스를 `!trimmed.startsWith('//')` 조건으로 차단했습니다.

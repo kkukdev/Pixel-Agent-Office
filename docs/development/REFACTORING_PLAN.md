@@ -183,6 +183,8 @@ R3-05에서 [작업 API](../../frontend/src/features/tasks/tasksApi.ts)와 [명�
 
 R3-06에서 기존 `ReviewTaskDetail`의 공통 작업 상세 조회·헤더·우선순위·검색 trace 검증을 [작업 상세 뷰](../../frontend/src/features/tasks/TaskDetailView.tsx)·[상세 훅](../../frontend/src/features/tasks/useTaskDetail.ts)·[상세 검증](../../frontend/src/features/tasks/taskDetailValidation.ts)으로 옮겨 `features/tasks/` 소유로 정리했다. PR 리뷰 대상 선택, 권한·변경안 결정과 GitHub 리뷰 게시는 `features/reviews/`에 유지하고 두 기능 간 순환 import를 제거했다.
 
+R3-07에서 [정기 리서치 기능](../../frontend/src/features/research/)의 공개 진입점과 [예약 API](../../frontend/src/features/research/researchScheduleApi.ts) 경로 빌더·래퍼를 정비하고, [등록 폼 훅](../../frontend/src/features/research/useResearchScheduleForm.ts)·[목록 훅](../../frontend/src/features/research/useResearchScheduleList.ts)·[회차 타임라인 훅](../../frontend/src/features/research/useResearchRunTimeline.ts)으로 입력·변경 요청 취소·SSE 및 주기 재조회 상태를 분리했다.
+
 PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize, 모바일 터치, 좌석 이동을 회귀 검증한다. 프레임별 React 상태 갱신은 피한다.
 
 ## 5. 코드 규칙과 품질 게이트

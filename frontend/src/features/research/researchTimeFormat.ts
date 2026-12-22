@@ -36,8 +36,11 @@ export function computeLeadStartPreview(localTime: string, leadMinutesRaw: strin
     const match = /^(\d{2}):(\d{2})$/.exec(localTime)
     const lead = Number(leadMinutesRaw)
     if (!match || !Number.isInteger(lead) || lead < 1 || lead > 1439) return null
+    const targetHours = Number(match[1])
+    const targetMins = Number(match[2])
+    if (targetHours > 23 || targetMins > 59) return null
 
-    const targetMinutes = Number(match[1]) * 60 + Number(match[2])
+    const targetMinutes = targetHours * 60 + targetMins
     const startRaw = targetMinutes - lead
     const isPreviousDay = startRaw < 0
     const normalized = ((startRaw % 1440) + 1440) % 1440

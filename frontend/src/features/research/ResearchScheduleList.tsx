@@ -1,20 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-
-import { getErrorMessage } from '../../shared/api/apiClient'
-import { useApiList } from '../../shared/api/useApiList'
 import { AlertBanner, Badge, Button, ConfirmDialog, EmptyState, Panel } from '../../shared/ui'
 import { formatWebSearchModeLabel } from '../tasks/webSearchMode'
 import { ResearchRunTimeline } from './ResearchRunTimeline'
-import {
-    RESEARCH_SCHEDULES_PATH,
-    deleteResearchSchedule,
-    saveResearchSchedule,
-    type ResearchSchedule,
-} from './researchScheduleApi'
 import { formatUtcOffset } from './researchTimeFormat'
-
-
-const PAGE_SIZE = 20
+import { useResearchScheduleList } from './useResearchScheduleList'
 
 
 export interface ResearchScheduleListProps {
@@ -39,67 +27,19 @@ export function ResearchScheduleList({
     onPageChange,
     onOpenTask,
 }: ResearchScheduleListProps) {
-    const [openScheduleId, setOpenScheduleId] = useState(initiallyOpen)
-    const [refreshCount, setRefreshCount] = useState(0)
-    const [saving, setSaving] = useState<{ scheduleId: string; action: 'toggle' | 'delete' } | null>(null)
-    const [deleteTarget, setDeleteTarget] = useState<ResearchSchedule | null>(null)
-    const [feedback, setFeedback] = useState<{ error: boolean; message: string } | null>(null)
-    const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set())
-    const [changedSchedule, setChangedSchedule] = useState<ResearchSchedule | null>(null)
-    const pending = useRef<AbortController | null>(null)
-    const state = useApiList<ResearchSchedule>(
-        `${RESEARCH_SCHEDULES_PATH}?limit=${PAGE_SIZE + 1}&offset=${page * PAGE_SIZE}`,
-        refreshCount,
-    )
-
-    useEffect(() => () => pending.current?.abort(), [])
-
-    async function executeScheduleAction(schedule: ResearchSchedule, action: 'toggle' | 'delete') {
-        if (pending.current) return
-
-        const controller = new AbortController()
-        pending.current = controller
-        setSaving({ scheduleId: schedule.schedule_id, action })
-        setFeedback(null)
-        try {
-            const path = `${RESEARCH_SCHEDULES_PATH}/${encodeURIComponent(schedule.schedule_id)}`
-            if (action === 'delete') {
-                await deleteResearchSchedule(path, controller.signal)
-                if (controller.signal.aborted) return
-
-                setDeletedIds((ids) => new Set([...ids, schedule.schedule_id]))
-                setOpenScheduleId((id) => id === schedule.schedule_id ? null : id)
-                setDeleteTarget(null)
-                setFeedback({ error: false, message: '리서치 예약을 삭제했습니다.' })
-            } else {
-                const updated = await saveResearchSchedule(
-                    path,
-                    'PATCH',
-                    { enabled: !schedule.enabled },
-                    controller.signal,
-                )
-                if (controller.signal.aborted) return
-                setChangedSchedule(updated)
-            }
-            setRefreshCount((count) => count + 1)
-        } catch (error) {
-            if (!controller.signal.aborted) {
-                if (action === 'delete') setDeleteTarget(null)
-                setFeedback({
-                    error: true,
-                    message: getErrorMessage(error, '예약 상태를 변경하지 못했습니다.'),
-                })
-            }
-        } finally {
-            pending.current = null
-            if (!controller.signal.aborted) setSaving(null)
-        }
-    }
-
-    const items = state.status === 'ready'
-        ? state.items.filter((item) => !deletedIds.has(item.schedule_id))
-        : []
-    const visibleItems = items.slice(0, PAGE_SIZE)
+    const {
+        state,
+        visibleItems,
+        hasNextPage,
+        openScheduleId,
+        toggleExpanded,
+        saving,
+        deleteTarget,
+        setDeleteTarget,
+        feedback,
+        executeScheduleAction,
+        resolveSchedule,
+    } = useResearchScheduleList(page, initiallyOpen)
 
     return (
         <Panel
@@ -133,7 +73,7 @@ export function ResearchScheduleList({
                 {visibleItems.length > 0 && (
                     <div className="research-schedule-cards">
                         {visibleItems.map((item) => {
-                            const schedule = changedSchedule?.schedule_id === item.schedule_id ? changedSchedule : item
+                            const schedule = resolveSchedule(item)
                             const expanded = openScheduleId === schedule.schedule_id
                             const isToggling = saving?.scheduleId === schedule.schedule_id && saving.action === 'toggle'
                             const isDeleting = saving?.scheduleId === schedule.schedule_id && saving.action === 'delete'
@@ -186,7 +126,7 @@ export function ResearchScheduleList({
                                             variant={expanded ? 'primary' : 'secondary'}
                                             size="sm"
                                             aria-expanded={expanded}
-                                            onClick={() => setOpenScheduleId(expanded ? null : schedule.schedule_id)}
+                                            onClick={() => toggleExpanded(schedule.schedule_id)}
                                         >
                                             {expanded ? '회차 접기' : '최근 회차 보기'}
                                         </Button>
@@ -223,7 +163,7 @@ export function ResearchScheduleList({
                     </div>
                 )}
 
-                {(page > 0 || items.length > PAGE_SIZE) && (
+                {(page > 0 || hasNextPage) && (
                     <nav className="research-pagination" aria-label="리서치 예약 목록 페이지">
                         <Button
                             variant="secondary"
@@ -237,7 +177,7 @@ export function ResearchScheduleList({
                         <Button
                             variant="secondary"
                             size="sm"
-                            disabled={items.length <= PAGE_SIZE}
+                            disabled={!hasNextPage}
                             onClick={() => onPageChange(page + 1)}
                         >
                             다음 →

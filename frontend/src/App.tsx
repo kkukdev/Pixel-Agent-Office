@@ -10,7 +10,7 @@ import { useAppNavigation } from './app/useAppNavigation'
 import { useOfficeWorkspaceSync } from './app/useOfficeWorkspaceSync'
 import { WorkspaceView } from './app/WorkspaceView'
 import type { AccountAuthStatus } from './features/auth/GitHubAccount'
-import { ResearchSchedules } from './features/research/ResearchSchedules'
+import { ResearchSchedules } from './features/research'
 import { ModelSettings } from './features/settings/model'
 import { TaskDetailDialog } from './features/tasks/TaskDetailDialog'
 
