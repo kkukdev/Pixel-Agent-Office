@@ -185,6 +185,8 @@ R3-06에서 기존 `ReviewTaskDetail`의 공통 작업 상세 조회·헤더·�
 
 R3-07에서 [정기 리서치 기능](../../frontend/src/features/research/)의 공개 진입점과 [예약 API](../../frontend/src/features/research/researchScheduleApi.ts) 경로 빌더·래퍼를 정비하고, [등록 폼 훅](../../frontend/src/features/research/useResearchScheduleForm.ts)·[목록 훅](../../frontend/src/features/research/useResearchScheduleList.ts)·[회차 타임라인 훅](../../frontend/src/features/research/useResearchRunTimeline.ts)으로 입력·변경 요청 취소·SSE 및 주기 재조회 상태를 분리했다.
 
+R3-08에서 [앱 조합 타입](../../frontend/src/app/appTypes.ts)으로 `OfficeStagePanel`↔`WorkspaceView` 타입 순환과 앱 훅의 화면 역참조를 해소했다. `App.tsx`와 `app/`은 [auth](../../frontend/src/features/auth/index.ts)·[office](../../frontend/src/features/office/index.ts)·[tasks](../../frontend/src/features/tasks/index.ts)·[research](../../frontend/src/features/research/index.ts)·[settings/model](../../frontend/src/features/settings/model/index.ts) 공개 진입점만 참조하며, 전체 프런트엔드 정적 그래프에서 순환 0건과 `shared/`·`engine/`의 도메인 참조 0건을 확인했다.
+
 PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize, 모바일 터치, 좌석 이동을 회귀 검증한다. 프레임별 React 상태 갱신은 피한다.
 
 ## 5. 코드 규칙과 품질 게이트

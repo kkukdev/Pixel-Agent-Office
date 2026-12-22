@@ -2,21 +2,16 @@ import { useCallback, useState, type RefObject } from 'react'
 
 import type { DeveloperSeatStatus, OfficeControls } from '../engine/world/createOfficeLayout'
 import type { OfficeSeatOption, OfficeSeatVisualStatus } from '../engine/world/officeSeat'
-import type { AccountAuthStatus } from '../features/auth/GitHubAccount'
-import { OnboardingCard } from '../features/auth/OnboardingCard'
-import { MobileSeatSheet } from '../features/office/MobileSeatSheet'
+import { OnboardingCard, type AccountAuthStatus } from '../features/auth'
+import { MobileSeatSheet } from '../features/office'
 import { TaskDispatchPanel, TaskList, type DispatchTab } from '../features/tasks'
 import { Panel } from '../shared/ui'
+import type { DeveloperWorkload, MobileView } from './appTypes'
 import { OfficeStagePanel } from './OfficeStagePanel'
 import './WorkspaceView.css'
 
 
-export type MobileView = 'office' | 'dashboard'
-
-export interface DeveloperWorkload {
-    queued: number
-    running: number
-}
+export type { DeveloperWorkload, MobileView }
 
 interface WorkspaceViewProps {
     hidden: boolean

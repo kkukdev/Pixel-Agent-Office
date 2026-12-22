@@ -1,11 +1,12 @@
-import { GitHubAccount, type AccountAuthStatus } from '../features/auth/GitHubAccount'
+import { GitHubAccount, type AccountAuthStatus } from '../features/auth'
 import type { TaskSummaryCounts } from '../features/tasks'
 import type { ConnectionStatus } from '../shared/api/useTaskEvents'
 import { Badge, Tabs, type BadgeTone, type TabOption } from '../shared/ui'
+import type { AppSection } from './appTypes'
 import './AppHeader.css'
 
 
-export type AppSection = 'workspace' | 'schedules' | 'models'
+export type { AppSection }
 
 interface AppHeaderProps {
     activeSection: AppSection
