@@ -128,6 +128,8 @@ R2-15에서 리뷰 실행·배치·저장, 게시 예약·결과, 웹훅 수신�
 
 R2-16에서 자동·수동 게시 정책과 외부 실행의 예약·게시·재조정을 [`publication_service.py`](../../backend/app/modules/reviews/publication_service.py)로 분리했다. 리뷰 실행기는 보고서를 생성하거나 준비된 보고서를 복구한 뒤 게시 서비스에 전달한다. 저장소는 스냅샷·게시 결과의 쓰기 트랜잭션을 소유하고, 작업 라우터는 수동 게시의 인증·CSRF와 HTTP 오류 변환을 담당한다.
 
+R2-17에서 PM 계획 스키마와 하위 작업 부착·진행·집계를 [`modules/orchestration/plan_repository.py`](../../backend/app/modules/orchestration/plan_repository.py)로 옮겼다. 작업 API와 명령 워커는 새 경로를 사용하며, 하위 작업 완료·실패와 부모 집계는 기존 연결과 상태 이력을 사용한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

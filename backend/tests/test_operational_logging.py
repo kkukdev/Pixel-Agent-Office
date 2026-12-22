@@ -36,10 +36,10 @@ from app.modules.providers.provider_settings import ModelReference, RoleModels  
 from app.modules.tasks import task_repository  # noqa: E402
 from app.modules.reviews import external_execution_repository  # noqa: E402
 from app.modules.reviews import publication_service, review_publication_repository  # noqa: E402
+from app.modules.orchestration import plan_repository  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     model_execution,
-    plan_repository,
     research_retry_repository,
     research_schedule_repository,
     research_scheduler,

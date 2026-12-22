@@ -15,7 +15,7 @@ from app.modules.permissions.change_request_repository import (
     decide_requirement_change,
 )
 from app.modules.permissions.permission_repository import decide_review_permission
-from app.tasks.plan_repository import PlannedTask, TaskPlanRequest, save_task_plan
+from app.modules.orchestration.plan_repository import PlannedTask, TaskPlanRequest, save_task_plan
 from app.modules.reviews import publication_service
 from app.modules.tasks import service
 from app.modules.tasks.task_schemas import (

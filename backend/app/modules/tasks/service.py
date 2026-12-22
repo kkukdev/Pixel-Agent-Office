@@ -20,7 +20,7 @@ from app.modules.tasks.task_schemas import (
     _task_summary_from_row,
     parse_task_search_trace,
 )
-from app.tasks.plan_repository import PlannedTask, read_task_plan
+from app.modules.orchestration.plan_repository import PlannedTask, read_task_plan
 
 
 class TaskNotFoundError(LookupError):

@@ -24,7 +24,7 @@ from app.modules.tasks.command_repository import (
     requeue_expired_command_tasks,
 )
 from app.tasks.model_execution import TaskModelRunner
-from app.tasks.plan_repository import TaskPlanRequest, advance_task_plan, attach_task_plan
+from app.modules.orchestration.plan_repository import TaskPlanRequest, advance_task_plan, attach_task_plan
 from app.tasks.research_retry_repository import finish_research_attempt
 from app.tasks.research_scheduler import enqueue_due_research_runs
 from app.tasks.scheduler_settings import load_scheduler_settings
