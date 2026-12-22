@@ -12,7 +12,7 @@ from app.modules.research.search_settings import WebSearchMode
 from app.modules.permissions.change_request_repository import ChangeDecision, ChangeFollowUp
 from app.modules.tasks.task_repository import CommandRoutingMode
 from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
-from app.tasks.web_search_pipeline import SearchStopReason, WebSearchPipelineStatus
+from app.modules.research.web_search_pipeline import SearchStopReason, WebSearchPipelineStatus
 
 
 TaskKind = Literal["review", "command", "research", "task"]

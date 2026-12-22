@@ -63,6 +63,8 @@ LLM과 웹 검색은 [공용 공급자 키 저장소](../backend/app/infrastruct
 
 웹 검색은 설정된 공급자 순서에 따라 실패 시 다음 공급자를 시도합니다. 본문 추출을 켜면 Tavily를 사용하며, 본문을 가져오지 못한 URL은 검색 결과의 스니펫을 사용합니다. 공급자 호출과 결과 가공의 코드 위치는 [백엔드 이전 계획](development/REFACTORING_PLAN.md#3-백엔드-목표-구조)에서 확인할 수 있습니다.
 
+명령과 PR 리뷰는 역할별 기본 검색 모드와 회전·쿼리·시간 예산을 [공용 검색 파이프라인](../backend/app/modules/research/web_search_pipeline.py)에서 적용합니다.
+
 역할·스케줄러·공급자·웹 검색 설정을 파일에서 관리하려면 `config/`의 예제 파일을 참고합니다. 통합 워커(`worker`)는 `config/agents.yaml`에 정의된 전체 역할을 동적으로 읽어 처리하므로 역할을 조정해도 `compose.yaml` 명령을 수정할 필요가 없습니다.
 
 역할별 주·예비 모델은 `config/providers.yaml`, 검색 공급자 순서와 역할별 검색 정책은 `config/search.yaml`에 저장합니다. 모델 설정 화면에서 조정하는 역할별 실행 한도는 `config/agents.yaml`, 전역·모델별 한도는 `config/scheduler.yaml`에 저장합니다. [공급자 설정 모듈](../backend/app/modules/providers/) · [검색 설정 모듈](../backend/app/modules/research/)

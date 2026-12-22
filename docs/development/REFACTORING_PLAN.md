@@ -132,6 +132,8 @@ R2-17에서 PM 계획 스키마와 하위 작업 부착·진행·집계를 [`mod
 
 R2-23에서 정기 리서치 예약 API·정의·회차·재시도 및 실행 한도 설정을 [`modules/scheduling/`](../../backend/app/modules/scheduling/)로 옮겼다. 기존 `/api/research-schedules` 경로, 현지 날짜와 유예 시간 계산, 재시도 지연 및 `config/scheduler.yaml`의 위치를 유지한다.
 
+R2-18에서 명령·리뷰가 공유하는 검색 실행을 [`modules/research/web_search_pipeline.py`](../../backend/app/modules/research/web_search_pipeline.py)로 옮겼다. 기존 검색 모드, 역할 기본값, 질의·본문 추출 예산, 출처와 작업 상세의 검색 이력 계약을 유지한다. 기존 `app.tasks.web_search_pipeline`도 같은 모듈을 참조한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

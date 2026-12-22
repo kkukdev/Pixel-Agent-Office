@@ -35,7 +35,7 @@ from app.tasks.task_leases import (
     finish_task_lease,
 )
 from app.modules.permissions.tool_permissions import ReviewToolPermissionError
-from app.tasks.web_search_pipeline import (
+from app.modules.research.web_search_pipeline import (
     append_search_sources_markdown,
     run_web_search_pipeline,
     serialize_search_trace,

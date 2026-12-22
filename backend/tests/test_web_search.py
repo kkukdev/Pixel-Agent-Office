@@ -44,10 +44,10 @@ from app.modules.reviews import review_runner  # noqa: E402
 from app.modules.orchestration import plan_repository  # noqa: E402
 from app.modules.scheduling import research_schedule_repository  # noqa: E402
 from app.modules.scheduling import research_scheduler  # noqa: E402
+from app.modules.research import web_search_pipeline  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     task_leases,
-    web_search_pipeline,
 )
 from app.modules.scheduling.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
 from app.modules.scheduling.scheduler_settings import SchedulerSettings  # noqa: E402

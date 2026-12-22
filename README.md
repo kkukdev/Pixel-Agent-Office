@@ -175,7 +175,7 @@ Pixel-Agent-Office/
 │   │   ├── modules/permissions/  # 도구 권한 정책·요청·요구사항 변경안
 │   │   ├── modules/projects/  # 허용 저장소 설정과 프로젝트·PR 조회 및 리뷰 접수
 │   │   ├── modules/providers/ # 역할별 공급자·모델 설정 API
-│   │   ├── modules/research/  # 웹 검색 공급자·역할별 검색 정책 설정 API
+│   │   ├── modules/research/  # 웹 검색 설정 API와 명령·리뷰 공용 검색 파이프라인
 │   │   ├── modules/tasks/     # 작업 API·조회·저장 및 상태 이력
 │   │   ├── projects/      # 이전 프로젝트 경로 호환
 │   │   ├── tasks/         # 임대·병렬 워커·PM 계획·정기 리서치·리뷰 게시 및 이전 작업 경로 호환

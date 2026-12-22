@@ -43,7 +43,7 @@ from app.modules.reviews.review_task_repository import (
     save_review_checkpoint,
 )
 from app.modules.permissions.tool_permissions import ReviewToolPermissionError, require_review_tool_permission
-from app.tasks.web_search_pipeline import (
+from app.modules.research.web_search_pipeline import (
     append_search_sources_markdown,
     run_web_search_pipeline,
     serialize_search_trace,
