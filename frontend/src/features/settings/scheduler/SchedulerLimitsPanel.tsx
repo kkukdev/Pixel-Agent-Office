@@ -1,16 +1,10 @@
-import { useId, useRef, useState } from 'react'
+import { useId } from 'react'
 
-import { getErrorMessage, requestVoid } from '../../shared/api/apiClient'
-import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
-import { AlertBanner, Badge, Button, Panel } from '../../shared/ui'
-import {
-    MODEL_SETTINGS_PATH,
-    normalizedModelId,
-    parseIntegerInput,
-    validateModelLimitRows,
-    type ModelLimitDraftRow,
-    type ModelSettingsSnapshot,
-} from './model/modelSettingsValidation'
+import { AlertBanner, Badge, Button, Panel } from '../../../shared/ui'
+import type { ModelSettingsSnapshot } from '../model/modelSettingsValidation'
+import type { RunModelSettingsRequest } from '../model/useModelSettingsRequest'
+import type { SchedulerLimits } from './schedulerLimitsValidation'
+import { useSchedulerLimits } from './useSchedulerLimits'
 import './SchedulerLimitsPanel.css'
 
 
@@ -18,11 +12,8 @@ export interface SchedulerLimitsPanelProps {
     settings: ModelSettingsSnapshot
     catalogs: Record<string, string[]>
     disabled: boolean
-    onSaving: (saving: boolean) => void
-    onSaved: (next: {
-        maxConcurrentTasks: number
-        providerModelLimits: Record<string, Record<string, number>>
-    }) => void
+    runRequest: RunModelSettingsRequest
+    onSaved: (limits: SchedulerLimits) => void
 }
 
 
@@ -36,152 +27,17 @@ export function SchedulerLimitsPanel({
     settings,
     catalogs,
     disabled,
-    onSaving,
+    runRequest,
     onSaved,
 }: SchedulerLimitsPanelProps) {
     const globalLimitInputId = useId()
     const globalLimitHintId = useId()
     const datalistPrefix = useId()
-    const nextRowKey = useRef(0)
-
-    const [maxConcurrentInput, setMaxConcurrentInput] = useState(
-        () => String(settings.max_concurrent_tasks),
-    )
-    const [rows, setRows] = useState<ModelLimitDraftRow[]>(() => {
-        const initial: ModelLimitDraftRow[] = []
-        let index = 0
-        for (const provider of settings.providers) {
-            for (const [modelId, limit] of Object.entries(provider.model_max_parallel_runs)) {
-                index += 1
-                initial.push({
-                    key: `initial-${index}`,
-                    provider: provider.provider_id,
-                    modelId,
-                    limitInput: String(limit),
-                })
-            }
-        }
-        return initial
-    })
-    const [pending, setPending] = useState(false)
-    const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
-
-    const totalSeatCount = settings.roles.reduce((sum, role) => sum + role.seat_count, 0)
-    const globalPresets = Array.from(
-        new Set([1, 2, 4, 6, totalSeatCount].filter((value) => value >= 1)),
-    ).sort((a, b) => a - b)
-
-    const parsedGlobal = parseIntegerInput(maxConcurrentInput, 1)
-
-    // 공급자별 카탈로그 후보와 현재 역할에 배정된 모델 ID를 병합해 자동완성 후보 구성
-    const suggestedModelsByProvider: Record<string, string[]> = {}
-    for (const provider of settings.providers) {
-        const suggestions = new Set<string>(catalogs[provider.provider_id] ?? [])
-        for (const role of settings.roles) {
-            if (role.models.primary.provider === provider.provider_id && role.models.primary.model_id) {
-                suggestions.add(normalizedModelId(role.models.primary))
-            }
-            if (role.models.fallback?.provider === provider.provider_id && role.models.fallback.model_id) {
-                suggestions.add(normalizedModelId(role.models.fallback))
-            }
-        }
-        suggestedModelsByProvider[provider.provider_id] = Array.from(suggestions)
-    }
-
-    const rowsWithErrors = validateModelLimitRows(rows)
-    const canSave = parsedGlobal.valid
-        && rowsWithErrors.every((entry) => entry.modelError === null && entry.limitError === null)
-
-    function addModelLimitRow() {
-        nextRowKey.current += 1
-        const defaultProvider = settings.providers[0]?.provider_id ?? 'nvidia'
-        setRows((current) => [
-            ...current,
-            {
-                key: `row-${nextRowKey.current}`,
-                provider: defaultProvider,
-                modelId: '',
-                limitInput: '1',
-            },
-        ])
-        setFeedback(null)
-    }
-
-    function updateRow(key: string, patch: Partial<Omit<ModelLimitDraftRow, 'key'>>) {
-        setRows((current) => current.map((row) => row.key === key ? { ...row, ...patch } : row))
-        setFeedback(null)
-    }
-
-    function removeRow(key: string) {
-        setRows((current) => current.filter((row) => row.key !== key))
-        setFeedback(null)
-    }
-
-    async function saveScheduler() {
-        if (!canSave || !parsedGlobal.valid || disabled || pending) return
-
-        const providerModelLimits: Record<string, Record<string, number>> = {}
-        const normalizedRows: ModelLimitDraftRow[] = []
-        for (let index = 0; index < rows.length; index += 1) {
-            const row = rows[index]
-            const validation = rowsWithErrors[index]
-            if (!validation.parsedLimit.valid) return
-            if (!providerModelLimits[row.provider]) {
-                providerModelLimits[row.provider] = {}
-            }
-            providerModelLimits[row.provider][validation.canonicalId] = validation.parsedLimit.value
-            normalizedRows.push({
-                ...row,
-                modelId: validation.canonicalId,
-                limitInput: String(validation.parsedLimit.value),
-            })
-        }
-
-        setPending(true)
-        onSaving(true)
-        setFeedback(null)
-        try {
-            await requestVoid(`${MODEL_SETTINGS_PATH}/scheduler`, {
-                method: 'PUT',
-                action: 'scheduler-settings-update',
-                jsonBody: {
-                    max_concurrent_tasks: parsedGlobal.value,
-                    provider_model_max_parallel_runs: providerModelLimits,
-                },
-                fallbackMessage: '동시 실행 한도를 저장하지 못했습니다.',
-            })
-            setMaxConcurrentInput(String(parsedGlobal.value))
-            setRows(normalizedRows)
-            logClientEvent('scheduler_limits_saved', {
-                area: 'settings',
-                status: parsedGlobal.value,
-            })
-            onSaved({
-                maxConcurrentTasks: parsedGlobal.value,
-                providerModelLimits,
-            })
-            setFeedback({
-                error: false,
-                text: '전역 및 모델별 동시 실행 한도를 저장했습니다. 새 작업 점유부터 바로 적용됩니다.',
-            })
-        } catch (error) {
-            logClientEvent(
-                'scheduler_limits_save_failed',
-                {
-                    area: 'settings',
-                    errorCode: classifyClientError(error),
-                },
-                'warn',
-            )
-            setFeedback({
-                error: true,
-                text: getErrorMessage(error, '동시 실행 한도 저장 실패'),
-            })
-        } finally {
-            setPending(false)
-            onSaving(false)
-        }
-    }
+    const {
+        maxConcurrentInput, updateGlobalLimit, rows, rowsWithErrors, pending, feedback,
+        totalSeatCount, globalPresets, parsedGlobal, suggestedModelsByProvider,
+        canSave, addModelLimitRow, updateRow, removeRow, saveScheduler,
+    } = useSchedulerLimits(settings, catalogs, disabled, runRequest, onSaved)
 
     return (
         <Panel
@@ -220,10 +76,7 @@ export function SchedulerLimitsPanel({
                                                 type="button"
                                                 className="model-preset-chip"
                                                 aria-pressed={pressed}
-                                                onClick={() => {
-                                                    setMaxConcurrentInput(String(preset))
-                                                    setFeedback(null)
-                                                }}
+                                                onClick={() => updateGlobalLimit(String(preset))}
                                             >
                                                 {preset}건{preset === totalSeatCount ? ' (전체)' : ''}
                                             </button>
@@ -241,10 +94,7 @@ export function SchedulerLimitsPanel({
                                         value={maxConcurrentInput}
                                         aria-invalid={!parsedGlobal.valid || undefined}
                                         aria-describedby={globalLimitHintId}
-                                        onChange={(event) => {
-                                            setMaxConcurrentInput(event.target.value)
-                                            setFeedback(null)
-                                        }}
+                                        onChange={(event) => updateGlobalLimit(event.target.value)}
                                     />
                                     <span className="limit-number-unit">건</span>
                                 </div>

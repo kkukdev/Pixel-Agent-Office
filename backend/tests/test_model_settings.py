@@ -282,7 +282,7 @@ class ParallelLimitSettingsApiTests(unittest.TestCase):
                 json={
                     "max_concurrent_tasks": 5,
                     "provider_model_max_parallel_runs": {
-                        "nvidia": {"moonshotai/kimi-k3.1-pro": 2},
+                        "nvidia": {"moonshotai/kimi-k3.1-pro": 2, "test/paused": 0},
                         "gemini": {"models/gemini-2.5-flash": 3},
                     },
                 },
@@ -318,7 +318,7 @@ class ParallelLimitSettingsApiTests(unittest.TestCase):
                 client.put(
                     "/api/model-settings/roles/developer/parallel-limit",
                     headers=role_headers,
-                    json={"max_parallel_runs": 3},
+                    json={"max_parallel_runs": 6},
                 ).status_code,
                 204,
             )
@@ -334,10 +334,12 @@ class ParallelLimitSettingsApiTests(unittest.TestCase):
             after = client.get("/api/model-settings").json()
             self.assertEqual(after["max_concurrent_tasks"], 5)
             providers = {p["provider_id"]: p for p in after["providers"]}
-            self.assertEqual(providers["nvidia"]["model_max_parallel_runs"], {"moonshotai/kimi-k3.1-pro": 2})
+            self.assertEqual(
+                providers["nvidia"]["model_max_parallel_runs"], {"moonshotai/kimi-k3.1-pro": 2, "test/paused": 0},
+            )
             self.assertEqual(providers["gemini"]["model_max_parallel_runs"], {"gemini-2.5-flash": 3})
             roles = {r["role_id"]: r for r in after["roles"]}
-            self.assertEqual(roles["developer"]["max_parallel_runs"], 3)
+            self.assertEqual(roles["developer"]["max_parallel_runs"], 6)
             self.assertEqual(roles["developer"]["seat_count"], 6)
             self.assertEqual(roles["pm"]["max_parallel_runs"], 0)
 

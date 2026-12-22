@@ -31,6 +31,16 @@
 
 실제 공급자 호출 및 브라우저 조작은 이 검증에 포함하지 않았습니다.
 
+### 실행 한도 설정 회귀 검증 (R3-03)
+
+[실행 한도 기능](../frontend/src/features/settings/scheduler/)의 검증 유틸리티, API 요청, SSR 렌더링과 훅 수명주기 테스트 및 백엔드 `test_model_settings`로 다음 항목을 확인했습니다.
+
+- 전역 한도(1 이상), 모델별 한도(0 이상, Gemini `models/` 정규화 및 중복 차단), 역할별 한도(0 ~ 배정 좌석 수 상한)의 경계값과 유효 적용 한도 계산 확인
+- `PUT /api/model-settings/scheduler`(`X-Office-Action: scheduler-settings-update`)와 `PUT /api/model-settings/roles/{role_id}/parallel-limit`(`X-Office-Action: role-parallel-limit-update`)의 요청 본문·헤더 및 0 한도·좌석 상한 저장 후 재조회 일치
+- 저장 실패 오류 표시 후 재시도, 렌더링 전 연속 제출 시 1회 요청 제한, 저장 중 탭 전환 후 재진입 시 갱신된 스냅샷 재표시 확인
+
+실제 브라우저 조작은 이 검증에 포함하지 않았습니다.
+
 ## 3. 회귀 검증 중 발견 및 반영한 수정 사항
 
 1. **`TaskResultViewer.tsx` 프로토콜 상대 URL(`//...`) 차단 보강**: `sanitizeUrl`에서 `/`로 시작하는 상대 경로 허용 시 `//evil.example` 형태의 프로토콜 상대 외부 이동이 통과할 수 있던 엣지 케이스를 `!trimmed.startsWith('//')` 조건으로 차단했습니다.

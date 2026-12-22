@@ -1,6 +1,6 @@
 import { AlertBanner, Badge, Button } from '../../../shared/ui'
+import { resolveEffectiveModelLimit } from '../scheduler/schedulerLimitsValidation'
 import {
-    resolveEffectiveModelLimit,
     type ModelSettingsSnapshot,
     type ProviderSettings,
     type RoleModelPair,

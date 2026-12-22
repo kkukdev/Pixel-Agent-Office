@@ -5,8 +5,7 @@ import { useModelSettings } from './useModelSettings'
 import { useModelSettingsRequest } from './useModelSettingsRequest'
 import { ProviderKeyCard } from './ProviderKeyCard'
 import { RoleModelForm } from './RoleModelForm'
-import { RoleParallelLimitCard } from '../RoleParallelLimitCard'
-import { SchedulerLimitsPanel } from '../SchedulerLimitsPanel'
+import { RoleParallelLimitCard, SchedulerLimitsPanel } from '../scheduler'
 import { WebSearchSettingsPanel } from '../WebSearchSettingsPanel'
 import './ModelSettings.css'
 
@@ -27,9 +26,9 @@ export function ModelSettings() {
     } = useModelSettings()
     const keyRequest = useModelSettingsRequest()
     const roleRequest = useModelSettingsRequest()
-    const [savingScheduler, setSavingScheduler] = useState(false)
-    const [savingRoleLimit, setSavingRoleLimit] = useState(false)
-    const roleBusy = roleRequest.pending || savingRoleLimit
+    const schedulerRequest = useModelSettingsRequest()
+    const roleLimitRequest = useModelSettingsRequest()
+    const roleBusy = roleRequest.pending || roleLimitRequest.pending
 
     if (loadError) {
         return (
@@ -187,7 +186,7 @@ export function ModelSettings() {
                                         key={`limit-${role.role_id}`}
                                         role={role}
                                         disabled={roleBusy}
-                                        onSaving={setSavingRoleLimit}
+                                        runRequest={roleLimitRequest.run}
                                         onSaved={(maxParallelRuns) => setSettings((current) => current && ({
                                             ...current,
                                             roles: current.roles.map((entry) => entry.role_id === role.role_id
@@ -227,8 +226,8 @@ export function ModelSettings() {
                     <SchedulerLimitsPanel
                         settings={settings}
                         catalogs={catalogs}
-                        disabled={savingScheduler}
-                        onSaving={setSavingScheduler}
+                        disabled={schedulerRequest.pending}
+                        runRequest={schedulerRequest.run}
                         onSaved={({ maxConcurrentTasks, providerModelLimits }) => setSettings((current) => current && ({
                             ...current,
                             max_concurrent_tasks: maxConcurrentTasks,

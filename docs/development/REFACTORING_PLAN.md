@@ -175,6 +175,8 @@ R3-01에서 [모델 설정 화면·공급자 키 카드·역할별 모델 입력
 
 R3-02에서 [모델 설정 API](../../frontend/src/features/settings/model/modelSettingsApi.ts)와 공급자별 조회·키 변경·역할 폼 훅을 분리했다. 카탈로그는 공급자별 최신 응답만 반영하며, 폼을 떠났을 때 이전 응답 테스트를 취소한다. 저장 요청은 완료되면 원래 공급자나 역할의 설정에 반영한다.
 
+R3-03에서 [실행 한도 설정](../../frontend/src/features/settings/scheduler/)에 전역·모델 패널, 역할 카드와 관련 CSS를 모았다. 각 폼 훅은 입력 초안·숫자 범위·저장 피드백을 관리하며, 저장을 마치면 모델 설정 화면의 해당 스냅샷을 갱신한다. 전역·모델 저장과 역할 저장의 기존 요청과 액션 헤더를 유지한다.
+
 PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize, 모바일 터치, 좌석 이동을 회귀 검증한다. 프레임별 React 상태 갱신은 피한다.
 
 ## 5. 코드 규칙과 품질 게이트
