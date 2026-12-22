@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 
-import { requestJson } from '../../shared/api/apiClient'
+import { readSearchSettings } from '../settings/web-search/webSearchApi'
+import type { WebSearchMode } from '../settings/web-search/webSearchValidation'
 
 
-export type WebSearchMode = 'auto' | 'on' | 'off'
+export type { WebSearchMode }
 
 export const WEB_SEARCH_MODE_LABELS: Record<WebSearchMode, string> = {
     auto: '자동 판단',
@@ -18,11 +19,6 @@ const DEFAULT_ROLE_SEARCH_MODES: Record<string, WebSearchMode> = {
     qa: 'auto',
     editor: 'auto',
     pm: 'off',
-}
-
-interface SearchSettingsDefaultsResponse {
-    providers?: Array<{ key_configured?: boolean }>
-    roles?: Array<{ role_id?: string; default_mode?: string }>
 }
 
 export interface WebSearchDefaultsState {
@@ -58,10 +54,7 @@ export function useWebSearchDefaults(): WebSearchDefaultsState {
 
         async function loadDefaults() {
             try {
-                const payload = await requestJson<SearchSettingsDefaultsResponse>('/api/search-settings', {
-                    signal: controller.signal,
-                    fallbackMessage: '웹 검색 기본 설정을 불러오지 못했습니다.',
-                })
+                const payload = await readSearchSettings(controller.signal, '웹 검색 기본 설정을 불러오지 못했습니다.')
                 if (controller.signal.aborted || !payload) return
 
                 const nextDefaults: Record<string, WebSearchMode> = { ...DEFAULT_ROLE_SEARCH_MODES }

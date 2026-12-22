@@ -177,6 +177,8 @@ R3-02에서 [모델 설정 API](../../frontend/src/features/settings/model/model
 
 R3-03에서 [실행 한도 설정](../../frontend/src/features/settings/scheduler/)에 전역·모델 패널, 역할 카드와 관련 CSS를 모았다. 각 폼 훅은 입력 초안·숫자 범위·저장 피드백을 관리하며, 저장을 마치면 모델 설정 화면의 해당 스냅샷을 갱신한다. 전역·모델 저장과 역할 저장의 기존 요청과 액션 헤더를 유지한다.
 
+R3-04에서 [웹 검색 설정](../../frontend/src/features/settings/web-search/)에 공급자 키 카드, 정책 폼(기본·본문 추출·다회전·역할별 기본 모드), API·검증·훅과 기존 CSS를 분리했다. 작업·리뷰·정기 리서치의 역할별 기본 모드 조회도 같은 검색 설정 조회 API를 사용하며, 기존 경로·액션 헤더·예산 제약과 접근성 속성을 유지한다.
+
 PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize, 모바일 터치, 좌석 이동을 회귀 검증한다. 프레임별 React 상태 갱신은 피한다.
 
 ## 5. 코드 규칙과 품질 게이트

@@ -6,7 +6,7 @@ import { useModelSettingsRequest } from './useModelSettingsRequest'
 import { ProviderKeyCard } from './ProviderKeyCard'
 import { RoleModelForm } from './RoleModelForm'
 import { RoleParallelLimitCard, SchedulerLimitsPanel } from '../scheduler'
-import { WebSearchSettingsPanel } from '../WebSearchSettingsPanel'
+import { WebSearchSettingsPanel } from '../web-search'
 import './ModelSettings.css'
 
 

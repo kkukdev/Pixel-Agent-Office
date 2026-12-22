@@ -115,6 +115,7 @@ Pixel Agent Office의 웹 UI/UX 개편을 위한 정보 구조(IA), 화면 배�
 - **모델 설정**: `모델 설정` 화면에서 공급자별 API 키 상태(설정됨/미설정, 키 교체·삭제, 모델 목록 조회)와 역할별 주/예비 모델·응답 테스트·적용 동시 실행 한도를 분리된 영역에서 관리합니다. 화면 조합과 키 카드·모델 입력은 [모델 설정 기능](../frontend/src/features/settings/model/)이 담당하며, 실행 한도와 웹 검색 패널은 모델 설정의 기존 하위 탭으로 연결됩니다.
   - [모델 설정 API](../frontend/src/features/settings/model/modelSettingsApi.ts)는 공급자 키·카탈로그·응답 확인·역할 저장 요청을 구성합니다. 공급자별 카탈로그는 [조회 훅](../frontend/src/features/settings/model/useModelSettings.ts)이 최신 요청을 추적하고, [역할 폼 훅](../frontend/src/features/settings/model/useRoleModelForm.ts)은 슬롯 초안과 검증·테스트 결과를 관리합니다. 폼을 떠나면 테스트를 취소하며, 저장 중인 변경은 결과를 원래 역할에 반영합니다.
   - [실행 한도 기능](../frontend/src/features/settings/scheduler/)은 전역·모델별 한도 패널과 역할별 한도 카드를 조합합니다. 전역은 1 이상, 모델별은 0 이상, 역할별은 0부터 배정 좌석 수까지 입력할 수 있습니다. 역할이나 모델의 한도가 0이면 해당 범위에서 새 작업 점유를 중지합니다.
+  - [웹 검색 설정 기능](../frontend/src/features/settings/web-search/)은 Tavily·Brave API 키 관리·테스트 검색 카드와 기본 검색·본문 추출·다회전 루프·역할별 기본 모드 폼을 분리합니다. 정책 초안의 범위와 교차 예산(전체 본문 총량 ≥ URL당 최대 길이, 총 쿼리 상한 ≥ 최대 회전 수)을 검증하며, 작업·리뷰·정기 리서치의 역할 기본값 조회([webSearchMode.ts](../frontend/src/features/tasks/webSearchMode.ts))는 같은 검색 설정 API를 공유합니다.
 
 ## 5. 구현 단계 연계 메모
 
