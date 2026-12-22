@@ -33,7 +33,7 @@ from app.infrastructure.github.github_review_publisher import GitHubReviewPublic
 from app.main import app, get_reviewable_repositories  # noqa: E402
 from app.modules.projects.repository_settings import AllowedRepository  # noqa: E402
 from app.modules.tasks import task_repository  # noqa: E402
-from app.modules.reviews import external_execution_repository  # noqa: E402
+from app.modules.reviews import external_execution_repository, publication_service  # noqa: E402
 from app.modules.reviews import review_publication_repository  # noqa: E402
 from app.modules.reviews import review_runner  # noqa: E402
 from app.tasks import (  # noqa: E402
@@ -44,9 +44,9 @@ from app.modules.reviews.external_execution_repository import (  # noqa: E402
     discard_unsubmitted_external_execution,
     reserve_manual_external_execution,
 )
+from app.modules.reviews.publication_service import publish_review_report  # noqa: E402
 from app.modules.reviews.review_publication_repository import (  # noqa: E402
     extract_report_commit_shas,
-    publish_review_report,
     save_review_publication_commits,
     snapshot_review_publication,
 )
@@ -195,6 +195,28 @@ class GitHubAppCompatibilityTests(unittest.TestCase):
 
 
 class SyncPullRequestReviewVisibilityTests(unittest.TestCase):
+    def test_automatic_publication_reuses_prepared_report_and_preserves_error_modes(self) -> None:
+        """게시 재시도 시 준비된 보고서를 재사용하고 both 모드의 내부 결과 보존 확인"""
+        task = ClaimedReviewTask("fixture-task", REPO_ID, PULL_NUMBER, "fixture-lease", "B")
+        repository = AllowedRepository(project_id=PROJECT_ID, repo_id=REPO_ID, installation_id=INSTALLATION_ID)
+        error = GitHubReviewPublicationError("github_publish_unconfirmed")
+        with (
+            patch.object(publication_service, "prepare_review_publication") as prepare,
+            patch.object(publication_service, "_publish_claimed_review", side_effect=error) as publish,
+        ):
+            for mode, result, error_code in (("both", "fixture report", None), ("github", None, error.code)):
+                with self.subTest(mode=mode):
+                    outcome = publication_service.resolve_automatic_publication(
+                        task, repository, mode=mode, was_prepared=True,
+                        base_sha=BASE_SHA, head_sha=HEAD_SHA, report_markdown="fixture report",
+                    )
+                    self.assertEqual(outcome.result_markdown, result)
+                    self.assertEqual(outcome.error_code, error_code)
+                    self.assertEqual(outcome.publication_error, error.code)
+            prepare.assert_not_called()
+            self.assertEqual(publish.call_count, 2)
+            publish.assert_called_with(task, repository, base_sha=BASE_SHA, head_sha=HEAD_SHA, report_markdown="fixture report")
+
     def test_auto_publish_keeps_private_restriction_while_manual_allows_public(self) -> None:
         """자동 게시(allow_public=False)는 공개 저장소를 차단하고, 수동 게시(allow_public=True)만 허용해야 한다."""
         public_client = _FakeGitHubClient(visibility="public")

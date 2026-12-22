@@ -126,6 +126,8 @@ R2-14에서 A/B/C 도구 정책과 임시 권한 요청·결정, 요구사항 �
 
 R2-15에서 리뷰 실행·배치·저장, 게시 예약·결과, 웹훅 수신·전달 이력 구현을 [`modules/reviews/`](../../backend/app/modules/reviews/)로 옮겼다. 기존 리뷰 워커와 `/api/webhooks/github`를 유지한다. 웹훅 전달 ID와 PR HEAD·정책 버전의 중복 확인, 리뷰 등록은 기존 쓰기 트랜잭션을 공유한다.
 
+R2-16에서 자동·수동 게시 정책과 외부 실행의 예약·게시·재조정을 [`publication_service.py`](../../backend/app/modules/reviews/publication_service.py)로 분리했다. 리뷰 실행기는 보고서를 생성하거나 준비된 보고서를 복구한 뒤 게시 서비스에 전달한다. 저장소는 스냅샷·게시 결과의 쓰기 트랜잭션을 소유하고, 작업 라우터는 수동 게시의 인증·CSRF와 HTTP 오류 변환을 담당한다.
+
 ## 4. 프론트엔드 목표 구조
 
 ```text

@@ -35,7 +35,7 @@ from app.main import app  # noqa: E402
 from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.modules.tasks import task_repository  # noqa: E402
 from app.modules.reviews import external_execution_repository  # noqa: E402
-from app.modules.reviews import review_publication_repository  # noqa: E402
+from app.modules.reviews import publication_service, review_publication_repository  # noqa: E402
 from app.tasks import (  # noqa: E402
     command_runner,
     model_execution,
@@ -251,12 +251,12 @@ class OperationalLoggingUnitTests(unittest.TestCase):
         )
 
         with patch.object(
-            review_publication_repository,
+            publication_service,
             "sync_pull_request_review",
             side_effect=ValueError("raw-reconcile-secret-text"),
         ):
             with self.assertRaises(GitHubReviewPublicationError) as caught:
-                review_publication_repository.publish_review_report(
+                publication_service.publish_review_report(
                     task_id="task-pub-1",
                     project_id="sample-repo",
                     pull_number=12,
@@ -279,14 +279,14 @@ class OperationalLoggingUnitTests(unittest.TestCase):
         self.handler.raw_messages.clear()
         with (
             patch.object(
-                review_publication_repository,
+                publication_service,
                 "sync_pull_request_review",
                 return_value=("rev-99", "https://github.com/org/repo/pull/12#pullrequestreview-99"),
             ),
-            patch.object(review_publication_repository, "confirm_external_execution", return_value=False),
+            patch.object(publication_service, "confirm_external_execution", return_value=False),
         ):
             with self.assertRaises(GitHubReviewPublicationError) as caught_confirm:
-                review_publication_repository.publish_review_report(
+                publication_service.publish_review_report(
                     task_id="task-pub-2",
                     project_id="sample-repo",
                     pull_number=12,

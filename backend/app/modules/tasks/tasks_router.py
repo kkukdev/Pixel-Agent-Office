@@ -8,22 +8,15 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.modules.agents.agent_settings import AgentSettingsError, load_agent_settings
 from app.modules.auth.github_auth import GitHubSession, require_github_session
-from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError
 from app.core.operational_log import log_event
 from app.modules.projects.projects_router import ReviewableRepositories, get_reviewable_repositories
 from app.modules.permissions.change_request_repository import (
     choose_change_follow_up,
     decide_requirement_change,
 )
-from app.modules.reviews.external_execution_repository import reserve_manual_external_execution
 from app.modules.permissions.permission_repository import decide_review_permission
 from app.tasks.plan_repository import PlannedTask, TaskPlanRequest, save_task_plan
-from app.modules.reviews.review_publication_repository import (
-    extract_report_commit_shas,
-    publish_review_report,
-    read_manual_publication_target,
-    save_manual_review_publication_result,
-)
+from app.modules.reviews import publication_service
 from app.modules.tasks import service
 from app.modules.tasks.task_schemas import (
     CommandRequest,
@@ -51,6 +44,17 @@ _MANUAL_PUBLISH_ERRORS: dict[str, tuple[int, str]] = {
     "github_publish_visibility": (409, "저장소 공개 범위를 확인할 수 없어 GitHub 게시를 중단했습니다."),
     "github_publish_unconfirmed": (502, "GitHub에서 게시 결과를 확인하지 못했습니다. PR에서 게시 여부를 확인해 주세요."),
     "github_publish_failed": (502, "GitHub에 리뷰를 게시하지 못했습니다."),
+}
+
+
+_MANUAL_PUBLISH_REJECTIONS: dict[publication_service.ManualPublicationRejection, int] = {
+    "missing_task": 404,
+    "incomplete": 409,
+    "already_published": 409,
+    "repository_forbidden": 403,
+    "installation_changed": 409,
+    "commits_missing": 409,
+    "reservation_unavailable": 409,
 }
 
 
@@ -294,74 +298,17 @@ async def publish_task_review(
     if action != "task-review-publish":
         raise HTTPException(status_code=403, detail="리뷰 게시 요청을 확인할 수 없습니다.")
 
-    target = read_manual_publication_target(str(task_id))
-    if target is None or target.pull_number is None:
-        raise HTTPException(status_code=404, detail="게시할 PR 리뷰 작업을 찾을 수 없습니다.")
-    if target.status != "completed" or not target.result_markdown:
-        raise HTTPException(status_code=409, detail="완료된 PR 리뷰 보고서만 GitHub에 게시할 수 있습니다.")
-    if target.github_url is not None:
-        raise HTTPException(status_code=409, detail="이미 GitHub PR에 게시된 리뷰입니다.")
-
-    repository = next(
-        (repo for repo in repositories.values() if repo.repo_id == target.target_repo_id),
-        None,
-    )
-    if repository is None:
-        raise HTTPException(status_code=403, detail="이 저장소에 리뷰를 게시할 권한이 없습니다.")
-    if target.installation_id is not None and target.installation_id != repository.installation_id:
-        raise HTTPException(status_code=409, detail="리뷰에 저장된 App 설치가 현재 프로젝트 설정과 일치하지 않습니다.")
-
-    # 마이그레이션 이전 보고서는 DB에 커밋 SHA가 없어 본문 메타데이터에서 추출
-    if target.base_sha and target.head_sha:
-        base_sha, head_sha = target.base_sha, target.head_sha
-    else:
-        extracted = extract_report_commit_shas(target.result_markdown)
-        if extracted is None:
-            raise HTTPException(status_code=409, detail="리뷰 대상 커밋 정보를 확인할 수 없어 GitHub에 게시할 수 없습니다.")
-        base_sha, head_sha = extracted
-
-    execution = reserve_manual_external_execution(
-        str(task_id),
-        target_repo_id=repository.repo_id,
-        action="github.publish_pull_request_review",
-        operation_key=str(task_id),
-    )
-    if execution is None:
-        raise HTTPException(status_code=409, detail="현재 PR 리뷰를 게시할 수 없는 상태입니다.")
-
-    publication_mode = target.mode or repository.review_publish_mode
     try:
-        github_url = await run_in_threadpool(
-            publish_review_report,
-            task_id=str(task_id),
-            project_id=repository.project_id,
-            pull_number=target.pull_number,
-            target_repo_id=repository.repo_id,
-            installation_id=repository.installation_id,
-            base_sha=base_sha,
-            head_sha=head_sha,
-            report_markdown=target.result_markdown,
-            execution=execution,
-            allow_public=True,
-        )
-    except GitHubReviewPublicationError as error:
-        save_manual_review_publication_result(
-            str(task_id),
-            mode=publication_mode,
-            installation_id=repository.installation_id,
-            base_sha=base_sha,
-            head_sha=head_sha,
-            error_code=error.code,
-        )
-        status_code, detail = _MANUAL_PUBLISH_ERRORS.get(
-            error.code,
-            (502, "GitHub에 리뷰를 게시하지 못했습니다."),
-        )
+        saved = await run_in_threadpool(publication_service.publish_manual_review, str(task_id), repositories)
+    except publication_service.ManualPublicationRejected as error:
+        raise HTTPException(status_code=_MANUAL_PUBLISH_REJECTIONS[error.reason], detail=str(error)) from None
+    except publication_service.ManualPublicationFailed as error:
+        status_code, detail = _MANUAL_PUBLISH_ERRORS.get(error.code, (502, "GitHub에 리뷰를 게시하지 못했습니다."))
         log_event(
             "manual_review_publish_failed",
             task_id=str(task_id),
-            project_id=repository.project_id,
-            pull_number=target.pull_number,
+            project_id=error.project_id,
+            pull_number=error.pull_number,
             service="github",
             operation="manual_publish",
             publication_error=error.code,
@@ -369,23 +316,6 @@ async def publish_task_review(
         )
         raise HTTPException(status_code=status_code, detail=detail) from None
 
-    saved = save_manual_review_publication_result(
-        str(task_id),
-        mode=publication_mode,
-        installation_id=repository.installation_id,
-        base_sha=base_sha,
-        head_sha=head_sha,
-        github_url=github_url,
-    )
-    log_event(
-        "manual_review_published",
-        task_id=str(task_id),
-        project_id=repository.project_id,
-        pull_number=target.pull_number,
-        service="github",
-        operation="manual_publish",
-        status=saved["mode"],
-    )
     return ReviewPublication(
         mode=saved["mode"],
         github_url=saved["github_url"],

@@ -1,21 +1,14 @@
-"""PR 리뷰 보고서 게시 정책 스냅샷·자동/수동 GitHub 게시·결과 저장 모듈"""
+"""PR 리뷰 보고서 게시 정책 스냅샷 및 결과 저장 모듈"""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
-import httpx2
 from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 
 from app.core.database import engine
-from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError, sync_pull_request_review
-from app.core.operational_log import log_event, trace_external_request
 from app.modules.projects.repository_settings import AllowedRepository
-from app.modules.reviews.external_execution_repository import (
-    ExternalExecution,
-    confirm_external_execution,
-    discard_unsubmitted_external_execution,
-)
 from app.modules.tasks.task_history import record_task_status_change
 from app.modules.reviews.review_task_repository import ClaimedReviewTask, ReviewLeaseLostError
 
@@ -123,132 +116,6 @@ def prepare_review_publication(task: ClaimedReviewTask, *, base_sha: str, head_s
             raise ReviewLeaseLostError("리뷰 결과를 게시용으로 저장할 실행 임대가 없습니다.")
 
 
-def publish_review_report(
-    *,
-    task_id: str,
-    project_id: str,
-    pull_number: int,
-    target_repo_id: int,
-    installation_id: int,
-    base_sha: str,
-    head_sha: str,
-    report_markdown: str,
-    execution: ExternalExecution,
-    allow_public: bool = False,
-) -> str:
-    """예약된 외부 실행 토큰으로 GitHub PR 리뷰 게시 또는 기존 게시 결과 복구
-
-    Raises:
-        GitHubReviewPublicationError: 권한 부족, PR 변경, 공개 범위 위반, 미확정·통신 오류 시 발생
-    """
-    def sync(*, body: str | None = None) -> tuple[str, str]:
-        """외부 요청 추적과 함께 GitHub 리뷰 생성 또는 기존 게시 조회 호출"""
-        operation = "publish_pull_request_review" if body is not None else "lookup_published_review"
-        with trace_external_request(task_id, "github", operation):
-            return sync_pull_request_review(
-                project_id,
-                pull_number,
-                repo_id=target_repo_id,
-                installation_id=installation_id,
-                base_sha=base_sha,
-                head_sha=head_sha,
-                execution_id=execution.execution_id,
-                report=body,
-                confirmed_id=execution.external_id,
-                allow_public=allow_public,
-            )
-
-    def reconcile() -> tuple[str, str]:
-        """전송 결과가 불확실한 경우 기존 리뷰 조회로 실제 게시 여부 확인"""
-        try:
-            return sync()
-        except (httpx2.HTTPError, OSError, ValueError, KeyError) as error:
-            http_status = error.response.status_code if isinstance(error, httpx2.HTTPStatusError) else None
-            log_event(
-                "review_publication_reconcile_failed",
-                task_id=task_id,
-                project_id=project_id,
-                pull_number=pull_number,
-                service="github",
-                operation="reconcile_published_review",
-                publication_error="github_publish_unconfirmed",
-                error_type=type(error).__name__,
-                http_status=http_status,
-            )
-            raise GitHubReviewPublicationError("github_publish_unconfirmed") from error
-
-    try:
-        if execution.state == "reserved":
-            try:
-                external_id, url = sync(body=report_markdown)
-            except httpx2.HTTPStatusError as error:
-                # 4xx 응답은 서버 거부 확정으로 미확정 예약 폐기, 5xx는 실제 생성 여부 재조회
-                if error.response.status_code < 500:
-                    discard_unsubmitted_external_execution(
-                        execution.execution_id, target_repo_id=target_repo_id
-                    )
-                    raise
-                external_id, url = reconcile()
-            except (httpx2.TransportError, ValueError, KeyError):
-                external_id, url = reconcile()
-        elif execution.state == "needs_check":
-            external_id, url = reconcile()
-        else:
-            external_id, url = sync()
-    except GitHubReviewPublicationError as error:
-        # POST 전송 전 사전 검사 실패 시 미확정 예약 정리
-        if execution.state == "reserved" and error.code in {
-            "github_publish_visibility",
-            "github_publish_pr_changed",
-        }:
-            discard_unsubmitted_external_execution(
-                execution.execution_id, target_repo_id=target_repo_id
-            )
-        raise
-    except httpx2.HTTPStatusError as error:
-        status = error.response.status_code
-        denied = status in {401, 403} or (status == 422 and error.request.url.path.endswith("/access_tokens"))
-        code = "github_publish_permission_denied" if denied else "github_publish_failed"
-        log_event(
-            "review_publication_failed",
-            task_id=task_id,
-            project_id=project_id,
-            pull_number=pull_number,
-            service="github",
-            operation="publish_pull_request_review",
-            publication_error=code,
-            error_type=type(error).__name__,
-            http_status=status,
-        )
-        raise GitHubReviewPublicationError(code) from error
-    except (httpx2.HTTPError, OSError, RuntimeError, ValueError, KeyError) as error:
-        log_event(
-            "review_publication_failed",
-            task_id=task_id,
-            project_id=project_id,
-            pull_number=pull_number,
-            service="github",
-            operation="publish_pull_request_review",
-            publication_error="github_publish_failed",
-            error_type=type(error).__name__,
-        )
-        raise GitHubReviewPublicationError("github_publish_failed") from error
-
-    if not confirm_external_execution(execution.execution_id, target_repo_id=target_repo_id, external_id=external_id):
-        log_event(
-            "review_publication_confirm_failed",
-            task_id=task_id,
-            project_id=project_id,
-            pull_number=pull_number,
-            service="github",
-            operation="confirm_external_execution",
-            publication_error="github_publish_unconfirmed",
-            status=execution.state,
-        )
-        raise GitHubReviewPublicationError("github_publish_unconfirmed")
-    return url
-
-
 def read_manual_publication_target(task_id: str) -> ManualReviewPublicationTarget | None:
     """수동 GitHub PR 게시 대상 작업의 상태·보고서·커밋 정보 조회"""
     with engine.connect() as connection:
@@ -333,3 +200,12 @@ def save_manual_review_publication_result(
             FROM github_review_publications
             WHERE task_id = :task_id
         """), {"task_id": task_id}).mappings().one()
+
+
+def __getattr__(name: str) -> Callable[..., str]:
+    """이전 리뷰 게시 함수 import를 새 서비스에 연결"""
+    if name == "publish_review_report":
+        from app.modules.reviews.publication_service import publish_review_report
+
+        return publish_review_report
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

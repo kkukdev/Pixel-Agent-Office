@@ -163,6 +163,8 @@ SQLite와 작업 기록은 `data/`, 역할·저장소·공급자 설정은 `conf
 
 수신 라우터와 전달 이력 저장소는 [리뷰 모듈](../backend/app/modules/reviews/)에 있습니다. GitHub에는 기존 `/api/webhooks/github` 주소를 등록합니다.
 
+자동·수동 리뷰 게시와 기존 게시 복구는 [게시 서비스](../backend/app/modules/reviews/publication_service.py)에서 처리합니다. 전송 결과가 불확실하면 기존 리뷰를 확인하고 확인 결과를 외부 실행 이력에 기록합니다.
+
 자동 PR 리뷰를 운영에 연결할 때 공용 Tunnel에 별도 웹훅 호스트(예: `webhook.example.com`)를 등록하고 원본을 `http://pixel-agent-office-web:8081`로 지정합니다. 이 호스트는 `POST /api/webhooks/github`만 전달하며, FastAPI가 GitHub 요청의 서명을 검증합니다.
 
 GitHub App에 `https://webhook.example.com/api/webhooks/github`를 등록하고 PR 이벤트를 구독합니다. 서버 `.env`의 `GITHUB_WEBHOOK_SECRET`과 GitHub의 웹훅 시크릿을 맞추고, 시험 저장소의 `auto_review.enabled`를 켭니다. 테스트 PR 이벤트가 자동 리뷰를 만들고, 재전송해도 작업이 중복으로 생성되지 않는지 확인합니다.

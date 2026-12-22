@@ -16,7 +16,6 @@ from app.infrastructure.github.github_pull_requests import (
     read_pull_request_diff,
     read_pull_request_files,
 )
-from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError
 from app.infrastructure.llm.llm import ChatMessage, LLMProviderError
 from app.infrastructure.llm.llm_providers import (
     LLM_PROVIDERS,
@@ -27,15 +26,10 @@ from app.infrastructure.llm.llm_providers import (
 from app.core.operational_log import log_event, trace_external_request
 from app.modules.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.modules.providers.provider_settings import ModelReference, resolve_role_models
-from app.modules.reviews.external_execution_repository import reserve_external_execution
 from app.tasks.model_execution import TaskModelRunner
 from app.modules.reviews.review_batches import ReviewBatchError, build_review_batches
-from app.modules.reviews.review_publication_repository import (
-    prepare_review_publication,
-    publish_review_report,
-    save_review_publication_commits,
-    snapshot_review_publication,
-)
+from app.modules.reviews.publication_service import resolve_automatic_publication
+from app.modules.reviews.review_publication_repository import snapshot_review_publication
 from app.tasks.scheduler_settings import SchedulerSettings, load_scheduler_settings
 from app.tasks.task_leases import TASK_LEASE_SECONDS, TaskLeaseLostError, extend_task_lease
 from app.modules.reviews.review_task_repository import (
@@ -262,23 +256,14 @@ def _run_claimed_review_task(
         else:
             report = ReviewReport(snapshot["base_sha"], snapshot["head_sha"], prepared)
 
-        mode = snapshot["mode"]
-        if mode != "internal":
-            if prepared is None:
-                prepare_review_publication(task, base_sha=report.base_sha, head_sha=report.head_sha, report=report.markdown)
-            try:
-                github_url = _publish_review(task, repository, report)
-            except GitHubReviewPublicationError as error:
-                publication_error = error.code
-        elif prepared is None:
-            save_review_publication_commits(task, base_sha=report.base_sha, head_sha=report.head_sha)
-
-        if mode != "github":
-            report_markdown = report.markdown
-        elif publication_error is not None:
-            error_code = publication_error
-        else:
-            report_markdown = "GitHub에 PR 리뷰를 게시했습니다."
+        publication = resolve_automatic_publication(
+            task, repository, mode=snapshot["mode"], was_prepared=prepared is not None,
+            base_sha=report.base_sha, head_sha=report.head_sha, report_markdown=report.markdown,
+        )
+        report_markdown = publication.result_markdown
+        error_code = publication.error_code
+        github_url = publication.github_url
+        publication_error = publication.publication_error
     except (TaskLeaseLostError, SQLAlchemyError):
         raise
     except ReviewToolPermissionError:
@@ -456,35 +441,6 @@ def _generate_review_report(
         pull_request.head_sha,
         report,
         search_trace_json=search_trace_json,
-    )
-
-
-def _publish_review(task: ClaimedReviewTask, repository: AllowedRepository, report: ReviewReport) -> str:
-    """외부 실행 멱등 예약을 거쳐 비공개 PR 리뷰 게시 또는 기존 게시 결과 복구"""
-    action = "github.publish_pull_request_review"
-    try:
-        require_review_tool_permission(
-            action, permission_mode=task.permission_mode,
-            target_repo_id=task.target_repo_id, requested_repo_id=repository.repo_id,
-        )
-    except ReviewToolPermissionError as error:
-        raise GitHubReviewPublicationError("github_publish_permission_denied") from error
-
-    execution = reserve_external_execution(
-        task.task_id, target_repo_id=task.target_repo_id, lease_token=task.lease_token,
-        action=action, operation_key=task.task_id,
-    )
-    return publish_review_report(
-        task_id=task.task_id,
-        project_id=repository.project_id,
-        pull_number=task.pull_number,
-        target_repo_id=task.target_repo_id,
-        installation_id=repository.installation_id,
-        base_sha=report.base_sha,
-        head_sha=report.head_sha,
-        report_markdown=report.markdown,
-        execution=execution,
-        allow_public=False,
     )
 
 
