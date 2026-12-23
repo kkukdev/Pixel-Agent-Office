@@ -21,6 +21,56 @@
 | 정기 리서치 & 모델 설정 | AT-03, AT-11 | 예약 등록 폼(`시작` vs `전달 목표` 실시간 미리보기)과 등록 목록 2열 분리, 전달 상태 배지·시도 이력 타임라인, `ModelSettings` 공급자 키 카드·역할별 주/예비 모델 및 4지표 동시 실행 한도 요약 확인, `window.confirm` 전면 제거(`ConfirmDialog` 통일) | 확인 완료 |
 | 모바일 핀치 줌·화면 전환·접근성 | AT-10 | `< 48rem` 고정 하단 4탭 내비게이션(`MobileBottomNav`), 캐릭터 탭 시 `MobileSeatSheet` 퀵 액션, `touch-action` 및 `text-size-adjust` 기반 캔버스 줌/UI 텍스트 분리, 44px 이상 터치 타겟, `--text-subtle` WCAG AA(>= 4.67:1) 보정, 스킵 링크·`Escape` 닫기·`aria-live` 확인 | 확인 완료 |
 
+### 모델 설정 요청 회귀 검증 (R3-02)
+
+모의 Fetch 응답과 훅 수명주기 테스트로 다음 항목을 확인했습니다.
+
+- NVIDIA·OpenAI·Gemini·K-EXAONE 키 등록·삭제, 카탈로그 조회, 응답 테스트의 경로·메서드·요청 본문과 액션 헤더 비교
+- 카탈로그 조회 오류와 재시도, 키 삭제 뒤 이전 카탈로그 응답 폐기, 교체된 요청의 완료 후 최신 요청의 로딩 표시 유지
+- 역할 폼을 닫은 뒤 도착한 테스트 결과 폐기, 렌더링 전 연속 제출 시 저장 1회, 역할 저장 오류 표시 및 재시도, 주·예비 모델의 중복과 토큰 범위 검증
+
+실제 공급자 호출 및 브라우저 조작은 이 검증에 포함하지 않았습니다.
+
+### 실행 한도 설정 회귀 검증 (R3-03)
+
+[실행 한도 기능](../frontend/src/features/settings/scheduler/)의 검증 유틸리티, API 요청, SSR 렌더링과 훅 수명주기 테스트 및 백엔드 `test_model_settings`로 다음 항목을 확인했습니다.
+
+- 전역 한도(1 이상), 모델별 한도(0 이상, Gemini `models/` 정규화 및 중복 차단), 역할별 한도(0 ~ 배정 좌석 수 상한)의 경계값과 유효 적용 한도 계산 확인
+- `PUT /api/model-settings/scheduler`(`X-Office-Action: scheduler-settings-update`)와 `PUT /api/model-settings/roles/{role_id}/parallel-limit`(`X-Office-Action: role-parallel-limit-update`)의 요청 본문·헤더 및 0 한도·좌석 상한 저장 후 재조회 일치
+- 저장 실패 오류 표시 후 재시도, 렌더링 전 연속 제출 시 1회 요청 제한, 저장 중 탭 전환 후 재진입 시 갱신된 스냅샷 재표시 확인
+
+실제 브라우저 조작은 이 검증에 포함하지 않았습니다.
+
+### 웹 검색 설정 회귀 검증 (R3-04)
+
+[웹 검색 설정 기능](../frontend/src/features/settings/web-search/)의 정책 검증, API 요청, SSR 렌더링과 훅 수명주기 테스트 및 백엔드 `test_web_search`로 다음 항목을 확인했습니다.
+
+- 기본 검색(결과 수·제한 시간), 본문 추출(URL당 길이 ≤ 전체 총량 예산), 다회전 루프(최대 회전 수 ≤ 총 쿼리 상한·시간 예산), 역할별 기본 모드 범위 검증과 잘못된 예산 입력 시 저장 차단·`role="alert"` 표시 확인
+- 공급자 키 등록(`PUT`)·삭제(`DELETE`)·테스트 검색(`POST`) 및 정책 저장(`PUT /api/search-settings/policy`)의 경로·본문·액션 헤더, 저장 오류 표시 후 재시도, 연속 중복 제출 1회 제한 및 스냅샷 갱신 확인
+- `tasks/webSearchMode.ts`의 `useWebSearchDefaults`가 공용 검색 설정 조회 API를 통해 역할 기본값과 키 등록 여부를 동기화하는 동작과 기존 CSS 번들 일치 확인
+
+실제 검색 공급자 호출 및 브라우저 조작은 이 검증에 포함하지 않았습니다.
+
+### 작업 상세·리뷰 동작 경계 회귀 검증 (R3-06)
+
+[작업 상세 검증](../frontend/src/features/tasks/taskDetailValidation.ts), [상세 조회 훅](../frontend/src/features/tasks/useTaskDetail.ts), SSR 렌더링과 정적 순환 참조 검사로 다음 항목을 확인했습니다.
+
+- 4종 작업 유형(`command` 직접·PM 계획, `research`, `review` 및 `task_kind` 누락 레거시 PR 리뷰, 일반 `task`)의 스키마 검증, 제목 도출, 검색 trace 요약 및 결과 마크다운·출처 렌더링 확인
+- 일반·리서치 작업에서는 PR 게시 카드를 숨기고 완료된 PR·레거시 리뷰에서만 게시 동작 표시, 수동 게시 후 즉시 반영, 권한·변경안 결정 후 재조회, SSE 리비전 재조회 및 모달 재진입 시 초기 상태 복원 확인
+- `features/tasks/`와 `features/reviews/` 간 순환 import 0건 및 기존 CSS 번들 일치 확인
+
+실제 GitHub 게시 호출 및 브라우저 조작은 이 검증에 포함하지 않았습니다.
+
+### 정기 리서치 폼·회차 동기화 회귀 검증 (R3-07)
+
+[예약 API](../frontend/src/features/research/researchScheduleApi.ts), [시각 포맷 유틸리티](../frontend/src/features/research/researchTimeFormat.ts)와 3종 상태 훅([등록 폼](../frontend/src/features/research/useResearchScheduleForm.ts)·[예약 목록](../frontend/src/features/research/useResearchScheduleList.ts)·[회차 타임라인](../frontend/src/features/research/useResearchRunTimeline.ts)) 테스트로 다음 항목을 확인했습니다.
+
+- 전달 목표(`deliver_by`)의 전날 경계(`00:15` − 30분 → `전날 23:45`)·무효 입력 차단, UTC 오프셋 및 현지 시각 포맷, 페이지네이션(`limit=21&offset=...`)과 회차 경로 빌더 확인
+- 모드 C 자율형 확인 체크 가드, 등록 실패 시 입력 보존·재시도·연속 중복 제출 차단·언마운트 요청 취소, 일시 중지/재개(`PATCH`)·삭제(`DELETE` 및 펼침 접힘) 동기화 확인
+- 회차 조회 오류 후 수동 새로고침 복구, SSE `eventRevision` 증가 시 회차 재조회, 60초 주기 타이머 등록 및 언마운트 정리 확인
+
+실제 백엔드 서버 연동 및 브라우저 조작은 이 검증에 포함하지 않았습니다.
+
 ## 3. 회귀 검증 중 발견 및 반영한 수정 사항
 
 1. **`TaskResultViewer.tsx` 프로토콜 상대 URL(`//...`) 차단 보강**: `sanitizeUrl`에서 `/`로 시작하는 상대 경로 허용 시 `//evil.example` 형태의 프로토콜 상대 외부 이동이 통과할 수 있던 엣지 케이스를 `!trimmed.startsWith('//')` 조건으로 차단했습니다.

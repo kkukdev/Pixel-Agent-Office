@@ -1,8 +1,9 @@
 import { useState } from 'react'
 
-import { ApiError, getErrorMessage, requestVoid } from '../../shared/api/apiClient'
+import { ApiError, getErrorMessage } from '../../shared/api/apiClient'
 import { Button } from '../../shared/ui'
-import type { TaskFeedback } from './reviewTaskValidation'
+import type { TaskFeedback } from './taskDetailValidation'
+import { updateTaskPriority } from './tasksApi'
 
 
 export interface TaskPriorityCardProps {
@@ -42,19 +43,7 @@ export function TaskPriorityCard({
         onSavingChange(true)
         onFeedback(null)
         try {
-            await requestVoid(`/api/tasks/${encodeURIComponent(taskId)}/priority`, {
-                method: 'PATCH',
-                action: 'task-priority-update',
-                jsonBody: { priority },
-                expectedStatus: 204,
-                fallbackMessage: '우선순위를 저장하지 못했습니다.',
-                statusMessages: {
-                    401: 'GitHub 계정을 다시 연결해 주세요.',
-                    404: '작업을 찾을 수 없습니다.',
-                    409: '대기 중인 작업만 우선순위를 변경할 수 있습니다.',
-                },
-            })
-
+            await updateTaskPriority(taskId, priority)
             onFeedback({ status: 'saved', message: '우선순위를 저장했습니다.' })
             onNeedRefresh()
         } catch (error) {

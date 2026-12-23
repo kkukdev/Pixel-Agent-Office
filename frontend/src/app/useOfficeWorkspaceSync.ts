@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import type { DeveloperSeatStatus, OfficeControls } from '../engine/world/createOfficeLayout'
 import type { OfficeSeatOption, OfficeSeatVisualStatus } from '../engine/world/officeSeat'
-import { loadOfficeSeatAssignments } from '../features/office/loadOfficeSeatAssignments'
-import { useTaskSummaryCounts } from '../features/tasks/useTaskSummaryCounts'
+import { loadOfficeSeatAssignments } from '../features/office'
+import { useTaskSummaryCounts } from '../features/tasks'
 import { getErrorMessage, requestJson } from '../shared/api/apiClient'
 import { useTaskEvents } from '../shared/api/useTaskEvents'
-import type { DeveloperWorkload } from './WorkspaceView'
+import type { DeveloperWorkload } from './appTypes'
 
 
 /**

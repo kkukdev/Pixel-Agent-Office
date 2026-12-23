@@ -1,8 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 
-import type { AppSection } from './AppHeader'
-import type { MobileNavTab } from './MobileBottomNav'
-import type { MobileView } from './WorkspaceView'
+import type { AppSection, MobileNavTab, MobileView } from './appTypes'
 
 
 export type OpenTask = {

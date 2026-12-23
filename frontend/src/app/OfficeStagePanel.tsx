@@ -3,9 +3,9 @@ import {
     OFFICE_UPPER_CENTER_SEAT_ID,
     type OfficeSeatOption,
 } from '../engine/world/officeSeat'
-import { OfficeCanvas } from '../features/office/OfficeCanvas'
+import { OfficeCanvas } from '../features/office'
 import { Badge, Button, Panel, type BadgeTone } from '../shared/ui'
-import type { DeveloperWorkload } from './WorkspaceView'
+import type { DeveloperWorkload } from './appTypes'
 
 
 const DEVELOPER_BADGE_TONE: Record<DeveloperSeatStatus, BadgeTone> = {

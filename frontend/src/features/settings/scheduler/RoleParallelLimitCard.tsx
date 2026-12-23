@@ -1,15 +1,15 @@
-import { useId, useState } from 'react'
+import { useId } from 'react'
 
-import { getErrorMessage, requestVoid } from '../../shared/api/apiClient'
-import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
-import { AlertBanner, Badge, Button } from '../../shared/ui'
-import { MODEL_SETTINGS_PATH, type RoleSettings } from './modelSettingsValidation'
+import { AlertBanner, Badge, Button } from '../../../shared/ui'
+import type { RoleSettings } from '../model/modelSettingsValidation'
+import type { RunModelSettingsRequest } from '../model/useModelSettingsRequest'
+import { useRoleParallelLimit } from './useRoleParallelLimit'
 
 
 export interface RoleParallelLimitCardProps {
     role: RoleSettings
     disabled: boolean
-    onSaving: (saving: boolean) => void
+    runRequest: RunModelSettingsRequest
     onSaved: (maxParallelRuns: number) => void
 }
 
@@ -23,62 +23,13 @@ export interface RoleParallelLimitCardProps {
 export function RoleParallelLimitCard({
     role,
     disabled,
-    onSaving,
+    runRequest,
     onSaved,
 }: RoleParallelLimitCardProps) {
     const labelId = useId()
     const hintId = useId()
-    const [selectedLimit, setSelectedLimit] = useState(role.max_parallel_runs)
-    const [pending, setPending] = useState(false)
-    const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
-
-    const seatPresets = Array.from({ length: role.seat_count + 1 }, (_, index) => index)
-    const isDirty = selectedLimit !== role.max_parallel_runs
-
-    async function saveRoleLimit() {
-        if (disabled || pending) return
-        setPending(true)
-        onSaving(true)
-        setFeedback(null)
-        try {
-            await requestVoid(
-                `${MODEL_SETTINGS_PATH}/roles/${encodeURIComponent(role.role_id)}/parallel-limit`,
-                {
-                    method: 'PUT',
-                    action: 'role-parallel-limit-update',
-                    jsonBody: { max_parallel_runs: selectedLimit },
-                    fallbackMessage: '역할 동시 실행 한도를 저장하지 못했습니다.',
-                },
-            )
-            logClientEvent('role_parallel_limit_saved', {
-                area: 'settings',
-                roleId: role.role_id,
-                status: selectedLimit,
-            })
-            onSaved(selectedLimit)
-            setFeedback({
-                error: false,
-                text: `${role.label} 역할의 동시 실행 한도를 ${selectedLimit}건으로 저장했습니다.`,
-            })
-        } catch (error) {
-            logClientEvent(
-                'role_parallel_limit_save_failed',
-                {
-                    area: 'settings',
-                    roleId: role.role_id,
-                    errorCode: classifyClientError(error),
-                },
-                'warn',
-            )
-            setFeedback({
-                error: true,
-                text: getErrorMessage(error, '역할 동시 실행 한도 저장 실패'),
-            })
-        } finally {
-            setPending(false)
-            onSaving(false)
-        }
-    }
+    const { selectedLimit, selectLimit, pending, feedback, seatPresets, isDirty, canSave, saveRoleLimit } =
+        useRoleParallelLimit(role, disabled, runRequest, onSaved)
 
     return (
         <form
@@ -117,10 +68,7 @@ export function RoleParallelLimitCard({
                                     type="button"
                                     className="model-preset-chip"
                                     aria-pressed={pressed}
-                                    onClick={() => {
-                                        setSelectedLimit(value)
-                                        setFeedback(null)
-                                    }}
+                                    onClick={() => selectLimit(value)}
                                 >
                                     {value === 0 ? '0 (중지)' : `${value}건`}
                                 </button>
@@ -138,7 +86,7 @@ export function RoleParallelLimitCard({
                         type="submit"
                         variant={isDirty ? 'primary' : 'secondary'}
                         size="sm"
-                        disabled={disabled}
+                        disabled={disabled || !canSave}
                         isLoading={pending}
                     >
                         {pending ? '저장 중…' : `${role.label} 한도 저장`}

@@ -10,28 +10,20 @@ import {
     Tabs,
     type TabOption,
 } from '../../shared/ui'
+import { buildTaskListPath, TASK_LIST_LIMIT } from './tasksApi'
 import {
     ACTIVE_PULSE_STATUSES,
     ACTIVE_TASK_STATUSES,
     AWAITING_DECISION_STATUSES,
     formatTaskTimestamp,
+    matchesTaskFilter,
     roleLabels,
     statusLabels,
     taskKindLabels,
+    type TaskFilter,
 } from './taskStatusLabels'
 import type { TaskSummary } from './taskSummary'
 import './TaskList.css'
-
-
-type TaskFilter = 'all' | 'active' | 'awaiting_decision' | 'completed' | 'failed'
-
-
-function matchesFilter(task: TaskSummary, filter: TaskFilter): boolean {
-    if (filter === 'all') return true
-    if (filter === 'active') return ACTIVE_TASK_STATUSES.has(task.status)
-    if (filter === 'awaiting_decision') return AWAITING_DECISION_STATUSES.has(task.status)
-    return task.status === filter
-}
 
 
 function TaskListCard({
@@ -111,11 +103,11 @@ export function TaskList({
     const [filter, setFilter] = useState<TaskFilter>('all')
     const [refreshCount, setRefreshCount] = useState(0)
 
-    const state = useApiList<TaskSummary>('/api/tasks?limit=20', refreshCount + eventRevision)
+    const state = useApiList<TaskSummary>(buildTaskListPath(TASK_LIST_LIMIT), refreshCount + eventRevision)
     const items = state.status === 'ready' ? state.items : []
 
     const awaitingTasks = items.filter((task) => AWAITING_DECISION_STATUSES.has(task.status))
-    const visibleTasks = items.filter((task) => matchesFilter(task, filter))
+    const visibleTasks = items.filter((task) => matchesTaskFilter(task, filter))
 
     const filterCounts: Record<TaskFilter, number> = {
         all: items.length,
@@ -160,7 +152,7 @@ export function TaskList({
             )}
 
             <div className="task-list-header">
-                <span className="task-list-count">최근 작업 최대 20건</span>
+                <span className="task-list-count">최근 작업 최대 {TASK_LIST_LIMIT}건</span>
                 <Button
                     variant="ghost"
                     size="sm"

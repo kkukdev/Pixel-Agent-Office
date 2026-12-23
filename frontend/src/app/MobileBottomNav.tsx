@@ -1,7 +1,8 @@
+import type { MobileNavTab } from './appTypes'
 import './MobileBottomNav.css'
 
 
-export type MobileNavTab = 'office' | 'tasks' | 'schedules' | 'models'
+export type { MobileNavTab }
 
 interface MobileBottomNavProps {
     activeTab: MobileNavTab

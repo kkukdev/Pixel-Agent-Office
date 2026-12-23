@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 
-import { Badge, Button } from '../../shared/ui'
+import { Badge, Button } from '../../../shared/ui'
 import {
     CUSTOM_MODEL_OPTION,
     MAX_MODEL_MAX_TOKENS,

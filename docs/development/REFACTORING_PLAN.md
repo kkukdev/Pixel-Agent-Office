@@ -171,6 +171,22 @@ Feature 내부는 components/, hooks/, api/, types.ts, validation.ts, index.ts �
 | engine/world/officeSeatController.ts | 좌석 상태, 이동 계획, 렌더 명령 분리 |
 | engine/world/createFurnitureLayout.ts, officeDecorRooms.ts | 데이터 정의와 생성 함수 분리 필요성 검토 |
 
+R3-01에서 [모델 설정 화면·공급자 키 카드·역할별 모델 입력·검증·CSS](../../frontend/src/features/settings/model/)를 같은 기능 경로로 옮겼다. 앱 셸은 해당 기능의 공개 진입점을 사용하며, 기존 `features/settings/ModelSettings` 경로에서도 같은 화면을 가져올 수 있다. 실행 한도와 웹 검색 패널은 모델 설정의 하위 탭에 연결한다.
+
+R3-02에서 [모델 설정 API](../../frontend/src/features/settings/model/modelSettingsApi.ts)와 공급자별 조회·키 변경·역할 폼 훅을 분리했다. 카탈로그는 공급자별 최신 응답만 반영하며, 폼을 떠났을 때 이전 응답 테스트를 취소한다. 저장 요청은 완료되면 원래 공급자나 역할의 설정에 반영한다.
+
+R3-03에서 [실행 한도 설정](../../frontend/src/features/settings/scheduler/)에 전역·모델 패널, 역할 카드와 관련 CSS를 모았다. 각 폼 훅은 입력 초안·숫자 범위·저장 피드백을 관리하며, 저장을 마치면 모델 설정 화면의 해당 스냅샷을 갱신한다. 전역·모델 저장과 역할 저장의 기존 요청과 액션 헤더를 유지한다.
+
+R3-04에서 [웹 검색 설정](../../frontend/src/features/settings/web-search/)에 공급자 키 카드, 정책 폼(기본·본문 추출·다회전·역할별 기본 모드), API·검증·훅과 기존 CSS를 분리했다. 작업·리뷰·정기 리서치의 역할별 기본 모드 조회도 같은 검색 설정 조회 API를 사용하며, 기존 경로·액션 헤더·예산 제약과 접근성 속성을 유지한다.
+
+R3-05에서 [작업 API](../../frontend/src/features/tasks/tasksApi.ts)와 [명령 폼 훅](../../frontend/src/features/tasks/useTaskCommandForm.ts)에 명령 등록, 목록(`limit=20`), 요약 카운트(`limit=100`), PM 계획 조회 계약을 모았다. [작업 기능 진입점](../../frontend/src/features/tasks/index.ts)을 통해 워크스페이스와 헤더 타입을 연결하고 기존 `shared/api` transport와 SSE 갱신 계약을 유지한다.
+
+R3-06에서 기존 `ReviewTaskDetail`의 공통 작업 상세 조회·헤더·우선순위·검색 trace 검증을 [작업 상세 뷰](../../frontend/src/features/tasks/TaskDetailView.tsx)·[상세 훅](../../frontend/src/features/tasks/useTaskDetail.ts)·[상세 검증](../../frontend/src/features/tasks/taskDetailValidation.ts)으로 옮겨 `features/tasks/` 소유로 정리했다. PR 리뷰 대상 선택, 권한·변경안 결정과 GitHub 리뷰 게시는 `features/reviews/`에 유지하고 두 기능 간 순환 import를 제거했다.
+
+R3-07에서 [정기 리서치 기능](../../frontend/src/features/research/)의 공개 진입점과 [예약 API](../../frontend/src/features/research/researchScheduleApi.ts) 경로 빌더·래퍼를 정비하고, [등록 폼 훅](../../frontend/src/features/research/useResearchScheduleForm.ts)·[목록 훅](../../frontend/src/features/research/useResearchScheduleList.ts)·[회차 타임라인 훅](../../frontend/src/features/research/useResearchRunTimeline.ts)으로 입력·변경 요청 취소·SSE 및 주기 재조회 상태를 분리했다.
+
+R3-08에서 [앱 조합 타입](../../frontend/src/app/appTypes.ts)으로 `OfficeStagePanel`↔`WorkspaceView` 타입 순환과 앱 훅의 화면 역참조를 해소했다. `App.tsx`와 `app/`은 [auth](../../frontend/src/features/auth/index.ts)·[office](../../frontend/src/features/office/index.ts)·[tasks](../../frontend/src/features/tasks/index.ts)·[research](../../frontend/src/features/research/index.ts)·[settings/model](../../frontend/src/features/settings/model/index.ts) 공개 진입점만 참조하며, 전체 프런트엔드 정적 그래프에서 순환 0건과 `shared/`·`engine/`의 도메인 참조 0건을 확인했다.
+
 PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize, 모바일 터치, 좌석 이동을 회귀 검증한다. 프레임별 React 상태 갱신은 피한다.
 
 ## 5. 코드 규칙과 품질 게이트

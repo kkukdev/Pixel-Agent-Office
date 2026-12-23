@@ -111,13 +111,19 @@ Pixel Agent Office의 웹 UI/UX 개편을 위한 정보 구조(IA), 화면 배�
 
 ### 4.5. 정기 리서치 및 모델 설정 관리
 
-- **정기 리서치**: 상단/하단 내비게이션에서 `정기 리서치`로 이동해 예약 등록(`지정 시각 시작` vs `지정 시각까지 전달 목표`)과 등록 예약의 일시 중지·재개·삭제(공통 확인 다이얼로그)·회차별 정시/지연 전달 이력을 관리합니다.
-- **모델 설정**: `모델 설정` 화면에서 공급자별 API 키 상태(설정됨/미설정, 키 교체·삭제, 모델 목록 조회)와 역할별 주/예비 모델·응답 테스트·적용 동시 실행 한도를 분리된 영역에서 관리합니다.
+- **정기 리서치**: 상단/하단 내비게이션에서 `정기 리서치`로 이동해 예약 등록(`지정 시각 시작` vs `지정 시각까지 전달 목표`)과 등록 예약의 일시 중지·재개·삭제(공통 확인 다이얼로그)·회차별 정시/지연 전달 이력을 관리합니다. [정기 리서치 기능](../frontend/src/features/research/)에서 [예약 API](../frontend/src/features/research/researchScheduleApi.ts)를 공유하며, [등록 폼 훅](../frontend/src/features/research/useResearchScheduleForm.ts)·[예약 목록 훅](../frontend/src/features/research/useResearchScheduleList.ts)·[회차 타임라인 훅](../frontend/src/features/research/useResearchRunTimeline.ts)으로 비동기 요청 취소와 SSE·주기 재조회 상태를 분리합니다.
+- **모델 설정**: `모델 설정` 화면에서 공급자별 API 키 상태(설정됨/미설정, 키 교체·삭제, 모델 목록 조회)와 역할별 주/예비 모델·응답 테스트·적용 동시 실행 한도를 분리된 영역에서 관리합니다. 화면 조합과 키 카드·모델 입력은 [모델 설정 기능](../frontend/src/features/settings/model/)이 담당하며, 실행 한도와 웹 검색 패널은 모델 설정의 기존 하위 탭으로 연결됩니다.
+  - [모델 설정 API](../frontend/src/features/settings/model/modelSettingsApi.ts)는 공급자 키·카탈로그·응답 확인·역할 저장 요청을 구성합니다. 공급자별 카탈로그는 [조회 훅](../frontend/src/features/settings/model/useModelSettings.ts)이 최신 요청을 추적하고, [역할 폼 훅](../frontend/src/features/settings/model/useRoleModelForm.ts)은 슬롯 초안과 검증·테스트 결과를 관리합니다. 폼을 떠나면 테스트를 취소하며, 저장 중인 변경은 결과를 원래 역할에 반영합니다.
+  - [실행 한도 기능](../frontend/src/features/settings/scheduler/)은 전역·모델별 한도 패널과 역할별 한도 카드를 조합합니다. 전역은 1 이상, 모델별은 0 이상, 역할별은 0부터 배정 좌석 수까지 입력할 수 있습니다. 역할이나 모델의 한도가 0이면 해당 범위에서 새 작업 점유를 중지합니다.
+  - [웹 검색 설정 기능](../frontend/src/features/settings/web-search/)은 Tavily·Brave API 키 관리·테스트 검색 카드와 기본 검색·본문 추출·다회전 루프·역할별 기본 모드 폼을 분리합니다. 정책 초안의 범위와 교차 예산(전체 본문 총량 ≥ URL당 최대 길이, 총 쿼리 상한 ≥ 최대 회전 수)을 검증하며, 작업·리뷰·정기 리서치의 역할 기본값 조회([webSearchMode.ts](../frontend/src/features/tasks/webSearchMode.ts))는 같은 검색 설정 API를 공유합니다.
 
 ## 5. 구현 단계 연계 메모
 
 - **호환성 유지 API 확장**: 4단계 작업 목록 카드 개편 시 백엔드 `GET /api/tasks`의 `TaskSummary`에 선택적 요약 필드(작업 유형, 담당 역할, 명령/PR 요약, 생성 시각)를 추가하되 기존 `task_id`, `target_repo_id`, `status` 계약은 그대로 유지합니다.
 - 작업 목록과 SSE의 `task_snapshot`은 동일한 작업 요약 모델을 사용합니다. 작업 상세의 검색 이력은 저장된 값이 없거나 형식이 유효하지 않으면 `null`을 반환합니다. [작업 조회 서비스](../backend/app/modules/tasks/service.py)
+- 프런트엔드 작업 지시와 목록은 [작업 API](../frontend/src/features/tasks/tasksApi.ts)와 [명령 폼 훅](../frontend/src/features/tasks/useTaskCommandForm.ts)으로 요청·중복 전송 방지·PM/직접 라우팅 상태를 분리합니다. 작업 목록(`limit=20`)과 상단 요약 카운트(`limit=100`)는 같은 목록 endpoint 계약을 공유하며, [워크스페이스 화면](../frontend/src/app/WorkspaceView.tsx)은 [작업 기능 진입점](../frontend/src/features/tasks/index.ts)으로 조합합니다.
+- 작업 상세 모달([TaskDetailDialog.tsx](../frontend/src/features/tasks/TaskDetailDialog.tsx))은 일반 작업·PM 계획·정기 리서치·PR 리뷰 공통의 [작업 상세 뷰](../frontend/src/features/tasks/TaskDetailView.tsx)·[상세 훅](../frontend/src/features/tasks/useTaskDetail.ts)·[헤더](../frontend/src/features/tasks/TaskDetailHeader.tsx)·[우선순위 카드](../frontend/src/features/tasks/TaskPriorityCard.tsx)·[상세 검증](../frontend/src/features/tasks/taskDetailValidation.ts)을 `features/tasks/`에서 소유하고, 권한·변경안 결정 및 PR 리뷰 게시 카드([ReviewPublicationCard.tsx](../frontend/src/features/reviews/ReviewPublicationCard.tsx))만 `features/reviews/`에서 연결합니다.
+- 앱 셸([App.tsx](../frontend/src/App.tsx))과 `frontend/src/app/`은 [공통 조합 타입](../frontend/src/app/appTypes.ts)을 기준으로 내비게이션·워크스페이스 상태를 공유하며, 각 기능([auth](../frontend/src/features/auth/index.ts)·[office](../frontend/src/features/office/index.ts)·[tasks](../frontend/src/features/tasks/index.ts)·[research](../frontend/src/features/research/index.ts)·[settings/model](../frontend/src/features/settings/model/index.ts))의 공개 진입점만 참조합니다. `shared/`와 `engine/`은 기능 모듈을 참조하지 않습니다.
 - PM 타임라인은 계획 조회 API의 하위 단계·선행 작업을 표시합니다. 선행 단계가 완료되면 후속 단계가 대기열에 들어가고, 실패가 전파되면 해당 후속 단계가 차단됩니다. [PM 계획 저장소](../backend/app/modules/orchestration/plan_repository.py)
 - 정기 리서치 화면은 예약과 회차 조회에서 전달 목표, 작업 상태, 시도 이력을 표시합니다. [예약 라우터](../backend/app/modules/scheduling/research_schedule_router.py)
 - **상세 시각 디자인·에셋 규격**: 컬러 토큰, 타이포그래피, 16px 기존 에셋 활용 및 보강 소품 규격은 다음 단계 문서(`docs/DESIGN_SYSTEM.md`)에서 정의합니다.

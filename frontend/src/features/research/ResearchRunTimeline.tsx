@@ -1,14 +1,8 @@
-import { useEffect, useState } from 'react'
-
-import { useApiList } from '../../shared/api/useApiList'
 import { AlertBanner, Badge, Button, EmptyState, getTaskStatusTone } from '../../shared/ui'
 import { statusLabels } from '../tasks/taskStatusLabels'
-import {
-    RESEARCH_SCHEDULES_PATH,
-    type ResearchRun,
-    type ResearchSchedule,
-} from './researchScheduleApi'
+import type { ResearchSchedule } from './researchScheduleApi'
 import { DELIVERY_STATUS_META, formatScheduleLocalTime } from './researchTimeFormat'
+import { useResearchRunTimeline } from './useResearchRunTimeline'
 import './ResearchRunTimeline.css'
 
 
@@ -30,15 +24,7 @@ export function ResearchRunTimeline({
     eventRevision,
     onOpenTask,
 }: ResearchRunTimelineProps) {
-    const [refreshCount, setRefreshCount] = useState(0)
-    const url = `${RESEARCH_SCHEDULES_PATH}/${encodeURIComponent(schedule.schedule_id)}/runs`
-    const state = useApiList<ResearchRun>(url, eventRevision + refreshCount)
-
-    useEffect(() => {
-        // 작업 이벤트가 없어도 열린 회차의 전달 목표 경과 상태 주기적 갱신
-        const timer = window.setInterval(() => setRefreshCount((count) => count + 1), 60_000)
-        return () => window.clearInterval(timer)
-    }, [])
+    const { state, refreshRuns } = useResearchRunTimeline(schedule.schedule_id, eventRevision)
 
     function localTime(value: string) {
         return formatScheduleLocalTime(value, schedule.utc_offset_minutes)
@@ -51,7 +37,7 @@ export function ResearchRunTimeline({
                 <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => setRefreshCount((count) => count + 1)}
+                    onClick={refreshRuns}
                     isLoading={state.status === 'loading'}
                 >
                     회차 새로고침

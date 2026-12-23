@@ -1,9 +1,9 @@
 import { useId, useState } from 'react'
 
-import { getErrorMessage, requestVoid } from '../../shared/api/apiClient'
-import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
-import { AlertBanner, Badge, Button, ConfirmDialog } from '../../shared/ui'
-import { MODEL_SETTINGS_PATH, type ProviderSettings } from './modelSettingsValidation'
+import { AlertBanner, Badge, Button, ConfirmDialog } from '../../../shared/ui'
+import type { ProviderSettings } from './modelSettingsValidation'
+import type { RunModelSettingsRequest } from './useModelSettingsRequest'
+import { useProviderKey } from './useProviderKey'
 import './ProviderKeyCard.css'
 
 
@@ -12,7 +12,7 @@ export interface ProviderKeyCardProps {
     catalogCount: number
     isLoadingCatalog: boolean
     disabled: boolean
-    onSaving: (saving: boolean) => void
+    runRequest: RunModelSettingsRequest
     onSaved: (configured: boolean) => void
     onLoadCatalog: () => void
 }
@@ -29,65 +29,15 @@ export function ProviderKeyCard({
     catalogCount,
     isLoadingCatalog,
     disabled,
-    onSaving,
+    runRequest,
     onSaved,
     onLoadCatalog,
 }: ProviderKeyCardProps) {
     const inputId = useId()
-    const [apiKey, setApiKey] = useState('')
-    const [pending, setPending] = useState<'PUT' | 'DELETE' | null>(null)
     const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
-    const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
-
-    async function changeKey(method: 'PUT' | 'DELETE') {
-        const key = apiKey.trim()
-        if (disabled || pending || (method === 'PUT' && !key)) return
-
-        setPending(method)
-        onSaving(true)
-        setFeedback(null)
-        setApiKey('')
-        try {
-            await requestVoid(`${MODEL_SETTINGS_PATH}/providers/${encodeURIComponent(provider.provider_id)}/key`, {
-                method,
-                action: method === 'PUT' ? 'provider-key-update' : 'provider-key-delete',
-                ...(method === 'PUT' ? { jsonBody: { api_key: key } } : {}),
-                fallbackMessage: 'API 키를 변경하지 못했습니다.',
-            })
-            setConfirmDeleteOpen(false)
-            logClientEvent(
-                method === 'PUT' ? 'provider_key_saved' : 'provider_key_deleted',
-                {
-                    area: 'settings',
-                    provider: provider.provider_id,
-                    status: method === 'PUT' ? 'saved' : 'deleted',
-                },
-            )
-            onSaved(method === 'PUT')
-            setFeedback({
-                error: false,
-                text: method === 'PUT'
-                    ? '키를 검증하고 저장했습니다. 새 요청부터 적용됩니다.'
-                    : 'API 키를 삭제했습니다.',
-            })
-        } catch (error) {
-            setConfirmDeleteOpen(false)
-            logClientEvent(
-                'provider_key_change_failed',
-                {
-                    area: 'settings',
-                    action: method === 'PUT' ? 'provider-key-update' : 'provider-key-delete',
-                    provider: provider.provider_id,
-                    errorCode: classifyClientError(error),
-                },
-                'warn',
-            )
-            setFeedback({ error: true, text: getErrorMessage(error, 'API 키 변경 실패') })
-        } finally {
-            setPending(null)
-            onSaving(false)
-        }
-    }
+    const { apiKey, setApiKey, pending, feedback, changeKey } = useProviderKey(
+        provider.provider_id, disabled, runRequest, onSaved, () => setConfirmDeleteOpen(false),
+    )
 
     return (
         <article

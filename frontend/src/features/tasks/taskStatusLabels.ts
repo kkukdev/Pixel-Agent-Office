@@ -1,6 +1,9 @@
 /* 작업 상태 분류 집합, 한글 라벨 매핑 및 상대 시각 포맷 유틸리티 */
 
-import type { TaskKind } from './taskSummary'
+import type { TaskKind, TaskSummary } from './taskSummary'
+
+
+export type TaskFilter = 'all' | 'active' | 'awaiting_decision' | 'completed' | 'failed'
 
 
 export const RUNNING_TASK_STATUSES: ReadonlySet<string> = new Set(['running', 'planning'])
@@ -85,4 +88,13 @@ export function formatTaskTimestamp(iso: string | null | undefined): string | nu
     if (diffSeconds >= 60 && diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)}분 전`
     if (diffSeconds >= 3600 && diffSeconds < 86400) return `${Math.floor(diffSeconds / 3600)}시간 전`
     return dateTimeFormatter.format(new Date(parsed))
+}
+
+
+/** 작업 항목이 현재 선택된 목록 상태 필터에 해당하는지 판별 */
+export function matchesTaskFilter(task: Pick<TaskSummary, 'status'>, filter: TaskFilter): boolean {
+    if (filter === 'all') return true
+    if (filter === 'active') return ACTIVE_TASK_STATUSES.has(task.status)
+    if (filter === 'awaiting_decision') return AWAITING_DECISION_STATUSES.has(task.status)
+    return task.status === filter
 }
