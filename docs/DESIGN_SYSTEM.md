@@ -129,18 +129,21 @@ Pixel Agent Office의 웹 UI 시각 언어(`Cozy 16-bit Dark Studio`)와 15석 �
   - 쇼룸 / 라운지 (`160..416, 362..436`, `floor_7.png`, `0x82949d`)
 - **렌더링 레이어 순서(아래 → 위)**:
   1. 공용 바닥(`floor`) 및 방별 바닥(`roomFloors`)
-  2. 카펫(`carpets`) 및 바닥 구역 표식
-  3. 벽면(`wallFaces`, `wallEdges`) 및 벽 부착 소품(창문, 시계, 액자, 화이트보드, 걸이 화분)
-  4. 가구·좌석·착석 캐릭터(`furniture`, 좌석별 의자·캐릭터·책상·PC 깊이 순서 유지)
-  5. 이동 중인 캐릭터(`movingCharacters`) 및 펫(`pets`)
-  6. 오버레이 레이어(선택 좌석 픽셀 하이라이트 링, 역할별 상태 배지·말풍선, 호버 툴팁)
+  2. 카펫과 문지방(`carpets`)
+  3. 벽 그림자(`wallShadows`)
+  4. 업무 가구·좌석·착석 캐릭터(`furniture`)와 바닥 소품·펫(`floorProps`)
+  5. 벽면(`wallFaces`, `wallEdges`) 및 벽 부착 소품(`wallDecor`)
+  6. 이동 중인 캐릭터(`movingCharacters`)
+  7. 좌석 상태 말풍선과 선택·호버 프레임
 
 - **좌석 상태 표시**: [좌석 시각 처리](../frontend/src/engine/world/officeSeatVisuals.ts)는 실행 중인 좌석에 모니터 프레임 또는 후면 화면 빛과 실행 말풍선을 표시합니다. 대기·승인 대기에는 같은 말풍선 아이콘을 사용하며, 승인 대기에만 상하 움직임을 적용합니다. 실패는 실패 아이콘, 유휴 좌석은 아이콘을 숨깁니다.
 - **오피스 감소 모션**: 감소 모션에서는 자동 착석 애니메이션과 승인 대기 말풍선의 움직임을 멈춥니다. 사용자가 시작한 대표실 왕복 시연은 기존 경로와 속도로 실행됩니다.
 
+- **배치와 충돌 정의**: [업무 좌석·회의 테이블 배치](../frontend/src/engine/world/officeFurniturePlacements.ts)와 [러그·방 소품 배치](../frontend/src/engine/world/officeDecorPlacements.ts)는 Pixi 객체 생성 전에 좌표·레이어·충돌 범위를 정의합니다. 문지방은 충돌을 등록하지 않으며, PM 좌석은 캐릭터가 현재 위치에서 이동을 시작할 수 있도록 책상 충돌 목록에서 제외합니다. [방 바닥·벽 생성](../frontend/src/engine/world/createOfficeStructure.ts)과 [장면 조립](../frontend/src/engine/world/createOfficeLayout.ts)은 기존 렌더링 및 충돌 여백 적용 순서를 유지합니다.
+
 ### 5.2. 보유 MIT/CC0 에셋 활용 목록 (`frontend/public/assets`)
 
-기존 `LICENSE`(Pixel Agents MIT / MetroCity CC0 1.0) 범위 안에서 아래 미사용 에셋을 전면 배치합니다.
+장면에 사용된 기존 PNG의 출처와 이용 조건은 [에셋 라이선스](../frontend/public/assets/LICENSE)에 기록되어 있습니다.
 
 | 카테고리 | 파일 및 실제 픽셀 크기 | 배치 대상 공간 |
 | --- | --- | --- |

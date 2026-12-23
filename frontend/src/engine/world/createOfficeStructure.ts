@@ -49,6 +49,20 @@ const VERTICAL_WALLS = [
     [416, 280, 436],
 ] as const
 
+// 방 구획의 바닥 사각형과 사용할 원본 타일·색상
+const ROOM_FLOOR_PLACEMENTS = [
+    // 대표실
+    { left: 16, top: 28, right: 160, bottom: 208, texture: 'floorTexture', tint: 0xb68564 },
+    // 프로젝트실
+    { left: 16, top: 208, right: 160, bottom: 436, texture: 'gridFloor', tint: 0x8caba8 },
+    // 회의실
+    { left: 416, top: 28, right: 560, bottom: 232, texture: 'plainFloor', tint: 0x6f97ad },
+    // 탕비실
+    { left: 416, top: 232, right: 560, bottom: 436, texture: 'gridFloor', tint: 0xc2b692 },
+    // 쇼룸 / 라운지
+    { left: 160, top: 362, right: 416, bottom: 436, texture: 'checkFloor', tint: 0x82949d },
+] as const
+
 export const WALL_CLEARANCE = 6
 
 
@@ -58,13 +72,8 @@ export const WALL_CLEARANCE = 6
  * @param textures 바닥 타일과 벽 아틀라스 텍스처 묶음
  * @returns 구조 레이어 컨테이너·충돌 사각형·리소스 해제 함수
  */
-export function buildOfficeStructure({
-    floorTexture,
-    wallAtlas,
-    plainFloor,
-    gridFloor,
-    checkFloor,
-}: OfficeStructureTextures): OfficeStructureLayout {
+export function buildOfficeStructure(textures: OfficeStructureTextures): OfficeStructureLayout {
+    const { floorTexture, wallAtlas } = textures
     // 중앙 공용 바닥 타일(544 x 408)
     const floor = new TilingSprite({
         texture: floorTexture,
@@ -75,22 +84,9 @@ export function buildOfficeStructure({
     floor.tint = 0xbc956f
 
     const roomFloors = new Container()
-    const rooms = [
-        // 대표실
-        { left: 16, top: 28, right: 160, bottom: 208, texture: floorTexture, tint: 0xb68564 },
-        // 프로젝트실
-        { left: 16, top: 208, right: 160, bottom: 436, texture: gridFloor, tint: 0x8caba8 },
-        // 회의실
-        { left: 416, top: 28, right: 560, bottom: 232, texture: plainFloor, tint: 0x6f97ad },
-        // 탕비실
-        { left: 416, top: 232, right: 560, bottom: 436, texture: gridFloor, tint: 0xc2b692 },
-        // 쇼룸 / 라운지
-        { left: 160, top: 362, right: 416, bottom: 436, texture: checkFloor, tint: 0x82949d },
-    ]
-
-    for (const { left, top, right, bottom, texture, tint } of rooms) {
+    for (const { left, top, right, bottom, texture, tint } of ROOM_FLOOR_PLACEMENTS) {
         const roomFloor = new TilingSprite({
-            texture,
+            texture: textures[texture],
             width: right - left,
             height: bottom - top,
         })
