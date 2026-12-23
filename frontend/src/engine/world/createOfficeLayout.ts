@@ -146,32 +146,43 @@ export async function createOfficeLayout(
         onSeatHover,
     })
 
-    office.once('destroyed', () => {
-        structure.dispose()
-        decor.dispose()
-        seatController.dispose()
-    })
-
     const endSeat = seatController.characters.get(OFFICE_UPPER_CENTER_SEAT_ID)
-    const playMovementDemo: OfficeControls['playMovementDemo'] = endSeat
+    const movementDemo = endSeat
         ? createMovementDemo({
-            seatEntry: endSeat,
+            character: endSeat.character,
+            occupantLayer: endSeat.seat.occupantLayer,
             movingCharacters,
             floorBounds: structure.floorBounds,
             blockedBounds,
             ticker,
-            isDemoMoving: seatController.isDemoMoving,
-            setDemoMoving: seatController.setDemoMoving,
-            getLastActivityTick: seatController.getLastActivityTick,
+            onMovingChange: seatController.setDemoMoving,
+            restoreSeatedActivity: () => seatController.restoreSeatedActivity(endSeat.seat.id),
         })
         : null
+
+    let seatAnimationsDisposed = false
+
+    /** 장면 제거 또는 Pixi Ticker 파괴 전에 이동·착석 콜백을 한 번만 해제 */
+    function disposeSeatAnimations() {
+        if (seatAnimationsDisposed) return
+        seatAnimationsDisposed = true
+        movementDemo?.dispose()
+        seatController.dispose()
+    }
+
+    office.once('destroyed', () => {
+        structure.dispose()
+        decor.dispose()
+        disposeSeatAnimations()
+    })
 
     return {
         office,
         seatOptions: seatController.applySeatAssignments(null),
         applySeatAssignments: seatController.applySeatAssignments,
-        playMovementDemo,
+        playMovementDemo: movementDemo?.play ?? null,
         setRoleStatuses: seatController.setRoleStatuses,
         setSelectedSeat: seatController.setSelectedSeat,
+        disposeSeatAnimations,
     }
 }

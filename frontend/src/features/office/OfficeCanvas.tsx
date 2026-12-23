@@ -60,6 +60,7 @@ export function OfficeCanvas({
         let disposed = false
         let initialized = false
         let viewport: ViewportHandle | undefined
+        let disposeSeatAnimations: (() => void) | undefined
 
         /** 뷰포트 입력 구독을 해제하고 현재 뷰포트 핸들 초기화 */
         function disposeViewport() {
@@ -93,6 +94,7 @@ export function OfficeCanvas({
                     playMovementDemo,
                     setRoleStatuses,
                     setSelectedSeat,
+                    disposeSeatAnimations: releaseSeatAnimations,
                 } = await createOfficeLayout(
                     app.ticker,
                     (seatId) => {
@@ -109,6 +111,7 @@ export function OfficeCanvas({
                     return
                 }
 
+                disposeSeatAnimations = releaseSeatAnimations
                 app.stage.addChild(office)
                 host?.appendChild(app.canvas)
 
@@ -153,6 +156,7 @@ export function OfficeCanvas({
                 disposeViewport()
 
                 if (initialized) {
+                    disposeSeatAnimations?.()
                     app.destroy({ removeView: true }, { children: true })
                     initialized = false
                 }
@@ -176,6 +180,8 @@ export function OfficeCanvas({
             disposed = true
             disposeViewport()
             if (initialized) {
+                // Application.destroy가 장면보다 Ticker를 먼저 파괴하므로 좌석 콜백 선해제
+                disposeSeatAnimations?.()
                 app.destroy({ removeView: true }, { children: true })
             }
         }

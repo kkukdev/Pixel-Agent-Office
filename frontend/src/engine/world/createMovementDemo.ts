@@ -1,8 +1,7 @@
 import type { Container, Rectangle, Ticker } from 'pixi.js'
 
-import { findOfficePath } from './officeNavigation'
-import type { OfficeSeatEntry } from './officeSeatController'
-import type { OfficeFacing } from './officeSeat'
+import type { createOfficeCharacter } from './createOfficeCharacter'
+import { planOfficeMovement } from './officeNavigation'
 
 
 // 16×32 스프라이트 좌상단 기준(발 위치 = x + 8, y + 30)
@@ -16,33 +15,40 @@ const WALK_SPEED_PX_PER_SEC = 76
 /**
  * 중앙 상단 PM 좌석 캐릭터의 대표실 왕복 A* 경로 이동 시연 콜백 생성
  *
- * @param options 대상 좌석 엔트리, 이동 레이어, 바닥/장애물 충돌 영역, Ticker 및 상태 동기화 콜백
- * @returns 이동 시연 실행 함수
+ * @param options 대상 캐릭터, 좌석·이동 레이어, 충돌 영역, Ticker 및 복귀 콜백
+ * @returns 이동 시연 실행과 장면 해제 시 진행 중인 이동 취소
  */
 export function createMovementDemo({
-    seatEntry,
+    character: { sprite: character, setPose },
+    occupantLayer,
     movingCharacters,
     floorBounds,
     blockedBounds,
     ticker,
-    isDemoMoving,
-    setDemoMoving,
-    getLastActivityTick,
+    onMovingChange,
+    restoreSeatedActivity,
 }: {
-    seatEntry: OfficeSeatEntry
+    character: ReturnType<typeof createOfficeCharacter>
+    occupantLayer: Container
     movingCharacters: Container
     floorBounds: Rectangle
     blockedBounds: readonly Rectangle[]
     ticker: Ticker
-    isDemoMoving: () => boolean
-    setDemoMoving: (moving: boolean) => void
-    getLastActivityTick: () => number
-}): () => void {
-    const { sprite: character, setPose, setActivity } = seatEntry.character
-    const { occupantLayer } = seatEntry.seat
+    onMovingChange: (moving: boolean) => void
+    restoreSeatedActivity: () => void
+}) {
+    let activeMovement: ((frame: Ticker) => void) | null = null
 
-    return () => {
-        if (isDemoMoving() || !character.visible) return
+    /** 이동 완료 또는 장면 해제 시 시연 프레임 콜백 해제 */
+    function stopMovement() {
+        if (!activeMovement) return
+        ticker.remove(activeMovement)
+        activeMovement = null
+    }
+
+    /** 현재 위치에 따라 대표실 또는 좌석까지의 이동 시작 */
+    function play() {
+        if (activeMovement || !character.visible) return
 
         const returningToSeat = character.parent === movingCharacters
         const seatPosition = movingCharacters.toLocal({ x: 0, y: 0 }, occupantLayer)
@@ -53,36 +59,9 @@ export function createMovementDemo({
             : [AISLE_TOP, OWNER_DOORWAY, OWNER_ROOM_TARGET]
 
         const start = returningToSeat ? character.position : seatPosition
-        const toFootPoint = ({ x, y }: { x: number; y: number }) => ({
-            x: x + 8,
-            y: y + 30,
-        })
-
-        const waypoints: { x: number; y: number; facing: OfficeFacing }[] = []
-        let from = toFootPoint(start)
-
-        for (const requestedPoint of requestedWaypoints) {
-            const goal = toFootPoint(requestedPoint)
-            const path = findOfficePath(from, goal, floorBounds, blockedBounds)
-
-            if (!path) return
-
-            for (const point of path) {
-                const dx = point.x - from.x
-                const dy = point.y - from.y
-
-                if (dx === 0 && dy === 0) continue
-
-                const facing: OfficeFacing = Math.abs(dx) > Math.abs(dy)
-                    ? (dx < 0 ? 'left' : 'right')
-                    : (dy < 0 ? 'up' : 'down')
-
-                waypoints.push({ x: point.x - 8, y: point.y - 30, facing })
-                from = point
-            }
-        }
-
-        if (waypoints.length === 0) return
+        const path = planOfficeMovement(start, requestedWaypoints, floorBounds, blockedBounds)
+        if (!path?.length) return
+        const waypoints = path
 
         if (!returningToSeat) {
             movingCharacters.reparentChild(character)
@@ -91,7 +70,8 @@ export function createMovementDemo({
         let waypointIndex = 0
         let walkElapsedMs = 0
 
-        const updateMovement = (frame: Ticker) => {
+        /** 이동 속도·걷기 프레임 적용 및 마지막 경유점에서 좌석 포즈 복원 */
+        function updateMovement(frame: Ticker) {
             const target = waypoints[waypointIndex]
             const dx = target.x - character.x
             const dy = target.y - character.y
@@ -111,16 +91,13 @@ export function createMovementDemo({
                     if (returningToSeat) {
                         occupantLayer.addChild(character)
                         character.position.set(0, 0)
-                        setActivity(
-                            seatEntry.activity,
-                            Math.max(0, getLastActivityTick()) + seatEntry.phaseOffset,
-                        )
+                        restoreSeatedActivity()
                     } else {
                         setPose(target.facing)
                     }
 
-                    ticker.remove(updateMovement)
-                    setDemoMoving(false)
+                    stopMovement()
+                    onMovingChange(false)
                 }
                 return
             }
@@ -129,7 +106,10 @@ export function createMovementDemo({
             character.y += dy / distance * step
         }
 
+        activeMovement = updateMovement
         ticker.add(updateMovement)
-        setDemoMoving(true)
+        onMovingChange(true)
     }
+
+    return { play, dispose: stopMovement }
 }

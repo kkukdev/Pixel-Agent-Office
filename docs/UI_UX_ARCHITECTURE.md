@@ -92,6 +92,9 @@ Pixel Agent Office의 웹 UI/UX 개편을 위한 정보 구조(IA), 화면 배�
 - **오피스 좌석 동기화**: [워크스페이스 훅](../frontend/src/app/useOfficeWorkspaceSync.ts)이 SSE 리비전과 작업 상태를 조합합니다. [좌석 조회 훅](../frontend/src/features/office/useOfficeSeatSettings.ts)은 관리자 연결과 장면 준비 후 조회를 시작하고, 리비전·장면 변경, 재시도 및 연결 해제 시 이전 요청을 중단합니다. 실패 시 마지막 좌석 배치를 유지하고 재시도를 제공합니다.
 - **Pixi 장면 연결**: [장면 연결 훅](../frontend/src/features/office/useOfficeSceneBridge.ts)은 좌석 ID별 배정·임대 외형, 역할별 시각 상태와 선택 좌석을 [Pixi 제어 계약](../frontend/src/engine/world/createOfficeLayout.ts)에 전달합니다. 장면 제어는 React와 HTTP에 의존하지 않습니다.
 
+- **좌석 상태와 이동**: [좌석 상태 계산](../frontend/src/engine/world/officeSeatState.ts)은 실제 임대를 우선 표시하고 역할의 보조 상태는 첫 미실행 좌석에 반영합니다. [좌석 렌더링](../frontend/src/engine/world/officeSeatVisuals.ts)은 계산된 상태를 캐릭터·모니터·말풍선에 적용합니다.
+- **이동 시연의 경로와 프레임**: [경로 계산](../frontend/src/engine/world/officeNavigation.ts)이 발 위치 기준의 A* 경유점과 시선을 제공하고, [이동 시연](../frontend/src/engine/world/createMovementDemo.ts)이 위치와 걷기 프레임을 갱신합니다. 이동 중 좌석 선택은 하이라이트를 갱신하며, 복귀하면 현재 좌석 상태의 착석 포즈를 적용합니다. 캔버스를 제거할 때 이동·착석 콜백을 Ticker 파괴 전에 해제합니다.
+
 ### 4.2. 수동 GitHub PR 리뷰 접수
 
 1. 작업 지시 패널에서 `[GitHub PR 리뷰]` 탭으로 전환합니다.
