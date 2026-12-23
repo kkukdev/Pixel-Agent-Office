@@ -2,8 +2,6 @@ import type { MobileNavTab } from './appTypes'
 import './MobileBottomNav.css'
 
 
-export type { MobileNavTab }
-
 interface MobileBottomNavProps {
     activeTab: MobileNavTab
     approvalCount: number

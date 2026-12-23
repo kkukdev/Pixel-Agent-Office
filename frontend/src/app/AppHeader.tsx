@@ -6,8 +6,6 @@ import type { AppSection } from './appTypes'
 import './AppHeader.css'
 
 
-export type { AppSection }
-
 interface AppHeaderProps {
     activeSection: AppSection
     onSelectSection: (section: AppSection) => void

@@ -11,8 +11,6 @@ import { OfficeStagePanel } from './OfficeStagePanel'
 import './WorkspaceView.css'
 
 
-export type { DeveloperWorkload, MobileView }
-
 interface WorkspaceViewProps {
     hidden: boolean
     isConnected: boolean

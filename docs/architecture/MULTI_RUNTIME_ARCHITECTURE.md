@@ -42,12 +42,12 @@ flowchart TD
 | 확인된 파일 | 변경 방향 |
 |---|---|
 | compose.yaml | 기존 4개 서비스 유지; runner 추가, 별도 network 및 workspace volume; preview는 후속 |
-| backend/app/tasks/unified_worker.py | 기존 레인 및 실행 위임 유지; provider_has_key 기반 시작 검사를 runtime readiness로 일반화 |
-| backend/app/tasks/command_runner.py | claim 및 outcome 저장 유지; execute_claimed_command_task에서 작업 종류에 따라 runtime dispatch; _generate_plan 및 일반 텍스트 생성 경로 보존 |
-| backend/app/tasks/model_execution.py | TaskModelRunner 호출 존재 확인; 구현 전문 확인 후 fallback, 모델 슬롯, runtime 실행의 접점 결정 |
-| backend/app/integrations/llm.py | ChatMessage, LLMProvider Protocol 유지; 파일 수정 실행을 텍스트 completion 계약에 억지로 넣지 않음 |
-| backend/app/integrations/llm_providers.py | complete_model_text, provider_has_key, require_provider_key 등 기존 API 전용 기능 유지; CLI 인증과 분리 |
-| backend/app/provider_settings.py | ModelReference, RoleModels, ProviderSettings 확장 또는 별도 runtime profile 참조; 기존 YAML 호환 |
+| backend/app/workers/unified_worker.py | 기존 레인 및 실행 위임 유지; provider_has_key 기반 시작 검사를 runtime readiness로 일반화 |
+| backend/app/modules/tasks/command_runner.py | claim 및 outcome 저장 유지; execute_claimed_command_task에서 작업 종류에 따라 runtime dispatch; _generate_plan 및 일반 텍스트 생성 경로 보존 |
+| backend/app/workers/model_execution.py | TaskModelRunner 호출 존재 확인; 구현 전문 확인 후 fallback, 모델 슬롯, runtime 실행의 접점 결정 |
+| backend/app/infrastructure/llm/llm.py | ChatMessage, LLMProvider Protocol 유지; 파일 수정 실행을 텍스트 completion 계약에 억지로 넣지 않음 |
+| backend/app/infrastructure/llm/llm_providers.py | complete_model_text, provider_has_key, require_provider_key 등 기존 API 전용 기능 유지; CLI 인증과 분리 |
+| backend/app/modules/providers/provider_settings.py | ModelReference, RoleModels, ProviderSettings 확장 또는 별도 runtime profile 참조; 기존 YAML 호환 |
 | backend/app/main.py | 기존 router 등록 패턴에 Workspace/Preview router 추가 |
 | config/agents.example.yaml | 15석과 max_parallel_runs 유지 |
 | frontend/src/features/ | 기존 설정/작업 화면에 runtime, diff, preview 기능 추가 (실제 컴포넌트명 Phase 0 확인) |
@@ -205,11 +205,11 @@ SQLite WAL, SQLAlchemy, Alembic을 유지한다. 대량 CLI/빌드 로그와 결
 
 - https://github.com/kkukdev/Pixel-Agent-Office
 - https://github.com/kkukdev/Pixel-Agent-Office/blob/main/compose.yaml
-- https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/tasks/unified_worker.py
-- https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/tasks/command_runner.py
-- https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/integrations/llm.py
-- https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/integrations/llm_providers.py
-- https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/provider_settings.py
+- [통합 워커](../../backend/app/workers/unified_worker.py)
+- [명령 실행기](../../backend/app/modules/tasks/command_runner.py)
+- [LLM 계약](../../backend/app/infrastructure/llm/llm.py)
+- [LLM 공급자](../../backend/app/infrastructure/llm/llm_providers.py)
+- [공급자 설정](../../backend/app/modules/providers/provider_settings.py)
 - https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/main.py
 - https://github.com/kkukdev/Pixel-Agent-Office/blob/main/config/agents.example.yaml
 - https://developers.openai.com/codex/noninteractive

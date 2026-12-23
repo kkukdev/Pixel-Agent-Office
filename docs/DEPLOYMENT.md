@@ -47,7 +47,7 @@ chmod 600 .env
 
 설치 환경에서 사용할 GitHub App을 등록하고 리뷰할 저장소에 설치합니다. PR을 읽고 리뷰를 생성하려면 `Contents`와 `Pull requests` 읽기 권한이 필요합니다. GitHub PR에 결과를 게시하려면 비공개 저장소와 `Pull requests` 쓰기 권한을 준비합니다. [GitHub App 등록 문서](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
 
-코드에서 설치 토큰과 저장소 접근은 [GitHub 클라이언트](../backend/app/infrastructure/github/github_client.py), PR 조회와 리뷰 게시는 같은 패키지의 [PR 조회 모듈](../backend/app/infrastructure/github/github_pull_requests.py)과 [리뷰 게시 모듈](../backend/app/infrastructure/github/github_review_publisher.py)이 담당합니다. 웹훅 수신은 [기존 라우터](../backend/app/integrations/github_webhook.py)의 `/api/webhooks/github`에서 처리합니다.
+코드에서 설치 토큰과 저장소 접근은 [GitHub 클라이언트](../backend/app/infrastructure/github/github_client.py), PR 조회와 리뷰 게시는 같은 패키지의 [PR 조회 모듈](../backend/app/infrastructure/github/github_pull_requests.py)과 [리뷰 게시 모듈](../backend/app/infrastructure/github/github_review_publisher.py)이 담당합니다. 웹훅 수신은 [리뷰 모듈의 웹훅 라우터](../backend/app/modules/reviews/github_webhook.py)가 `/api/webhooks/github`에서 처리합니다.
 
 - 서버 `.env`에 `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_AUTH_ADMIN_USER_ID`를 입력합니다. 관리자 식별자는 해당 GitHub 계정의 숫자 ID입니다.
 - GitHub App의 Redirect URI와 `.env`의 `GITHUB_AUTH_REDIRECT_URI`에 같은 운영 HTTPS 주소를 설정합니다. 예를 들어 운영 호스트가 `office.example.com`이면 주소는 `https://office.example.com/api/auth/github/callback`입니다.

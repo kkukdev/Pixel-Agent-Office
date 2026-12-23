@@ -91,38 +91,38 @@ backend/app/
 | integrations/llm.py, llm_providers.py, chat_completions.py, openai_api.py, gemini.py, nvidia.py, exaone.py | infrastructure/llm/ (공개 port는 소비 모듈 소유) |
 | integrations/provider_secrets.py | infrastructure/llm/ (LLM·검색이 공용으로 사용하는 키 파일 어댑터) |
 | integrations/github_app.py, github_pull_requests.py, github_review_publisher.py | infrastructure/github/ |
-| integrations/github_webhook.py | modules/reviews/ (기존 webhook 경로 유지) |
+| integrations/github_webhook.py | modules/reviews/ (HTTP `/api/webhooks/github` 유지) |
 | integrations/web_search.py | infrastructure/search/ |
 
-이동과 로직 추출을 별도 커밋으로 관리한다. 기존 `app.main:app`과 `python -m app.tasks.unified_worker --watch`, 명령·리뷰 개별 워커의 진입점을 유지한다. Alembic의 `target_metadata = None`과 head, 테스트 패치 경로를 대조한다. 내부 호환 모듈은 R5-01에서 호출자와 제거 승인을 확인한다.
+이동과 로직 추출을 별도 커밋으로 관리한다. 기존 `app.main:app`과 `python -m app.tasks.unified_worker --watch`, 명령·리뷰 개별 워커의 진입점을 유지한다. Alembic의 `target_metadata = None`과 head, 테스트 패치 경로를 대조한다. 내부 호환 모듈의 제거 및 유지 근거는 [ADR 0001의 호환 기간](../adr/0001-module-boundaries-and-compatibility.md#이전-순서와-호환-기간)에 기록한다.
 
-R2-01 이후 DB 엔진, 루트 경로, 운영 로그의 구현은 `backend/app/core/`에 있다. 기존 `app.database`, `app.paths`, `app.operational_log`에서 가져와도 동일한 모듈을 참조한다. `backend/alembic.ini`와 `data/pixel-agent-office.sqlite`의 기준 위치는 기존과 같다.
+R2-01 이후 DB 엔진, 루트 경로, 운영 로그의 구현은 `backend/app/core/`에 있다. `backend/alembic.ini`와 `data/pixel-agent-office.sqlite`의 기준 위치는 기존과 같다.
 
-R2-02에서 LLM 계약, 레지스트리, HTTP 전송, 4개 공급자 어댑터와 공용 키 저장소를 `backend/app/infrastructure/llm/`으로 옮겼다. 기존 `app.integrations`의 해당 모듈은 같은 구현을 가리키는 호환 경로로 남겨 모델 호출과 웹 검색이 동일한 키 저장소를 사용한다.
+R2-02에서 LLM 계약, 레지스트리, HTTP 전송, 4개 공급자 어댑터와 공용 키 저장소를 `backend/app/infrastructure/llm/`으로 옮겼다. 모델 호출과 웹 검색은 이 공용 키 저장소를 사용한다.
 
-R2-03에서 GitHub App 인증·PR 조회·리뷰 게시 구현을 `backend/app/infrastructure/github/`로 옮겼다. R2-04부터 PR 조회·게시와 프로젝트 조회는 [`github_client.py`](../../backend/app/infrastructure/github/github_client.py)의 App 인증·설치 토큰·HTTP 클라이언트를 사용한다. `github_app.py`에서 기존 인증 및 PR 심볼을 호환 제공한다. 웹훅 라우터와 `/api/webhooks/github`는 기존 경로를 사용한다.
+R2-03에서 GitHub App 인증·PR 조회·리뷰 게시 구현을 `backend/app/infrastructure/github/`로 옮겼다. R2-04부터 PR 조회·게시와 프로젝트 조회는 [`github_client.py`](../../backend/app/infrastructure/github/github_client.py)의 App 인증·설치 토큰·HTTP 클라이언트를 사용한다. `github_app.py`에서 기존 인증 및 PR 심볼을 호환 제공한다. 웹훅 수신은 [리뷰 모듈의 라우터](../../backend/app/modules/reviews/github_webhook.py)가 `/api/webhooks/github`에서 처리한다.
 
-R2-05에서 웹 검색 구현을 [`infrastructure/search/web_search.py`](../../backend/app/infrastructure/search/web_search.py)로 옮겼다. 검색 설정 라우터와 작업 검색 파이프라인은 새 경로를 사용한다. 기존 `app.integrations.web_search`도 같은 모듈을 참조한다.
+R2-05에서 웹 검색 구현을 [`infrastructure/search/web_search.py`](../../backend/app/infrastructure/search/web_search.py)로 옮겼다. 검색 설정 라우터와 작업 검색 파이프라인은 새 경로를 사용한다.
 
-R2-06에서 Tavily·Brave의 HTTP 요청과 응답 변환을 [`providers.py`](../../backend/app/infrastructure/search/providers.py)로 분리했다. [`content.py`](../../backend/app/infrastructure/search/content.py)는 URL·텍스트 정제와 본문 절단을, [`formatting.py`](../../backend/app/infrastructure/search/formatting.py)는 프롬프트 참고 자료와 마크다운 출처 생성을, [`models.py`](../../backend/app/infrastructure/search/models.py)는 검색 결과·본문·오류 타입을 담당한다. `web_search.py`는 기존 호출 경로에서 설정 기본값, 공급자 폴백, URL별·전체 본문 예산 및 요청 추적을 적용한다.
+R2-06에서 Tavily·Brave의 HTTP 요청과 응답 변환을 [`providers.py`](../../backend/app/infrastructure/search/providers.py)로 분리했다. [`content.py`](../../backend/app/infrastructure/search/content.py)는 URL·텍스트 정제와 본문 절단을, [`formatting.py`](../../backend/app/infrastructure/search/formatting.py)는 프롬프트 참고 자료와 마크다운 출처 생성을, [`models.py`](../../backend/app/infrastructure/search/models.py)는 검색 결과·본문·오류 타입을 담당한다. `web_search.py`는 검색 실행 시 설정 기본값, 공급자 폴백, URL별·전체 본문 예산 및 요청 추적을 적용한다.
 
-R2-07에서 GitHub OAuth 라우터·관리자 세션과 Cloudflare Access 설정·검증 모듈을 [`modules/auth/`](../../backend/app/modules/auth/)로 옮겼다. FastAPI 라우터 조립과 세션 검증 호출자는 새 경로를 사용하고, `app.auth.*`는 같은 구현을 참조한다. `/api/auth/github/*`의 경로와 응답, 세션 쿠키 및 CSRF 검증 방식은 기존과 같다.
+R2-07에서 GitHub OAuth 라우터·관리자 세션과 Cloudflare Access 설정·검증 모듈을 [`modules/auth/`](../../backend/app/modules/auth/)로 옮겼다. FastAPI 라우터 조립과 세션 검증 호출자는 새 경로를 사용한다. `/api/auth/github/*`의 경로와 응답, 세션 쿠키 및 CSRF 검증 방식은 기존과 같다.
 
-R2-22에서 프로젝트·PR 조회와 수동 리뷰 접수 라우터 및 허용 저장소 설정 로더를 [`modules/projects/`](../../backend/app/modules/projects/)로 옮겼다. FastAPI 조립, 작업 라우터, GitHub 연동과 리뷰 워커는 새 경로를 사용하며 `app.projects.*`도 같은 구현을 참조한다. `config/repos.yaml`의 위치와 형식, GitHub App 설치 범위 검사 및 `/api/projects` 하위 API 계약은 기존과 같다.
+R2-22에서 프로젝트·PR 조회와 수동 리뷰 접수 라우터 및 허용 저장소 설정 로더를 [`modules/projects/`](../../backend/app/modules/projects/)로 옮겼다. FastAPI 조립, 작업 라우터, GitHub 연동과 리뷰 워커는 새 경로를 사용한다. `config/repos.yaml`의 위치와 형식, GitHub App 설치 범위 검사 및 `/api/projects` 하위 API 계약은 기존과 같다.
 
-R2-08에서 역할·좌석 설정을 [`modules/agents/`](../../backend/app/modules/agents/)로, 헬스체크·좌석 상태·작업 SSE를 [`modules/office/`](../../backend/app/modules/office/)로, 작업 큐·실행 임대 상태를 [`modules/operations/`](../../backend/app/modules/operations/)로 옮겼다. 이전 `app.agent_settings`, `app.office_router`, `app.operations_router` 경로에서도 각 구현을 참조한다. `config/agents.yaml`, 15개 좌석 ID, 기존 HTTP·SSE 계약을 유지한다.
+R2-08에서 역할·좌석 설정을 [`modules/agents/`](../../backend/app/modules/agents/)로, 헬스체크·좌석 상태·작업 SSE를 [`modules/office/`](../../backend/app/modules/office/)로, 작업 큐·실행 임대 상태를 [`modules/operations/`](../../backend/app/modules/operations/)로 옮겼다. `config/agents.yaml`, 15개 좌석 ID, 기존 HTTP·SSE 계약을 유지한다.
 
-R2-09에서 공급자·모델 설정과 라우터를 [`modules/providers/`](../../backend/app/modules/providers/)로, 웹 검색 정책 설정과 라우터를 [`modules/research/`](../../backend/app/modules/research/)로 옮겼다. 기존 네 개의 `app.provider_settings*`, `app.search_settings*` 모듈은 같은 구현을 참조한다. `/api/model-settings`와 `/api/search-settings`의 계약, YAML 기본값·저장 위치, 공용 키 저장소를 유지한다. 역할별 실행 한도는 에이전트 설정에서, 전역·모델별 한도는 스케줄러 설정에서 계속 관리한다.
+R2-09에서 공급자·모델 설정과 라우터를 [`modules/providers/`](../../backend/app/modules/providers/)로, 웹 검색 정책 설정과 라우터를 [`modules/research/`](../../backend/app/modules/research/)로 옮겼다. `/api/model-settings`와 `/api/search-settings`의 계약, YAML 기본값·저장 위치, 공용 키 저장소를 유지한다. 역할별 실행 한도는 에이전트 설정에서, 전역·모델별 한도는 스케줄러 설정에서 계속 관리한다.
 
 R2-10에서 모델 설정 조회, 키 검증·저장, 모델 목록·응답 확인, 역할 모델·실행 한도 변경을 [`providers/service.py`](../../backend/app/modules/providers/service.py)로 분리했다. [`providers/schemas.py`](../../backend/app/modules/providers/schemas.py)는 요청·응답 모델을 정의한다. [`provider_settings_router.py`](../../backend/app/modules/providers/provider_settings_router.py)는 인증·CSRF, HTTP 상태 코드 변환, 운영 이벤트를 담당한다. 서비스는 기존 YAML 원자 저장 함수와 공용 키 저장소를 사용한다.
 
 R2-11에서 웹 검색 설정 조회, 키 검증·저장, 테스트 검색, 역할별 정책 저장을 [`research/service.py`](../../backend/app/modules/research/service.py)로 분리했다. [`research/schemas.py`](../../backend/app/modules/research/schemas.py)는 요청·응답과 본문 추출·다회전 예산 검증을 담당한다. [`search_settings_router.py`](../../backend/app/modules/research/search_settings_router.py)는 인증·CSRF, HTTP 상태 코드 변환, 운영 이벤트를 처리한다. 기존 `config/search.yaml` 기본값과 원자 저장 방식을 유지한다.
 
-R2-12에서 작업 라우터·스키마와 작업 조회·저장·상태 이력·명령 저장소를 [`modules/tasks/`](../../backend/app/modules/tasks/)로 옮겼다. FastAPI 조립, 오피스 SSE, 프로젝트 리뷰 접수와 작업 워커는 새 경로를 사용하며 해당 `app.tasks.*` 경로도 같은 구현을 참조한다. `/api/tasks` 하위 API, 작업 요약·검색 trace, 상태 변경과 이력 삽입의 트랜잭션 및 `/api/events`의 커서 동작을 유지한다.
+R2-12에서 작업 라우터·스키마와 작업 조회·저장·상태 이력·명령 저장소를 [`modules/tasks/`](../../backend/app/modules/tasks/)로 옮겼다. FastAPI 조립, 오피스 SSE, 프로젝트 리뷰 접수와 작업 워커는 새 경로를 사용한다. `/api/tasks` 하위 API, 작업 요약·검색 trace, 상태 변경과 이력 삽입의 트랜잭션 및 `/api/events`의 커서 동작을 유지한다.
 
 R2-13에서 작업 목록·상세·PM 계획 조회, 명령 등록과 우선순위 변경을 [`tasks/service.py`](../../backend/app/modules/tasks/service.py)로 분리했다. 명령과 역할을 검증한 뒤 프로젝트를 지정한 요청에 한해 접근 가능한 저장소를 조회한다. [`tasks_router.py`](../../backend/app/modules/tasks/tasks_router.py)는 인증·CSRF와 HTTP 오류 매핑을 담당한다. 작업 목록과 오피스 SSE 스냅샷은 기존 작업 요약 변환을 공유한다.
 
-R2-14에서 A/B/C 도구 정책과 임시 권한 요청·결정, 요구사항 변경안 결정·후속 선택 저장소를 [`modules/permissions/`](../../backend/app/modules/permissions/)로 옮겼다. 작업 라우터와 워커는 새 경로를 사용하며 기존 `app.tasks` import도 같은 구현을 참조한다. 상태 전이와 이력 삽입의 트랜잭션, 중단 선택 시 임시 권한 만료, 기존 HTTP 계약을 유지한다.
+R2-14에서 A/B/C 도구 정책과 임시 권한 요청·결정, 요구사항 변경안 결정·후속 선택 저장소를 [`modules/permissions/`](../../backend/app/modules/permissions/)로 옮겼다. 작업 라우터와 워커는 새 경로를 사용한다. 상태 전이와 이력 삽입의 트랜잭션, 중단 선택 시 임시 권한 만료, 기존 HTTP 계약을 유지한다.
 
 R2-15에서 리뷰 실행·배치·저장, 게시 예약·결과, 웹훅 수신·전달 이력 구현을 [`modules/reviews/`](../../backend/app/modules/reviews/)로 옮겼다. 기존 리뷰 워커와 `/api/webhooks/github`를 유지한다. 웹훅 전달 ID와 PR HEAD·정책 버전의 중복 확인, 리뷰 등록은 기존 쓰기 트랜잭션을 공유한다.
 
@@ -132,11 +132,11 @@ R2-17에서 PM 계획 스키마와 하위 작업 부착·진행·집계를 [`mod
 
 R2-23에서 정기 리서치 예약 API·정의·회차·재시도 및 실행 한도 설정을 [`modules/scheduling/`](../../backend/app/modules/scheduling/)로 옮겼다. 기존 `/api/research-schedules` 경로, 현지 날짜와 유예 시간 계산, 재시도 지연 및 `config/scheduler.yaml`의 위치를 유지한다.
 
-R2-18에서 명령·리뷰가 공유하는 검색 실행을 [`modules/research/web_search_pipeline.py`](../../backend/app/modules/research/web_search_pipeline.py)로 옮겼다. 기존 검색 모드, 역할 기본값, 질의·본문 추출 예산, 출처와 작업 상세의 검색 이력 계약을 유지한다. 기존 `app.tasks.web_search_pipeline`도 같은 모듈을 참조한다.
+R2-18에서 명령·리뷰가 공유하는 검색 실행을 [`modules/research/web_search_pipeline.py`](../../backend/app/modules/research/web_search_pipeline.py)로 옮겼다. 기존 검색 모드, 역할 기본값, 질의·본문 추출 예산, 출처와 작업 상세의 검색 이력 계약을 유지한다.
 
 R2-19에서 검색 계획·충분성 평가 응답 파싱과 검색어 중복 제거를 [`search_queries.py`](../../backend/app/modules/research/search_queries.py)로 분리했다. 파이프라인은 정제된 검색어에 남은 예산을 적용하고 실행 결과에 중단 사유를 기록한다. [`search_trace.py`](../../backend/app/modules/research/search_trace.py)는 모드·상태 타입과 저장용 JSON을 정의한다. 작업 상세 스키마는 이력 타입을 직접 참조하며 명령·리뷰 실행기는 기존 저장 경계에서 이력을 직렬화한다.
 
-R2-20에서 역할 명령 실행을 [`modules/tasks/command_runner.py`](../../backend/app/modules/tasks/command_runner.py)로, 통합·개별 워커와 공용 루프·임대·모델 실행을 [`workers/`](../../backend/app/workers/)로 옮겼다. `app.tasks`의 이전 모듈은 같은 구현을 참조하며, 기존 워커 CLI 세 종류는 각 워커의 `main()`을 실행한다. Compose 워커 명령과 Alembic head `0020`을 유지한다.
+R2-20에서 역할 명령 실행을 [`modules/tasks/command_runner.py`](../../backend/app/modules/tasks/command_runner.py)로, 통합·개별 워커와 공용 루프·임대·모델 실행을 [`workers/`](../../backend/app/workers/)로 옮겼다. 기존 `app.tasks` 워커 CLI 세 종류는 각 워커의 `main()`을 실행한다. Compose 워커 명령과 Alembic head `0020`을 유지한다.
 
 R2-21에서 [통합 레인 분배](../../backend/app/workers/unified_dispatch.py)를 워커 CLI에서 분리했다. [공통 점유 트랜잭션](../../backend/app/workers/task_claim.py)은 명령·리뷰의 만료 임대 복구와 다음 작업의 점유 및 이력을 같은 연결에 묶는다. [명령 결과 저장](../../backend/app/modules/tasks/command_outcome.py)은 별도 쓰기 트랜잭션에서 동일한 임대 토큰을 검증하고 후속 PM 단계 또는 리서치 재시도 상태를 작업 이력과 함께 반영한다.
 
@@ -171,7 +171,7 @@ Feature 내부는 components/, hooks/, api/, types.ts, validation.ts, index.ts �
 | engine/world/officeSeatController.ts | 좌석 상태, 이동 계획, 렌더 명령 분리 |
 | engine/world/createFurnitureLayout.ts, officeDecorRooms.ts | 데이터 정의와 생성 함수 분리 필요성 검토 |
 
-R3-01에서 [모델 설정 화면·공급자 키 카드·역할별 모델 입력·검증·CSS](../../frontend/src/features/settings/model/)를 같은 기능 경로로 옮겼다. 앱 셸은 해당 기능의 공개 진입점을 사용하며, 기존 `features/settings/ModelSettings` 경로에서도 같은 화면을 가져올 수 있다. 실행 한도와 웹 검색 패널은 모델 설정의 하위 탭에 연결한다.
+R3-01에서 [모델 설정 화면·공급자 키 카드·역할별 모델 입력·검증·CSS](../../frontend/src/features/settings/model/)를 같은 기능 경로로 옮겼다. 앱 셸은 `features/settings/model`의 공개 진입점을 사용한다. 실행 한도와 웹 검색 패널은 모델 설정의 하위 탭에 연결한다.
 
 R3-02에서 [모델 설정 API](../../frontend/src/features/settings/model/modelSettingsApi.ts)와 공급자별 조회·키 변경·역할 폼 훅을 분리했다. 카탈로그는 공급자별 최신 응답만 반영하며, 폼을 떠났을 때 이전 응답 테스트를 취소한다. 저장 요청은 완료되면 원래 공급자나 역할의 설정에 반영한다.
 
@@ -235,7 +235,7 @@ PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize
 - 완료: 15석, 캐릭터 이동, SSE 상태 반영, 화면 전환 정상.
 
 ### R5 — 품질 정비
-- [ ] 임시 shim 및 미사용 코드 제거(호출자 확인 후)
+- [x] R5-01 호출처 확인 및 승인된 임시 호환 모듈·타입 재노출 제거
 - [ ] 테스트 구조 및 공통 타입/오류 정책 정비
 - [ ] lint/typecheck/import 경계 CI 적용
 - 완료: 기준선 대비 회귀 없음, 신규 경계 위반 없음.

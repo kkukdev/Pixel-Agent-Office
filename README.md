@@ -162,12 +162,11 @@ pnpm run build
 Pixel-Agent-Office/
 ├── backend/
 │   ├── app/
-│   │   ├── auth/          # 이전 인증 경로 호환
 │   │   ├── core/          # SQLite 엔진·프로젝트 경로·JSON 운영 로그
 │   │   ├── infrastructure/github/  # GitHub App 인증·PR 조회·리뷰 게시
 │   │   ├── infrastructure/llm/  # NVIDIA·OpenAI·Gemini·EXAONE 어댑터와 공용 공급자 키 저장소
 │   │   ├── infrastructure/search/  # Tavily·Brave 검색, 결과 정제 및 폴백
-│   │   ├── integrations/  # GitHub 웹훅 수신 및 이전 연동 경로 제공
+│   │   ├── integrations/  # GitHub App 호환 import
 │   │   ├── modules/agents/    # 에이전트 역할·좌석 설정
 │   │   ├── modules/auth/  # GitHub OAuth PKCE·세션 및 Cloudflare Access 인증
 │   │   ├── modules/office/    # 헬스체크·좌석 상태 조회·작업 SSE
@@ -176,9 +175,9 @@ Pixel-Agent-Office/
 │   │   ├── modules/projects/  # 허용 저장소 설정과 프로젝트·PR 조회 및 리뷰 접수
 │   │   ├── modules/providers/ # 역할별 공급자·모델 설정 API
 │   │   ├── modules/research/  # 웹 검색 설정 API와 명령·리뷰 공용 검색 파이프라인
+│   │   ├── modules/reviews/  # 리뷰 실행·게시와 GitHub 웹훅 수신
 │   │   ├── modules/tasks/     # 작업 API·조회·저장, 상태 이력 및 역할 명령 실행
-│   │   ├── projects/      # 이전 프로젝트 경로 호환
-│   │   ├── tasks/         # 이전 작업 모듈 및 워커 CLI 호환
+│   │   ├── tasks/         # 통합·명령·리뷰 워커 CLI 호환
 │   │   ├── workers/       # 통합·개별 워커, 병렬 실행 루프, 임대 및 모델 폴백
 │   │   └── main.py        # FastAPI 진입점 및 수명주기 로거 초기화
 │   ├── migrations/        # Alembic SQLite 스키마 마이그레이션
