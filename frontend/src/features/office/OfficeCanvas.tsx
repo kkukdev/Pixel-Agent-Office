@@ -1,16 +1,11 @@
-import { Application } from 'pixi.js'
 import { useEffect, useRef, useState } from 'react'
 
-import { bindOfficeViewport, OFFICE_MIN_ZOOM } from './bindOfficeViewport'
+import { OFFICE_MIN_ZOOM } from './bindOfficeViewport'
+import { mountOfficeCanvas, type OfficeViewportHandle } from './mountOfficeCanvas'
 import { OfficeLegendPopover, OfficeSeatTooltip, OfficeViewportHud } from './OfficeCanvasHud'
-import { createOfficeLayout, OFFICE_MAP_SIZE } from '../../engine/world/createOfficeLayout'
 import type { OfficeControls } from '../../engine/world/createOfficeLayout'
 import type { OfficeSeatHover } from '../../engine/world/officeSeat'
-import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import './OfficeCanvas.css'
-
-
-type ViewportHandle = ReturnType<typeof bindOfficeViewport>
 
 
 /**
@@ -27,7 +22,7 @@ export function OfficeCanvas({
     onOfficeReady: (controls: OfficeControls) => void
 }) {
     const hostRef = useRef<HTMLDivElement>(null)
-    const viewportRef = useRef<ViewportHandle | null>(null)
+    const viewportRef = useRef<OfficeViewportHandle | null>(null)
     const onSeatSelectRef = useRef(onSeatSelect)
     const onOfficeReadyRef = useRef(onOfficeReady)
     const [loadFailed, setLoadFailed] = useState(false)
@@ -42,6 +37,7 @@ export function OfficeCanvas({
 
     useEffect(() => {
         if (!legendOpen) return
+        /** 범례가 열린 동안 Escape로 닫기 처리 */
         function onKeyDown(event: KeyboardEvent) {
             if (event.key === 'Escape') {
                 setLegendOpen(false)
@@ -55,127 +51,20 @@ export function OfficeCanvas({
         const host = hostRef.current
         if (!host) return
 
-        const app = new Application()
-
-        let disposed = false
-        let initialized = false
-        let viewport: ViewportHandle | undefined
-
-        function disposeViewport() {
-            viewport?.destroy()
-            viewport = undefined
-            viewportRef.current = null
-        }
-
-        async function mountCanvas() {
-            const startedAt = performance.now()
-            try {
-                await app.init({
-                    ...OFFICE_MAP_SIZE,
-                    backgroundColor: 0x121a22,
-                    // 필요할 때만 렌더링하고 실행 중 애니메이션이 있을 때만 ticker 활성화
-                    autoStart: false,
-                })
-
-                if (disposed) {
-                    app.destroy({ removeView: true }, { children: true })
-                    return
-                }
-
-                initialized = true
-
-                const {
-                    office,
-                    seatOptions,
-                    applySeatAssignments,
-                    playMovementDemo,
-                    setRoleStatuses,
-                    setSelectedSeat,
-                } = await createOfficeLayout(
-                    app.ticker,
-                    (seatId) => {
-                        if (!viewport?.didDrag()) onSeatSelectRef.current(seatId)
-                    },
-                    (hover) => {
-                        if (disposed) return
-                        app.render()
-                        setHoveredSeat(viewport?.didDrag() ? null : hover)
-                    },
-                )
-                if (disposed) {
-                    office.destroy({ children: true })
-                    return
-                }
-
-                app.stage.addChild(office)
-                host?.appendChild(app.canvas)
-
-                viewport = bindOfficeViewport(app, office, (nextScale) => {
-                    if (!disposed) setZoomScale(nextScale)
-                })
+        const dispose = mountOfficeCanvas(host, {
+            onSeatSelect: (seatId) => onSeatSelectRef.current(seatId),
+            onSeatHover: setHoveredSeat,
+            onScaleChange: setZoomScale,
+            onReady: (controls, viewport) => {
                 viewportRef.current = viewport
-
-                app.render()
-                logClientEvent('office_canvas_ready', {
-                    area: 'office',
-                    seatCount: seatOptions.length,
-                    status: 'ready',
-                    elapsedMs: Math.round(performance.now() - startedAt),
-                })
-                onOfficeReadyRef.current({
-                    seatOptions,
-                    applySeatAssignments: (assignments) => {
-                        if (disposed) return seatOptions
-
-                        const options = applySeatAssignments(assignments)
-                        app.render()
-                        return options
-                    },
-                    playMovementDemo: playMovementDemo && (() => {
-                        if (!disposed) playMovementDemo()
-                    }),
-                    setRoleStatuses: (statuses) => {
-                        if (disposed) return
-                        setRoleStatuses(statuses)
-                        app.render()
-                    },
-                    setSelectedSeat: (seatId) => {
-                        if (disposed) return
-                        setSelectedSeat(seatId)
-                        app.render()
-                    },
-                })
-            } catch (error) {
-                if (disposed) return
-
-                disposeViewport()
-
-                if (initialized) {
-                    app.destroy({ removeView: true }, { children: true })
-                    initialized = false
-                }
-
-                logClientEvent(
-                    'office_canvas_init_failed',
-                    {
-                        area: 'office',
-                        elapsedMs: Math.round(performance.now() - startedAt),
-                        errorCode: classifyClientError(error),
-                    },
-                    'error',
-                )
-                setLoadFailed(true)
-            }
-        }
-
-        void mountCanvas()
+                onOfficeReadyRef.current(controls)
+            },
+            onError: () => setLoadFailed(true),
+        })
 
         return () => {
-            disposed = true
-            disposeViewport()
-            if (initialized) {
-                app.destroy({ removeView: true }, { children: true })
-            }
+            viewportRef.current = null
+            dispose()
         }
     }, [])
 

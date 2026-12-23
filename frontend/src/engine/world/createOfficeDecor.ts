@@ -1,13 +1,7 @@
 import { Assets, Container, Rectangle, Sprite, Texture } from 'pixi.js'
 
 import {
-    placeCentralWorkAreaDecor,
-    placeExecutiveRoomDecor,
-    placeMeetingRoomDecor,
-    placeOfficeCarpetsAndThresholds,
-    placePantryDecor,
-    placeProjectRoomDecor,
-    placeShowroomDecor,
+    placeOfficeRoomDecor,
     type DecorPlacementContext,
     type DecorSpriteOptions,
     type OfficeDecorTextures,
@@ -150,6 +144,7 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
     const decorBounds: Rectangle[] = []
     const ownedTextures: Texture[] = []
 
+    /** 소품 스프라이트 생성과 해당 레이어·충돌 목록 등록 */
     function placeSprite(
         parent: Container,
         texture: Texture,
@@ -171,6 +166,7 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
         return sprite
     }
 
+    /** 펫 시트의 프레임을 만들고 장면 정리 대상 텍스처로 등록 */
     function createPetTexture(sheet: Texture, frameX: number, frameY: number) {
         const texture = new Texture({
             source: sheet.source,
@@ -188,13 +184,7 @@ export async function createOfficeDecor(): Promise<OfficeDecorLayout> {
         createPetTexture,
     }
 
-    placeOfficeCarpetsAndThresholds(placementContext, textures)
-    placeExecutiveRoomDecor(placementContext, textures)
-    placeProjectRoomDecor(placementContext, textures)
-    placeCentralWorkAreaDecor(placementContext, textures)
-    placeMeetingRoomDecor(placementContext, textures)
-    placePantryDecor(placementContext, textures)
-    placeShowroomDecor(placementContext, textures)
+    placeOfficeRoomDecor(placementContext, textures)
 
     return {
         carpets,

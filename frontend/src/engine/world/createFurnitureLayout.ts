@@ -1,6 +1,13 @@
 import { Assets, Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js'
 
-import { OFFICE_UPPER_CENTER_SEAT_ID, type OfficeSeat } from './officeSeat'
+import {
+    CENTRAL_WORKSTATIONS,
+    MEETING_TABLE_PLACEMENT,
+    PROJECT_WORKSTATIONS,
+    WORKSTATION_COLLISION_BOUNDS,
+    type WorkstationPlacement,
+} from './officeFurniturePlacements'
+import type { OfficeSeat } from './officeSeat'
 
 
 export interface OfficePcTextures {
@@ -24,18 +31,17 @@ function createMeetingTableArea(
     meetingChairSide: Texture,
 ) {
     const meetingArea = new Container()
-    meetingArea.position.set(464, 72)
+    const placement = MEETING_TABLE_PLACEMENT
+    meetingArea.position.set(placement.x, placement.y)
 
-    const halfTableWidth = 24
-    const segmentHeight = 56
-    const segmentPitch = 40
+    const { halfTableWidth, segmentHeight, segmentPitch } = placement
     const tableWidth = halfTableWidth * 2
 
     const headChair = new Sprite(meetingChairFront)
-    headChair.position.set((tableWidth - headChair.width) / 2, -6)
+    headChair.position.set((tableWidth - headChair.width) / 2, placement.headChairOffsetY)
     meetingArea.addChild(headChair)
 
-    for (let rowIndex = 0; rowIndex < 2; rowIndex++) {
+    for (let rowIndex = 0; rowIndex < placement.rowCount; rowIndex++) {
         const rowY = rowIndex * segmentPitch
 
         const leftDesk = new Sprite(deskSide)
@@ -51,15 +57,15 @@ function createMeetingTableArea(
 
         meetingArea.addChild(leftDesk, rightDesk)
 
-        for (const offsetY of [16, 36]) {
+        for (const offsetY of placement.sideChairOffsetsY) {
             const y = rowY + offsetY
 
             const leftChair = new Sprite(meetingChairSide)
-            leftChair.position.set(-14, y)
+            leftChair.position.set(-placement.sideChairOffsetX, y)
 
             const rightChair = new Sprite(meetingChairSide)
             rightChair.scale.x = -1
-            rightChair.position.set(tableWidth + 14, y)
+            rightChair.position.set(tableWidth + placement.sideChairOffsetX, y)
 
             meetingArea.addChild(leftChair, rightChair)
         }
@@ -67,7 +73,7 @@ function createMeetingTableArea(
 
     return {
         container: meetingArea,
-        bounds: new Rectangle(456, 76, tableWidth + 16, 94),
+        bounds: new Rectangle(...placement.collision),
     }
 }
 
@@ -130,23 +136,13 @@ export async function createFurnitureLayout() {
 
     const furniture = new Container()
     const seats: OfficeSeat[] = []
-    const deskBounds: Rectangle[] = []
+    const deskBounds = WORKSTATION_COLLISION_BOUNDS.map((bounds) => new Rectangle(...bounds))
 
-    // 단일 앞/뒤 방향 책상 + 모니터 + 의자 + 착석 레이어 생성
+    /** 배치 좌표에 책상·모니터·의자와 캐릭터 레이어를 기존 깊이 순서로 생성 */
     function createWorkstationSeat(
         parent: Container,
-        options: {
-            id: string
-            label: string
-            x: number
-            y: number
-            width: number
-            height: number
-            facing: 'down' | 'up'
-            addCollision?: boolean
-        },
+        { id, label, x, y, width, height, facing }: WorkstationPlacement,
     ) {
-        const { id, label, x, y, width, height, facing, addCollision = true } = options
         const centerX = x + width / 2
 
         const desk = new Sprite(deskFront)
@@ -191,144 +187,12 @@ export async function createFurnitureLayout() {
         } else {
             parent.addChild(chair, occupantLayer, desk, pc)
         }
-
-        if (addCollision) {
-            deskBounds.push(new Rectangle(x, y + 4, width, height - 6))
-        }
     }
 
-    // --------------------------------------------------------------------------
-    // 1. 중앙 업무 공간 (x: 160..416, y: 28..356) — 총 11석
-    // --------------------------------------------------------------------------
     const centralOffice = new Container()
-    const deskWidth = 54
-    const deskHeight = 34
-    const leftColX = 212
-    const rightColX = 310
-
-    // PM 단독석 (중앙 상단 가운데 — 의자 뒤 발 위치에서 자연스럽게 이탈할 수 있도록 충돌 제외)
-    createWorkstationSeat(centralOffice, {
-        id: OFFICE_UPPER_CENTER_SEAT_ID,
-        label: '중앙 위쪽 맨 위 가운데',
-        x: 261,
-        y: 44,
-        width: deskWidth,
-        height: deskHeight,
-        facing: 'down',
-        addCollision: false,
-    })
-
-    // 중앙 위쪽 4석 (Planner 2석 + Researcher 2석, 마주 보는 2행 클러스터)
-    for (const [side, x] of [
-        ['left', leftColX],
-        ['right', rightColX],
-    ] as const) {
-        const sideLabel = side === 'left' ? '왼쪽' : '오른쪽'
-
-        createWorkstationSeat(centralOffice, {
-            id: `office-upper-row-1-${side}`,
-            label: `중앙 위 1행 ${sideLabel}`,
-            x,
-            y: 100,
-            width: deskWidth,
-            height: deskHeight,
-            facing: 'down',
-            addCollision: false,
-        })
-
-        createWorkstationSeat(centralOffice, {
-            id: `office-upper-row-2-${side}`,
-            label: `중앙 위 2행 ${sideLabel}`,
-            x,
-            y: 116,
-            width: deskWidth,
-            height: deskHeight,
-            facing: 'up',
-            addCollision: false,
-        })
-
-        deskBounds.push(new Rectangle(x, 102, deskWidth, 46))
-    }
-
-    // 중앙 아래쪽 6석 (Developer 6석, 쇼룸 출입구 앞 통로 여유 확보)
-    for (const [side, x] of [
-        ['left', leftColX],
-        ['right', rightColX],
-    ] as const) {
-        const sideLabel = side === 'left' ? '왼쪽' : '오른쪽'
-
-        createWorkstationSeat(centralOffice, {
-            id: `office-lower-row-1-${side}`,
-            label: `중앙 아래 1행 ${sideLabel}`,
-            x,
-            y: 202,
-            width: deskWidth,
-            height: deskHeight,
-            facing: 'down',
-            addCollision: false,
-        })
-
-        createWorkstationSeat(centralOffice, {
-            id: `office-lower-row-2-${side}`,
-            label: `중앙 아래 2행 ${sideLabel}`,
-            x,
-            y: 218,
-            width: deskWidth,
-            height: deskHeight,
-            facing: 'up',
-            addCollision: false,
-        })
-
-        createWorkstationSeat(centralOffice, {
-            id: `office-lower-row-3-${side}`,
-            label: `중앙 아래 3행 ${sideLabel}`,
-            x,
-            y: 294,
-            width: deskWidth,
-            height: deskHeight,
-            facing: 'down',
-            addCollision: false,
-        })
-
-        deskBounds.push(new Rectangle(x, 204, deskWidth, 46))
-        deskBounds.push(new Rectangle(x, 296, deskWidth, deskHeight - 4))
-    }
-
-    // --------------------------------------------------------------------------
-    // 2. 프로젝트실 (x: 16..160, y: 208..436) — QA 2석 + Editor 2석
-    // --------------------------------------------------------------------------
     const projectWorkstations = new Container()
-    const projectDeskWidth = 50
-    const projectDeskHeight = 32
-
-    for (const [column, x] of [34, 92].entries()) {
-        const columnKey = column === 0 ? 'left' : 'right'
-        const columnLabel = column === 0 ? '왼쪽' : '오른쪽'
-
-        createWorkstationSeat(projectWorkstations, {
-            id: `project-room-top-${columnKey}`,
-            label: `프로젝트실 ${columnLabel} 위`,
-            x,
-            y: 292,
-            width: projectDeskWidth,
-            height: projectDeskHeight,
-            facing: 'down',
-            addCollision: false,
-        })
-
-        createWorkstationSeat(projectWorkstations, {
-            id: `project-room-bottom-${columnKey}`,
-            label: `프로젝트실 ${columnLabel} 아래`,
-            x,
-            y: 308,
-            width: projectDeskWidth,
-            height: projectDeskHeight,
-            facing: 'up',
-            addCollision: false,
-        })
-
-        deskBounds.push(new Rectangle(x, 294, projectDeskWidth, 44))
-    }
+    for (const placement of CENTRAL_WORKSTATIONS) createWorkstationSeat(centralOffice, placement)
+    for (const placement of PROJECT_WORKSTATIONS) createWorkstationSeat(projectWorkstations, placement)
 
     // --------------------------------------------------------------------------
     // 3. 회의실 테이블 및 의자(x: 416..560, y: 28..232)

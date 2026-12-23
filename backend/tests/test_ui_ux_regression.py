@@ -26,11 +26,11 @@ from app.main import _extract_task_summary_fields, app  # noqa: E402
 class UiUxRegressionTests(unittest.TestCase):
     def test_fifteen_seat_ids_match_between_backend_and_frontend(self) -> None:
         """AT-09: 백엔드 허용 좌석 15개와 프런트엔드 PixiJS 좌석 ID가 1:1 일치해야 한다."""
-        furniture_source = (
-            FRONTEND_SRC / "engine" / "world" / "createFurnitureLayout.ts"
+        placement_source = (
+            FRONTEND_SRC / "engine" / "world" / "officeFurniturePlacements.ts"
         ).read_text(encoding="utf-8")
 
-        raw_ids = set(re.findall(r"id:\s*['\"`]([^'\"`]+)['\"`]", furniture_source))
+        raw_ids = set(re.findall(r"id:\s*['\"`]([^'\"`]+)['\"`]", placement_source))
         frontend_ids: set[str] = {"office-upper-top-center"}
         for raw_id in raw_ids:
             if "${side}" in raw_id:

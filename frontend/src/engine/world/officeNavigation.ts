@@ -1,5 +1,7 @@
 import type { PointData, Rectangle } from 'pixi.js'
 
+import type { OfficeFacing } from './officeSeat'
+
 
 /**
  * 시작점에서 각 경유점을 순서대로 잇는 직선 경로를 검사
@@ -177,4 +179,52 @@ export function findOfficePath(
     }
 
     return null
+}
+
+
+interface OfficeMovementWaypoint extends PointData {
+    facing: OfficeFacing
+}
+
+
+/**
+ * 16×32 캐릭터의 발 위치로 구간별 충돌 경로를 탐색한 후 스프라이트 좌표와 시선 방향 반환
+ *
+ * @param start 캐릭터 스프라이트 좌상단의 시작 좌표
+ * @param requestedWaypoints 순서대로 지나갈 스프라이트 좌상단 목표 좌표
+ * @param floorBounds 이동 가능 바닥 영역
+ * @param blockedBounds 벽·가구·소품의 충돌 영역
+ * @returns 이동 경유점 및 방향 목록 또는 도달할 수 없는 경우 null
+ */
+export function planOfficeMovement(
+    start: PointData,
+    requestedWaypoints: readonly PointData[],
+    floorBounds: Rectangle,
+    blockedBounds: readonly Rectangle[],
+): OfficeMovementWaypoint[] | null {
+    const footOffsetX = 8
+    const footOffsetY = 30
+    const waypoints: OfficeMovementWaypoint[] = []
+    let from = { x: start.x + footOffsetX, y: start.y + footOffsetY }
+
+    for (const point of requestedWaypoints) {
+        const path = findOfficePath(
+            from, { x: point.x + footOffsetX, y: point.y + footOffsetY }, floorBounds, blockedBounds,
+        )
+        if (!path) return null
+
+        for (const next of path) {
+            const dx = next.x - from.x
+            const dy = next.y - from.y
+            if (dx === 0 && dy === 0) continue
+
+            const facing: OfficeFacing = Math.abs(dx) > Math.abs(dy)
+                ? (dx < 0 ? 'left' : 'right')
+                : (dy < 0 ? 'up' : 'down')
+            waypoints.push({ x: next.x - footOffsetX, y: next.y - footOffsetY, facing })
+            from = next
+        }
+    }
+
+    return waypoints
 }
