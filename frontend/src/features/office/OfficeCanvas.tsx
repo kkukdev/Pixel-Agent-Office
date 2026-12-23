@@ -61,12 +61,14 @@ export function OfficeCanvas({
         let initialized = false
         let viewport: ViewportHandle | undefined
 
+        /** 뷰포트 입력 구독을 해제하고 현재 뷰포트 핸들 초기화 */
         function disposeViewport() {
             viewport?.destroy()
             viewport = undefined
             viewportRef.current = null
         }
 
+        /** Pixi 초기화와 장면 준비 후 실제 렌더링을 수행하는 제어 핸들 전달 */
         async function mountCanvas() {
             const startedAt = performance.now()
             try {

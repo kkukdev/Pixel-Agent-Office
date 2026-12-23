@@ -89,6 +89,9 @@ Pixel Agent Office의 웹 UI/UX 개편을 위한 정보 구조(IA), 화면 배�
 3. `[에이전트 명령]` 탭에서 지시문을 입력하고 권한 모드(`A 승인형` / `B 반자율형 기본` / `C 자율형`)를 선택해 제출합니다.
 4. 접수 직후 작업 목록이 갱신되고 해당 작업의 상세 모달이 열려 진행 상태를 바로 확인할 수 있습니다.
 
+- **오피스 좌석 동기화**: [워크스페이스 훅](../frontend/src/app/useOfficeWorkspaceSync.ts)이 SSE 리비전과 작업 상태를 조합합니다. [좌석 조회 훅](../frontend/src/features/office/useOfficeSeatSettings.ts)은 관리자 연결과 장면 준비 후 조회를 시작하고, 리비전·장면 변경, 재시도 및 연결 해제 시 이전 요청을 중단합니다. 실패 시 마지막 좌석 배치를 유지하고 재시도를 제공합니다.
+- **Pixi 장면 연결**: [장면 연결 훅](../frontend/src/features/office/useOfficeSceneBridge.ts)은 좌석 ID별 배정·임대 외형, 역할별 시각 상태와 선택 좌석을 [Pixi 제어 계약](../frontend/src/engine/world/createOfficeLayout.ts)에 전달합니다. 장면 제어는 React와 HTTP에 의존하지 않습니다.
+
 ### 4.2. 수동 GitHub PR 리뷰 접수
 
 1. 작업 지시 패널에서 `[GitHub PR 리뷰]` 탭으로 전환합니다.

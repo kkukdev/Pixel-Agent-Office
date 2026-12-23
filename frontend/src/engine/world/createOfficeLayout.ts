@@ -20,6 +20,7 @@ export { OFFICE_MAP_SIZE }
 
 export type DeveloperSeatStatus = 'unknown' | 'idle' | 'queued' | 'running'
 
+/** 장면 준비 후 좌석 배정·역할 표시·선택을 동기화하는 Pixi 제어 계약 */
 export interface OfficeControls {
     seatOptions: OfficeSeatOption[]
     applySeatAssignments: (assignments: OfficeSeatAssignments | null) => OfficeSeatOption[]

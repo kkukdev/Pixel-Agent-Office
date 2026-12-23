@@ -1,75 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import type { DeveloperSeatStatus, OfficeControls } from '../engine/world/createOfficeLayout'
-import type { OfficeSeatOption, OfficeSeatVisualStatus } from '../engine/world/officeSeat'
-import { loadOfficeSeatAssignments } from '../features/office'
+import type { DeveloperSeatStatus } from '../engine/world/createOfficeLayout'
+import type { OfficeSeatVisualStatus } from '../engine/world/officeSeat'
+import { useOfficeSceneBridge, useOfficeSeatSettings } from '../features/office'
 import { useTaskSummaryCounts } from '../features/tasks'
-import { getErrorMessage, requestJson } from '../shared/api/apiClient'
+import { requestJson } from '../shared/api/apiClient'
 import { useTaskEvents } from '../shared/api/useTaskEvents'
 import type { DeveloperWorkload } from './appTypes'
 
 
 /**
- * SSE 이벤트 구독, 좌석 설정 동기화, Developer 작업량 조회 및 오피스 캔버스 상태 반영 훅
+ * SSE 갱신과 작업량 조회를 좌석 설정 및 오피스 장면 연결에 조합하는 훅
  *
  * @param isGitHubConnected 관리자 GitHub 세션 연결 여부
  * @param taskListRevision 로컬 작업 등록 등으로 증가하는 추가 갱신 리비전
  * @returns 오피스 상태, 좌석 선택 상태, 작업 요약 및 재시도·초기화 핸들러
  */
 export function useOfficeWorkspaceSync(isGitHubConnected: boolean, taskListRevision: number) {
-    const [selectedSeatId, setSelectedSeatId] = useState<string | null>(null)
-    const [officeControls, setOfficeControls] = useState<OfficeControls | null>(null)
-    const [configuredSeats, setConfiguredSeats] = useState<OfficeSeatOption[] | null>(null)
-    const [seatSettingsError, setSeatSettingsError] = useState('')
-    const [seatSettingsRetry, setSeatSettingsRetry] = useState(0)
     const [developerWorkload, setDeveloperWorkload] = useState<DeveloperWorkload | null>(null)
 
     const { connectionStatus, eventRevision } = useTaskEvents(isGitHubConnected)
     const taskSummary = useTaskSummaryCounts(isGitHubConnected, eventRevision + taskListRevision)
-    const seatOptions = configuredSeats ?? officeControls?.seatOptions ?? []
-    const selectedSeat = seatOptions.find(({ id }) => id === selectedSeatId)
-
-    const resetWorkspaceOnDisconnect = useCallback(() => {
-        setConfiguredSeats(null)
-        setSeatSettingsError('')
-        setDeveloperWorkload(null)
-    }, [])
-
-    const retrySeatSettings = useCallback(() => {
-        setSeatSettingsError('')
-        setSeatSettingsRetry((retry) => retry + 1)
-    }, [])
-
-    useEffect(() => {
-        if (!officeControls) return
-
-        if (!isGitHubConnected) {
-            officeControls.applySeatAssignments(null)
-            return
-        }
-
-        const controls = officeControls
-        const controller = new AbortController()
-
-        async function loadSeatSettings() {
-            try {
-                const assignments = await loadOfficeSeatAssignments(controller.signal)
-                if (controller.signal.aborted) return
-
-                const options = controls.applySeatAssignments(assignments)
-                setConfiguredSeats(options)
-                setSelectedSeatId((current) => assignments.has(current ?? '') ? current : null)
-                setSeatSettingsError('')
-            } catch (error) {
-                if (controller.signal.aborted) return
-
-                setSeatSettingsError(getErrorMessage(error, '좌석 설정을 조회하지 못했습니다.'))
-            }
-        }
-
-        void loadSeatSettings()
-        return () => controller.abort()
-    }, [isGitHubConnected, officeControls, seatSettingsRetry, eventRevision])
 
     useEffect(() => {
         if (!isGitHubConnected || connectionStatus !== 'connected') {
@@ -78,6 +29,7 @@ export function useOfficeWorkspaceSync(isGitHubConnected: boolean, taskListRevis
 
         const controller = new AbortController()
 
+        /** 현재 SSE 리비전의 Developer 작업량 조회 및 형식 검증 */
         async function loadDeveloperStatus() {
             try {
                 const workload = await requestJson<DeveloperWorkload>('/api/office/developer-status', {
@@ -131,29 +83,23 @@ export function useOfficeWorkspaceSync(isGitHubConnected: boolean, taskListRevis
         return statuses
     }, [isGitHubConnected, connectionStatus, developerStatus, taskSummary])
 
-    useEffect(() => {
-        officeControls?.setRoleStatuses(roleStatuses)
-    }, [officeControls, roleStatuses])
+    const { onSeatAssignments, resetSeatOptions, ...scene } = useOfficeSceneBridge(isGitHubConnected, roleStatuses)
+    const { seatSettingsError, resetSeatSettings, retrySeatSettings } = useOfficeSeatSettings(
+        isGitHubConnected, eventRevision, onSeatAssignments,
+    )
 
-    useEffect(() => {
-        officeControls?.setSelectedSeat(selectedSeatId)
-    }, [officeControls, selectedSeatId])
-
-    const selectedSeatStatus: OfficeSeatVisualStatus = selectedSeat?.roleId
-        ? (roleStatuses.get(selectedSeat.roleId) ?? (selectedSeat.isRunning ? 'running' : 'idle'))
-        : 'idle'
+    /** 관리자 연결 해제 시 이전 세션의 좌석 조회와 화면 상태 초기화 */
+    const resetWorkspaceOnDisconnect = useCallback(() => {
+        resetSeatSettings()
+        resetSeatOptions()
+        setDeveloperWorkload(null)
+    }, [resetSeatSettings, resetSeatOptions])
 
     return {
         connectionStatus,
         eventRevision,
         taskSummary,
-        officeControls,
-        setOfficeControls,
-        seatOptions,
-        selectedSeatId,
-        setSelectedSeatId,
-        selectedSeat,
-        selectedSeatStatus,
+        ...scene,
         seatSettingsError,
         retrySeatSettings,
         developerStatus,

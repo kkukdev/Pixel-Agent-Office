@@ -1,4 +1,4 @@
-import { OFFICE_CHARACTER_COUNT, type OfficeSeatAssignment } from '../../engine/world/officeSeat'
+import { OFFICE_CHARACTER_COUNT, type OfficeSeatAssignment, type OfficeSeatAssignments } from '../../engine/world/officeSeat'
 import { requestJson } from '../../shared/api/apiClient'
 
 
@@ -16,7 +16,7 @@ function isValidAppearance(appearance: unknown): appearance is number {
  * @param signal 요청 취소용 AbortSignal
  * @returns 좌석 ID를 키로 하는 `OfficeSeatAssignment` 맵
  */
-export async function loadOfficeSeatAssignments(signal: AbortSignal) {
+export async function loadOfficeSeatAssignments(signal: AbortSignal): Promise<OfficeSeatAssignments> {
     const data = await requestJson<{ roles?: unknown; leased_seats?: unknown }>('/api/office/agents', {
         signal,
         fallbackMessage: '좌석 설정을 조회하지 못했습니다.',
