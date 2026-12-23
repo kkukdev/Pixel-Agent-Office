@@ -30,20 +30,88 @@ export interface OfficeControls {
 }
 
 
+/** 공유 에셋과 장면 전용 가구·소품을 준비하고 취소·실패 시 장면 자원만 해제 */
+async function loadOfficeResources(signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    const base = `${import.meta.env.BASE_URL}assets/`
+
+    // 병렬 로딩이 일부 실패해도 완료된 가구·소품을 모두 회수한 뒤 정리
+    const [sceneTextures, furniture, decor] = await Promise.allSettled([
+        Promise.all([
+            Assets.load<Texture>(`${base}floors/floor_6.png`),
+            Assets.load<Texture>(`${base}walls/wall_0.png`),
+            Assets.load<Texture>(`${base}floors/floor_0.png`),
+            Assets.load<Texture>(`${base}floors/floor_3.png`),
+            Assets.load<Texture>(`${base}floors/floor_7.png`),
+            Assets.load<Texture>(`${base}custom/status_running.png`),
+            Assets.load<Texture>(`${base}custom/status_approval.png`),
+            Assets.load<Texture>(`${base}custom/status_failed.png`),
+        ]),
+        createFurnitureLayout(),
+        createOfficeDecor(),
+    ])
+
+    /** 장면에 붙기 전 컨테이너와 전용 텍스처 해제. Assets 캐시는 다른 마운트와 공유 */
+    function disposeUnattachedFixtures() {
+        if (furniture.status === 'fulfilled') {
+            furniture.value.container.destroy({ children: true })
+        }
+        if (decor.status === 'fulfilled') {
+            const { carpets, floorProps, wallDecor, dispose } = decor.value
+            carpets.destroy({ children: true })
+            floorProps.destroy({ children: true })
+            wallDecor.destroy({ children: true })
+            dispose()
+        }
+    }
+
+    try {
+        signal?.throwIfAborted()
+        if (sceneTextures.status === 'rejected') throw sceneTextures.reason
+        if (furniture.status === 'rejected') throw furniture.reason
+        if (decor.status === 'rejected') throw decor.reason
+
+        const characterSheets = await Promise.all(
+            Array.from({ length: OFFICE_CHARACTER_COUNT }, (_, appearance) => loadOfficeCharacterSheet(appearance)),
+        )
+        signal?.throwIfAborted()
+        return {
+            sceneTextures: sceneTextures.value,
+            furnitureLayout: furniture.value,
+            decor: decor.value,
+            characterSheets,
+            disposeUnattachedFixtures,
+        }
+    } catch (error) {
+        disposeUnattachedFixtures()
+        throw error
+    }
+}
+
+
 /**
  * 바닥·벽·가구·소품을 조립하고 15석 좌석 제어기와 대표실 왕복 이동 시연을 연결한 오피스 장면 생성
  *
  * @param ticker PixiJS 애니메이션 Ticker
  * @param onSeatSelect 좌석 클릭 콜백
  * @param onSeatHover 좌석 호버 상태 콜백
+ * @param signal 장면 준비 취소 및 Ticker 파괴 전 장면 콜백 해제 신호
  * @returns 오피스 루트 컨테이너 및 제어 핸들
  */
 export async function createOfficeLayout(
     ticker: Ticker,
     onSeatSelect: (seatId: string) => void,
     onSeatHover?: (hover: OfficeSeatHover | null) => void,
+    signal?: AbortSignal,
 ) {
-    const base = `${import.meta.env.BASE_URL}assets/`
+    const { sceneTextures, furnitureLayout, decor, characterSheets, disposeUnattachedFixtures } =
+        await loadOfficeResources(signal)
+
+    // 에셋 로드 완료와 장면 조립 사이에 해제된 렌더러의 Ticker에 접근하지 않음
+    if (signal?.aborted) {
+        disposeUnattachedFixtures()
+        signal.throwIfAborted()
+    }
 
     const [
         floorTexture,
@@ -54,33 +122,9 @@ export async function createOfficeLayout(
         statusRunningTexture,
         statusApprovalTexture,
         statusFailedTexture,
-        furnitureLayout,
-        decor,
-    ] = await Promise.all([
-        Assets.load<Texture>(`${base}floors/floor_6.png`),
-        Assets.load<Texture>(`${base}walls/wall_0.png`),
-        Assets.load<Texture>(`${base}floors/floor_0.png`),
-        Assets.load<Texture>(`${base}floors/floor_3.png`),
-        Assets.load<Texture>(`${base}floors/floor_7.png`),
-        Assets.load<Texture>(`${base}custom/status_running.png`),
-        Assets.load<Texture>(`${base}custom/status_approval.png`),
-        Assets.load<Texture>(`${base}custom/status_failed.png`),
-        createFurnitureLayout(),
-        createOfficeDecor(),
-    ])
+    ] = sceneTextures
 
     const { container: furniture, seats, deskBounds, pcTextures } = furnitureLayout
-
-    const characterSheets = await Promise.all(
-        Array.from({ length: OFFICE_CHARACTER_COUNT }, (_, appearance) => loadOfficeCharacterSheet(appearance)),
-    ).catch((error) => {
-        furniture.destroy({ children: true })
-        decor.carpets.destroy({ children: true })
-        decor.floorProps.destroy({ children: true })
-        decor.wallDecor.destroy({ children: true })
-        decor.dispose()
-        throw error
-    })
 
     for (const texture of [
         floorTexture,
@@ -170,7 +214,10 @@ export async function createOfficeLayout(
         seatController.dispose()
     }
 
+    // 장면 생성 직후 해제되더라도 Application.destroy보다 먼저 콜백을 제거
+    signal?.addEventListener('abort', disposeSeatAnimations, { once: true })
     office.once('destroyed', () => {
+        signal?.removeEventListener('abort', disposeSeatAnimations)
         structure.dispose()
         decor.dispose()
         disposeSeatAnimations()
