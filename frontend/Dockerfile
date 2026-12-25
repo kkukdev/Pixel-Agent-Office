@@ -1,7 +1,7 @@
 FROM node:24-bookworm-slim AS build
 
 WORKDIR /app/frontend
-RUN npm install --global pnpm@12.18.0
+RUN npm install --global pnpm@12
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 

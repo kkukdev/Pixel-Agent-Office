@@ -33,10 +33,13 @@ from app.modules.auth.github_auth import GitHubSession, SESSION_COOKIE, require_
 from app.infrastructure.github.github_review_publisher import GitHubReviewPublicationError  # noqa: E402
 from app.infrastructure.llm.llm import LLMProviderError  # noqa: E402
 from app.main import app  # noqa: E402
+from app.modules.permissions import permission_repository  # noqa: E402
+from app.modules.providers import service as provider_service  # noqa: E402
 from app.modules.providers.provider_settings import ModelReference, RoleModels  # noqa: E402
 from app.modules.tasks import task_repository  # noqa: E402
 from app.modules.reviews import external_execution_repository  # noqa: E402
 from app.modules.reviews import publication_service, review_publication_repository  # noqa: E402
+from app.modules.reviews.review_task_repository import claim_review_task  # noqa: E402
 from app.modules.orchestration import plan_repository  # noqa: E402
 from app.modules.scheduling import research_retry_repository  # noqa: E402
 from app.modules.scheduling import research_schedule_repository  # noqa: E402
@@ -143,8 +146,8 @@ class OperationalLoggingUnitTests(unittest.TestCase):
 
         client = TestClient(app)
         with (
-            patch("app.modules.providers.service.validate_provider_key") as validate_key,
-            patch("app.modules.providers.service.save_provider_key") as save_key,
+            patch.object(provider_service, "validate_provider_key") as validate_key,
+            patch.object(provider_service, "save_provider_key") as save_key,
         ):
             response = client.put(
                 "/api/model-settings/providers/nvidia/key",
@@ -304,27 +307,22 @@ class OperationalLoggingUnitTests(unittest.TestCase):
 
 
 class OperationalLoggingDbFlowTests(unittest.TestCase):
-    """PM 계획 생성·완료 및 정기 리서치 예약·재시도 로그 이벤트 DB 통합 검증"""
+    """PM 계획·정기 리서치·권한 결정의 상태 변경과 로그 이벤트 DB 통합 검증"""
 
     def setUp(self) -> None:
         self._stack = ExitStack()
         self.addCleanup(self._stack.close)
         temp_dir = self._stack.enter_context(tempfile.TemporaryDirectory())
         db_path = pathlib.Path(temp_dir) / "logging_test.db"
-        self.engine = create_engine(f"sqlite:///{db_path.as_posix()}")
-
-        @event.listens_for(self.engine, "connect")
-        def _enable_foreign_keys(dbapi_connection, _connection_record) -> None:
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
-
+        self.engine = create_engine(f"sqlite:///{db_path.as_posix()}", connect_args={"autocommit": False})
+        event.listen(self.engine, "connect", database.enable_foreign_keys)
         self._stack.callback(self.engine.dispose)
 
         for module in (
             database,
             command_runner,
             external_execution_repository,
+            permission_repository,
             plan_repository,
             research_schedule_repository,
             research_scheduler,
@@ -332,8 +330,7 @@ class OperationalLoggingDbFlowTests(unittest.TestCase):
             task_leases,
             task_repository,
         ):
-            if hasattr(module, "engine"):
-                self._stack.enter_context(patch.object(module, "engine", self.engine))
+            self._stack.enter_context(patch.object(module, "engine", self.engine))
 
         alembic_config = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
         alembic_config.set_main_option("sqlalchemy.url", f"sqlite:///{db_path.as_posix()}")
@@ -354,6 +351,82 @@ class OperationalLoggingDbFlowTests(unittest.TestCase):
         operational_log.logger.setLevel(self._previous_level)
         operational_log.logger.disabled = self._previous_disabled
         operational_log.logger.propagate = self._previous_propagate
+
+    def test_permission_decision_rolls_back_when_history_write_fails(self) -> None:
+        """권한 승인 이력 쓰기에 실패하면 결정·권한·작업이 모두 롤백되고 재시도가 한 번만 반영되는지 확인"""
+        repo_id = 123
+        request_reason = "fixture-private-permission-reason"
+        access_token = "fixture-session-access-token"
+        task_id = task_repository.create_review_task(repo_id, 42, permission_mode="B")
+        with self.engine.begin() as connection:
+            claimed = claim_review_task(connection, task_id)
+        assert claimed is not None
+        request_id = permission_repository.request_review_permission(
+            task_id,
+            lease_token=claimed.lease_token,
+            tool_action="github.read_pull_request_diff",
+            resource_repo_id=repo_id,
+            reason=request_reason,
+        )
+        assert request_id is not None
+
+        # 권한·작업 상태를 쓴 뒤 마지막 이력 저장만 실패시켜 같은 트랜잭션의 원자성 확인
+        with self.engine.begin() as connection:
+            connection.execute(text("""
+                CREATE TRIGGER reject_permission_history BEFORE INSERT ON task_status_history
+                WHEN NEW.previous_status = 'waiting_approval' AND NEW.status = 'queued'
+                BEGIN
+                    SELECT RAISE(ABORT, 'fixture permission history failed');
+                END
+            """))
+
+        decision_state = text("""
+            SELECT tasks.status AS task_status, requests.status AS request_status, requests.decided_at,
+                (SELECT COUNT(*) FROM task_grants WHERE request_id = requests.request_id) AS grant_count
+            FROM permission_requests AS requests
+            JOIN tasks ON tasks.task_id = requests.task_id
+            WHERE requests.request_id = :request_id
+        """)
+        task_history = text("SELECT status FROM task_status_history WHERE task_id = :task_id ORDER BY rowid")
+        session = GitHubSession(
+            session_id="fixture-permission-session",
+            access_token=access_token,
+            login="admin",
+            expires_at=monotonic() + 3600,
+        )
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        path = f"/api/tasks/{task_id}/permission-requests/{request_id}"
+        headers = {"X-Office-Action": "task-permission-decision"}
+        decision = {"decision": "approved"}
+        with patch.dict(app.dependency_overrides, {require_github_session: lambda: session}):
+            with self.assertRaisesRegex(IntegrityError, "fixture permission history failed"):
+                client.patch(path, headers=headers, json=decision)
+
+            with self.engine.begin() as connection:
+                state = connection.execute(decision_state, {"request_id": request_id}).one()
+                history = connection.execute(task_history, {"task_id": task_id}).scalars().all()
+                connection.execute(text("DROP TRIGGER reject_permission_history"))
+            self.assertEqual(tuple(state), ("waiting_approval", "pending", None, 0))
+            self.assertEqual(history, ["queued", "running", "waiting_approval"])
+            self.assertNotIn("permission_request_decided", [record["event"] for record in self.handler.records])
+
+            self.assertEqual(client.patch(path, headers=headers, json=decision).status_code, 204)
+            self.assertEqual(client.patch(path, headers=headers, json=decision).status_code, 409)
+
+        with self.engine.connect() as connection:
+            state = connection.execute(decision_state, {"request_id": request_id}).one()
+            history = connection.execute(task_history, {"task_id": task_id}).scalars().all()
+        self.assertEqual((state.task_status, state.request_status, state.grant_count), ("queued", "approved", 1))
+        self.assertIsNotNone(state.decided_at)
+        self.assertEqual(history, ["queued", "running", "waiting_approval", "queued"])
+
+        events = [record for record in self.handler.records if record["event"] == "permission_request_decided"]
+        self.assertEqual([(record["task_id"], record["status"]) for record in events], [(task_id, "approved")])
+        raw_logs = "\n".join(self.handler.raw_messages)
+        self.assertNotIn(request_reason, raw_logs)
+        self.assertNotIn(access_token, raw_logs)
+        self.assertNotIn("fixture permission history failed", raw_logs)
 
     def test_pm_plan_generation_and_completion_emit_logs_without_instruction_text(self) -> None:
         """PM 하위 계획 생성·완료 로그 기록 및 사용자 명령 본문 비노출 검증"""

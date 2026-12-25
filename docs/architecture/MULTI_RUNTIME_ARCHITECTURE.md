@@ -1,22 +1,24 @@
 # Pixel Agent Office — Multi-Runtime Architecture v1.4
 
-작성일: 2026-12-21 · 상태: 공개 main 소스 일부 검토 기반 설계 개정안
+작성일 2026-12-21 · 상태 미구현 확장 계획 · 현행 경로 대조 기준 `4468eaa`
 
 ## 0. 선행 조건 — 리팩터링
 
-Refactoring Plan v1.1의 R0~R8 완료 및 사용자 승인이 필수다. 본 문서는 신규 기능 확장만 담당한다. 아래 기존 파일 경로는 리팩터링 전 근거이며 구현 시 R8에서 확정된 경로를 사용한다. 신규 모듈은 backend/app/modules/ 아래에 배치하고 worker 실행 제어는 backend/app/workers/에 둔다. R8의 실제 구조가 본 문서 예시보다 우선한다.
+[리팩터링 계획](../development/REFACTORING_PLAN.md)의 R0~R8 완료 및 사용자 승인 이후 확장을 시작한다. R6에서 재사용 후보를 실제 경로에 대조했으며, 구현은 R8에서 승인한 최종 경로와 계약을 기준으로 한다. 신규 업무 모듈은 `backend/app/modules/` 아래에 두고 워커 실행 제어는 `backend/app/workers/`에 둔다. 경계 결정과 호환 근거는 [ADR 0001](../adr/0001-module-boundaries-and-compatibility.md)에서 확인한다.
 
 ## 1. 적용 범위 및 검증 수준
 
-본 문서는 v1.1의 목표(Codex/Gemini, 협업, Workspace, Live Preview)를 유지하되 구현 경로를 현행 저장소에 맞게 교정한다. 저장소 변경이나 실행 테스트는 수행하지 않았다. main의 README, compose.yaml, agents.example.yaml, unified_worker.py 및 command_runner.py, llm.py, llm_providers.py, provider_settings.py, main.py의 주요 선언과 호출 지점을 확인했다. 단일 커밋으로 고정한 전수 감사는 아니므로 Phase 0에서 HEAD SHA를 기록하고 나머지 호출 경로 및 스키마를 확인한다. 아래 신규 경로와 계약은 제안이다.
+기존 설계의 Codex·Gemini 연동, 협업, Workspace, Live Preview 목표를 유지한다. R6-05에서 기존 파일 위치와 주요 선언·호출을 정적으로 대조했다. 신규 경로와 계약은 제안이며, 실행 가능성과 스키마 변경 범위는 R8 승인 이후 Phase 0에서 최종 HEAD를 기준으로 검증한다.
 
 ## 2. 현행 구조와 재사용 원칙
 
 - React 19 / TS / Vite 8 / PixiJS 8, FastAPI / Python 3.13 / SQLAlchemy / Alembic / SQLite WAL.
 - 15석: PM 1, Planner 2, Researcher 2, Developer 6, QA 2, Editor 2. 역할 단위 모델 설정을 우선 유지한다.
 - Compose 서비스: migrate(일회성), api, worker, web. api와 worker는 동일 backend 이미지, UID/GID 1000 기본값, data 공유; worker의 config/secrets는 읽기 전용. web만 기존 외부 tunnel 네트워크 연결.
-- UnifiedTaskClaimer는 review/command 레인을 라운드로빈으로 점유하며 watch_parallel_tasks에 위임한다. 기존 임대, 병렬 제한, 예약, 재시도, PM DAG, SSE, GitHub App, A/B/C 권한을 재사용한다.
+- [통합 워커](../../backend/app/workers/unified_worker.py)는 [레인 분배](../../backend/app/workers/unified_dispatch.py)의 `UnifiedTaskClaimer`와 [공용 실행 루프](../../backend/app/workers/worker_loop.py)의 `watch_parallel_tasks`를 사용한다. 리뷰·명령이 [공통 점유 트랜잭션](../../backend/app/workers/task_claim.py)을 공유하며, 기존 임대·병렬 제한·예약·재시도·PM DAG·SSE·GitHub App·A/B/C 권한을 재사용한다.
 - 신규 Redis, Celery, 별도 오케스트레이터, 별도 메시지 브로커, PostgreSQL, Traefik 도입은 초기 범위에서 제외한다.
+
+목표 구성에는 아래 그림의 Agent Runner, Workspace API, Preview Manager와 전용 게이트웨이가 포함된다.
 
 ```mermaid
 flowchart TD
@@ -39,19 +41,19 @@ flowchart TD
 
 ## 3. 실제 파일별 변경 계획
 
-| 확인된 파일 | 변경 방향 |
+| 현행 파일·경로 | 확장 계획 |
 |---|---|
-| compose.yaml | 기존 4개 서비스 유지; runner 추가, 별도 network 및 workspace volume; preview는 후속 |
-| backend/app/tasks/unified_worker.py | 기존 레인 및 실행 위임 유지; provider_has_key 기반 시작 검사를 runtime readiness로 일반화 |
-| backend/app/tasks/command_runner.py | claim 및 outcome 저장 유지; execute_claimed_command_task에서 작업 종류에 따라 runtime dispatch; _generate_plan 및 일반 텍스트 생성 경로 보존 |
-| backend/app/tasks/model_execution.py | TaskModelRunner 호출 존재 확인; 구현 전문 확인 후 fallback, 모델 슬롯, runtime 실행의 접점 결정 |
-| backend/app/integrations/llm.py | ChatMessage, LLMProvider Protocol 유지; 파일 수정 실행을 텍스트 completion 계약에 억지로 넣지 않음 |
-| backend/app/integrations/llm_providers.py | complete_model_text, provider_has_key, require_provider_key 등 기존 API 전용 기능 유지; CLI 인증과 분리 |
-| backend/app/provider_settings.py | ModelReference, RoleModels, ProviderSettings 확장 또는 별도 runtime profile 참조; 기존 YAML 호환 |
-| backend/app/main.py | 기존 router 등록 패턴에 Workspace/Preview router 추가 |
-| config/agents.example.yaml | 15석과 max_parallel_runs 유지 |
-| frontend/src/features/ | 기존 설정/작업 화면에 runtime, diff, preview 기능 추가 (실제 컴포넌트명 Phase 0 확인) |
-| infra/nginx/ | 기존 /api 프록시 유지; SSE 및 preview 별도 origin 검토 |
+| [Compose](../../compose.yaml) | 기존 4개 서비스를 유지하며 Runner 전용 네트워크와 Workspace 볼륨을 검토. Preview는 후속 단계 |
+| [통합 워커](../../backend/app/workers/unified_worker.py) | 기존 레인과 실행 위임 기반으로 `provider_has_key` 시작 검사를 Runtime 준비 상태까지 확장 |
+| [명령 실행기](../../backend/app/modules/tasks/command_runner.py) · [결과 저장](../../backend/app/modules/tasks/command_outcome.py) | `execute_claimed_command_task`의 작업 분배 접점 검토. 기존 PM 계획·텍스트 생성 및 임대 확인 후 결과 저장 유지 |
+| [모델 실행](../../backend/app/workers/model_execution.py) | `TaskModelRunner`의 폴백·모델 슬롯과 Runtime 실행을 연결할 위치를 Phase 0에서 결정 |
+| [LLM 계약](../../backend/app/infrastructure/llm/llm.py) | `ChatMessage`와 `LLMProvider` 텍스트 생성 계약 유지. 파일을 변경하는 실행은 별도 계약에서 담당 |
+| [API 공급자](../../backend/app/infrastructure/llm/llm_providers.py) | `complete_model_text`, `provider_has_key`, `require_provider_key` 등 API 전용 기능 유지. 신규 CLI 인증은 Runner 범위 |
+| [공급자 모델 설정](../../backend/app/modules/providers/provider_settings.py) | `ModelReference`, `RoleModels`, `ProviderSettings`와 기존 YAML을 대조해 Runtime 프로필 연결 방식 결정 |
+| [FastAPI 조립](../../backend/app/main.py) | 기존 라우터 조립 패턴에 Workspace·Preview 등록 |
+| [역할 설정 예제](../../config/agents.example.yaml) | 15석 배치 및 `max_parallel_runs` 유지 |
+| [모델 설정 UI](../../frontend/src/features/settings/model/) · [작업 UI](../../frontend/src/features/tasks/) | Runtime 설정·diff·Preview 연결에 사용할 컴포넌트를 Phase 0에서 확인 |
+| [Nginx 설정](../../infra/nginx/default.conf) | 기존 `/api` 및 SSE 프록시를 유지하고 Preview 전용 origin 검토 |
 
 ## 4. 신규 모듈 제안
 
@@ -205,11 +207,11 @@ SQLite WAL, SQLAlchemy, Alembic을 유지한다. 대량 CLI/빌드 로그와 결
 
 - https://github.com/kkukdev/Pixel-Agent-Office
 - https://github.com/kkukdev/Pixel-Agent-Office/blob/main/compose.yaml
-- https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/tasks/unified_worker.py
-- https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/tasks/command_runner.py
-- https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/integrations/llm.py
-- https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/integrations/llm_providers.py
-- https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/provider_settings.py
+- [통합 워커](../../backend/app/workers/unified_worker.py)
+- [명령 실행기](../../backend/app/modules/tasks/command_runner.py)
+- [LLM 계약](../../backend/app/infrastructure/llm/llm.py)
+- [LLM 공급자](../../backend/app/infrastructure/llm/llm_providers.py)
+- [공급자 설정](../../backend/app/modules/providers/provider_settings.py)
 - https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/main.py
 - https://github.com/kkukdev/Pixel-Agent-Office/blob/main/config/agents.example.yaml
 - https://developers.openai.com/codex/noninteractive
@@ -219,27 +221,29 @@ SQLite WAL, SQLAlchemy, Alembic을 유지한다. 대량 CLI/빌드 로그와 결
 
 ## 14. 리팩터링 이후 모듈 경계
 
-| 모듈 | 책임 |
-|---|---|
-| modules/runtimes/ | 실행 계약, profile, readiness, runner client |
-| modules/workspaces/ | 프로젝트 권한, snapshot, tree/file/diff |
-| modules/previews/ | 빌드 요청 및 실행 상태 |
-| modules/artifacts/ | 산출물 메타데이터 및 다운로드 |
-| modules/orchestration/ | 기존 DAG와 handoff |
-| modules/providers/ | API 모델 설정 및 runtime profile 참조 |
-| workers/ | 기존 claim/lease/dispatch 및 결과 반영 |
-| infrastructure/llm/ | 기존 API adapter |
-| agent-runner/ | 별도 서비스, CLI adapter 및 실행 격리 |
-| preview-manager/ | 별도 제한된 빌드/실행 controller |
-| frontend/src/features/workspace/, preview/, console/, artifacts/ | 신규 화면 및 기능 |
-| frontend/src/features/settings/runtime/ | Runtime 설정 |
+기존 경계는 R6에서 확인한 배치다. 확장 열은 R8 인수 이후 검토할 책임을 가리킨다.
+
+| 모듈 | 현행 책임 | 확장 계획 |
+| --- | --- | --- |
+| `backend/app/modules/runtimes/` | 미구현 | 실행 계약, profile, readiness, Runner 클라이언트 |
+| `backend/app/modules/workspaces/` | 미구현 | 프로젝트 권한, snapshot, tree/file/diff |
+| `backend/app/modules/previews/` | 미구현 | 빌드 요청 및 실행 상태 |
+| `backend/app/modules/artifacts/` | 미구현 | 산출물 메타데이터 및 다운로드 |
+| [PM 오케스트레이션](../../backend/app/modules/orchestration/) | DAG 계획 저장·진행·집계 | handoff |
+| [공급자 설정](../../backend/app/modules/providers/) | API 모델 설정 | Runtime 프로필 참조 검토 |
+| [워커](../../backend/app/workers/) | 점유·임대·레인 분배 및 실행 위임 | Runtime 준비 상태와 실행 분배 연결 |
+| [LLM 인프라](../../backend/app/infrastructure/llm/) | API 어댑터 | 기존 API 실행 경로 재사용 |
+| `agent-runner/` | 미구현 | 별도 서비스, CLI 어댑터 및 실행 격리 |
+| `preview-manager/` | 미구현 | 제한된 빌드·실행 컨트롤러 |
+| `frontend/src/features/` 하위 `workspace/`, `preview/`, `console/`, `artifacts/` | 미구현 | 신규 화면 및 기능 |
+| `frontend/src/features/settings/runtime/` | 미구현 | Runtime 설정 화면 |
 
 신규 기능은 기존 모듈 공개 service/contract를 사용한다. Runner와 Preview Manager는 DB를 직접 읽거나 쓰지 않는다. 기존 SQLite 작업 큐와 lease가 작업 상태의 권위 있는 원천이다. Phase 1은 읽기 전용 PoC만 허용하며 쓰기 및 빌드는 Phase 5 격리 검증을 통과한 뒤 허용한다. R8 이후에도 실제 코드와 문서가 다르면 구현 전에 변경안을 제출한다.
 
 
 ## 15. 문서 정합성 및 개발 권한
 
-선행 문서는 `../development/REFACTORING_PLAN.md` v1.1이며 R0~R8 및 D01~D08 완료가 필수다. R6에서 기존 문서를 실제 코드 기준으로 정비하고 R7에서 회귀·문서 정합성을 검증하며 R8에서 사용자 승인한다. 본 설계는 신규 기능의 목표이며 구현 완료로 표시하지 않는다.
+이전·실제 경로와 보존 근거는 [문서 이동 및 소유권 변경표](../development/REFACTORING_PLAN.md#101-문서-이동-및-소유권-변경표)에서 관리한다. [R6 검증 근거](../development/REFACTORING_PLAN.md#104-r6-검증-근거-및-인수-대기-항목)를 R7의 통합 회귀·문서 검증과 R8 사용자 인수에 연결한다. 확장 단계의 구현 상태는 Phase별 실제 결과로 갱신한다.
 
 각 Phase에서 기존 문서를 먼저 찾아 수정하고 실제 코드 경로, 설정, 명령, API, 운영 절차를 갱신한다. 파일명 및 링크는 선행 문서의 규칙을 따른다. 문서 삭제·대규모 통합은 사용자 승인 대상이다. Phase 10 인수 시 코드와 문서의 정합성, 현행/계획 구분, 링크, 사용자 설치 및 Git 권한 준수 여부를 추가 확인한다.
 

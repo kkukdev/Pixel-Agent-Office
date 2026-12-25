@@ -11,8 +11,6 @@ import {
 } from './ReviewDecisionCard'
 
 
-export type { RequirementChangeRequest }
-
 type ChangeDecision = 'approved' | 'denied'
 type ChangeAction = ChangeDecision | ChangeFollowUp
 

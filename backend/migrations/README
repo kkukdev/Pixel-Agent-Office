@@ -1,1 +1,6 @@
-Generic single-database configuration.
+SQLite 단일 DB의 Alembic 마이그레이션입니다. 설정은 ../alembic.ini,
+리비전 스크립트는 versions/에 있습니다. 기본 DB는 저장소 루트의
+data/pixel-agent-office.sqlite입니다.
+
+실행과 업데이트 절차는 ../../docs/operations/DEPLOYMENT_GUIDE.md 참고.
+백업과 시험 복원 절차는 ../../docs/operations/BACKUP_AND_RECOVERY.md 참고.

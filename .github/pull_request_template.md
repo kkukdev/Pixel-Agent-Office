@@ -16,10 +16,11 @@
 
 ## 검증 결과
 
-- [ ] `pnpm --dir frontend run lint`
-- [ ] `pnpm --dir frontend run build`
-- [ ] `uv run --directory backend python -m unittest discover -s tests -v`
+- [ ] CI `Backend checks` 통과 (unittest 및 Python import 경계)
+- [ ] CI `Frontend checks` 통과 (lint, 타입 검사·빌드, API 로그 테스트 및 프론트엔드 import 경계)
 - [ ] 브라우저 / 실사용 시나리오 확인
+
+<!-- 로컬 재현 명령과 수동 확인 범위는 docs/development/UI_UX_VERIFICATION.md의 현행 검증 방법을 참고해 주세요. CI 항목은 이 PR의 Checks 결과를 기준으로 표시하고, 수동 확인에는 실행 환경과 결과를 적어 주세요. 미실행 항목은 사유를 남겨 주세요. -->
 
 ---
 

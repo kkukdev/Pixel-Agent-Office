@@ -7,8 +7,6 @@ import type { PendingPermissionRequest } from '../tasks/taskDetailValidation'
 import { ReviewDecisionCard, type ReviewDecisionFeedback } from './ReviewDecisionCard'
 
 
-export type { PendingPermissionRequest, ReviewDecisionFeedback }
-
 type Decision = 'approved' | 'denied'
 
 
