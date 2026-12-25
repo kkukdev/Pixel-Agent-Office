@@ -99,3 +99,14 @@ R3 병합 기준과 R4-01 변경본을 모의 EventSource, Fetch 및 장면 제�
 ## 4. 권한 모듈 이전의 백엔드 회귀 검증
 
 AT-06의 권한 결정과 변경안 후속 선택은 기존 작업 API를 사용합니다. [권한 모듈](../backend/app/modules/permissions/) 이전은 A/B/C 판정, 승인·거절, 후속 선택 3종, 상태 이력과 SSE 순서를 합성 SQLite 및 ASGI 요청으로 비교하는 범위입니다.
+
+### R5-02 권한 결정 롤백과 API 오류 로그 검증
+
+- [백엔드 운영 로그 테스트](../backend/tests/test_operational_logging.py)는 임시 SQLite에서 권한 승인 중 마지막 상태 이력 저장 실패를 재현합니다. 권한 요청·작업 상태·임시 권한 발급이 함께 롤백되는지 확인합니다. 같은 요청을 재시도하면 HTTP 204가 반환되고 승인 이벤트가 한 번 기록됩니다. 중복 결정은 HTTP 409로 처리합니다.
+- [프론트엔드 API 오류 로그 테스트](../frontend/tests/apiClientLogging.test.mjs)는 모의 HTTP 503과 네트워크 오류에서 상태·오류 종류를 기록하면서 인증 헤더, 요청 본문, URL 쿼리·해시, 응답·예외 원문을 콘솔에서 제외하는지 확인합니다. 취소된 요청의 오류 로그도 검사합니다.
+
+백엔드는 기존 전체 unittest로 실행합니다. 프론트엔드는 설치된 Node.js와 Vite를 사용해 `frontend/`에서 다음 명령으로 실행합니다.
+
+```sh
+node --test tests/apiClientLogging.test.mjs
+```
