@@ -36,7 +36,7 @@
 
 Modular Monolith + 실용적 계층형 아키텍처. 외부 연동 및 실행 경계에만 port/adapter 적용. 모듈마다 빈 계층을 강제하지 않는다.
 
-아래 구조와 이동표는 목표다. 승인된 모듈 소유권, 이전 순서, 트랜잭션 및 호환 기준은 [ADR 0001](../adr/0001-module-boundaries-and-compatibility.md)에 기록한다.
+아래 트리는 초기 목표 구조다. 실제 이전 결과는 [이동 매핑](#31-이동-매핑)에 기록한다. 승인된 모듈 소유권, 이전 순서, 트랜잭션 및 호환 기준은 [ADR 0001](../adr/0001-module-boundaries-and-compatibility.md)에서 확인한다.
 
 ```text
 backend/app/
@@ -69,32 +69,27 @@ backend/app/
 
 ### 3.1 이동 매핑
 
-| 기존 경로 (app 기준) | 목표 위치/책임 |
-|---|---|
-| database.py, paths.py, operational_log.py | core/ |
-| auth/* | modules/auth/ (외부 GitHub 통신은 infrastructure/github/) |
-| agent_settings.py, office_router.py | modules/agents/, modules/office/ |
-| projects/* | modules/projects/ |
-| provider_settings*.py | modules/providers/ |
-| search_settings*.py | modules/research/ |
-| operations_router.py | modules/operations/ |
-| tasks/tasks_router.py, task_schemas.py, task_query_repository.py, task_repository.py, task_history.py | modules/tasks/ |
-| tasks/command_repository.py, command_runner.py | modules/tasks/ (실행 공통 제어는 workers/) |
-| tasks/plan_repository.py | modules/orchestration/ |
-| tasks/permission_repository.py, tool_permissions.py, change_request_repository.py | modules/permissions/ |
-| tasks/review_runner.py, review_*_repository.py, review_batches.py | modules/reviews/ |
-| tasks/web_search_pipeline.py | modules/research/ |
-| tasks/research_schedule*, research_scheduler.py, research_retry_repository.py, scheduler_settings.py | modules/scheduling/ (리서치 실행·검색은 research/) |
-| tasks/unified_worker.py, worker_loop.py, task_leases.py, command_worker.py, review_worker.py | workers/ |
-| tasks/model_execution.py | workers/ 실행 정책; 모델 선택 계약은 providers/ |
-| tasks/external_execution_repository.py, github_webhook_repository.py | modules/reviews/ |
-| integrations/llm.py, llm_providers.py, chat_completions.py, openai_api.py, gemini.py, nvidia.py, exaone.py | infrastructure/llm/ (공개 port는 소비 모듈 소유) |
-| integrations/provider_secrets.py | infrastructure/llm/ (LLM·검색이 공용으로 사용하는 키 파일 어댑터) |
-| integrations/github_app.py, github_pull_requests.py, github_review_publisher.py | infrastructure/github/ |
-| integrations/github_webhook.py | modules/reviews/ (HTTP `/api/webhooks/github` 유지) |
-| integrations/web_search.py | infrastructure/search/ |
+이전 경로는 R0 기준 `0d8602d`의 `backend/app/` 하위 경로다. 실제 위치는 R6-04 커밋 `4468eaa`에서 확인했다. 각 행의 작업 ID는 기존 [단계별 실행 계획](#6-단계별-실행-계획)과 연결된다.
 
-이동과 로직 추출을 별도 커밋으로 관리한다. 기존 `app.main:app`과 `python -m app.tasks.unified_worker --watch`, 명령·리뷰 개별 워커의 진입점을 유지한다. Alembic의 `target_metadata = None`과 head, 테스트 패치 경로를 대조한다. 내부 호환 모듈의 제거 및 유지 근거는 [ADR 0001의 호환 기간](../adr/0001-module-boundaries-and-compatibility.md#이전-순서와-호환-기간)에 기록한다.
+| 단계 | 이전 경로 | 실제 위치와 책임 |
+| --- | --- | --- |
+| R2-01 | `database.py`, `paths.py`, `operational_log.py` | [core/](../../backend/app/core/)의 DB 엔진·루트 경로·운영 로그 |
+| R2-02 | `integrations/`의 `llm.py`, `llm_providers.py`, `chat_completions.py`, `openai_api.py`, `gemini.py`, `nvidia.py`, `exaone.py`, `provider_secrets.py` | [infrastructure/llm/](../../backend/app/infrastructure/llm/)의 공급자 API 어댑터와 공용 키 저장소 |
+| R2-03~04 | `integrations/`의 `github_app.py`, `github_pull_requests.py`, `github_review_publisher.py` | [infrastructure/github/](../../backend/app/infrastructure/github/). App 인증·설치 토큰은 `github_client.py`가 소유하며 기존 App import는 R5 호환 범위에 포함 |
+| R2-05~06 | `integrations/web_search.py` | [infrastructure/search/](../../backend/app/infrastructure/search/)의 검색 실행 조합, 공급자 호출 및 응답 가공 |
+| R2-07 | `auth/`의 접근 설정·검증 및 GitHub OAuth | [modules/auth/](../../backend/app/modules/auth/). 외부 GitHub PR 연동은 GitHub 인프라 경계에 유지 |
+| R2-22 | `projects/`의 프로젝트 라우터·저장소 설정 | [modules/projects/](../../backend/app/modules/projects/)의 허용 저장소 및 수동 리뷰 접수 |
+| R2-08 | `agent_settings.py`, `office_router.py`, `operations_router.py` | [modules/agents/](../../backend/app/modules/agents/), [modules/office/](../../backend/app/modules/office/), [modules/operations/](../../backend/app/modules/operations/)가 각각 역할·좌석, 오피스·SSE, 큐·임대 조회 담당 |
+| R2-09~10 | `provider_settings.py`, `provider_settings_router.py` | [modules/providers/](../../backend/app/modules/providers/)의 공급자 설정·스키마·유스케이스 |
+| R2-09·11·18~19 | `search_settings.py`, `search_settings_router.py`, `tasks/web_search_pipeline.py` | [modules/research/](../../backend/app/modules/research/)의 웹 검색 정책, 공용 파이프라인과 검색 이력 |
+| R2-12~13·20~21 | `tasks/`의 `tasks_router.py`, `task_schemas.py`, `task_query_repository.py`, `task_repository.py`, `task_history.py`, `command_repository.py`, `command_runner.py` | [modules/tasks/](../../backend/app/modules/tasks/)의 HTTP·조회·등록·명령 실행·결과 저장. 실행 공통 제어는 `workers/` |
+| R2-14 | `tasks/`의 `permission_repository.py`, `tool_permissions.py`, `change_request_repository.py` | [modules/permissions/](../../backend/app/modules/permissions/)의 도구 권한 및 변경안 |
+| R2-15~16 | `tasks/`의 `review_runner.py`, `review_*_repository.py`, `review_batches.py`, `external_execution_repository.py`, `github_webhook_repository.py` 및 `integrations/github_webhook.py` | [modules/reviews/](../../backend/app/modules/reviews/)의 리뷰·게시 서비스 및 웹훅. `/api/webhooks/github` 유지 |
+| R2-17 | `tasks/plan_repository.py` | [modules/orchestration/](../../backend/app/modules/orchestration/)의 PM DAG 저장·진행·집계 |
+| R2-23 | `tasks/`의 `research_schedule*`, `research_scheduler.py`, `research_retry_repository.py`, `scheduler_settings.py` | [modules/scheduling/](../../backend/app/modules/scheduling/)의 예약·회차·재시도·실행 한도. 검색은 `modules/research/` |
+| R2-20~21 | `tasks/`의 `unified_worker.py`, `command_worker.py`, `review_worker.py`, `worker_loop.py`, `task_leases.py`, `model_execution.py` | [workers/](../../backend/app/workers/)의 실행 루프·분배·점유·임대·모델 실행. 모델 설정은 `modules/providers/`, 기존 CLI는 `app.tasks`에서 유지 |
+
+FastAPI 진입점 `app.main:app`과 [워커 CLI 세 종류](../../backend/app/tasks/), [GitHub App 호환 import](../../backend/app/integrations/github_app.py)는 유지했다. R5-01에서 임시 import 호환 모듈과 프론트엔드의 이전 모델 설정 경로·미사용 타입 재노출을 승인 범위에 따라 제거했다. 호출처 대조와 제거 기준은 [ADR 0001의 호환 기간](../adr/0001-module-boundaries-and-compatibility.md#이전-순서와-호환-기간)에 기록한다.
 
 R2-01 이후 DB 엔진, 루트 경로, 운영 로그의 구현은 `backend/app/core/`에 있다. `backend/alembic.ini`와 `data/pixel-agent-office.sqlite`의 기준 위치는 기존과 같다.
 
@@ -161,15 +156,19 @@ frontend/src/
 
 Feature 내부는 components/, hooks/, api/, types.ts, validation.ts, index.ts 중 필요한 것만 둔다. app/pages → features → entities/shared 방향. engine은 React와 HTTP를 알지 않으며 office feature의 bridge가 상태/이벤트를 전달한다. 다른 feature 내부 deep import 대신 공개 API 사용. shared에 도메인 로직을 밀어 넣지 않는다. 기존 CSS 토큰, 모바일 UX, 라우팅 방식은 유지한다.
 
-| 기존 파일 | 분리 방향 |
-|---|---|
-| WebSearchSettingsPanel.tsx | settings/web-search의 폼/카드, hook, API, validation |
-| SchedulerLimitsPanel.tsx | settings/scheduler의 입력 컴포넌트, hook |
-| ModelSettings.tsx, RoleModelForm.tsx, ModelSlotFields.tsx | settings/model의 화면 조합, 슬롯 UI, 상태/검증 |
-| shared/api/apiClient.ts | 공통 HTTP transport 유지, 도메인 endpoint는 해당 feature로 이동 |
-| app/useOfficeWorkspaceSync.ts | app 조합 유지 또는 office bridge로 책임 이전 |
-| engine/world/officeSeatController.ts | 좌석 상태, 이동 계획, 렌더 명령 분리 |
-| engine/world/createFurnitureLayout.ts, officeDecorRooms.ts | 데이터 정의와 생성 함수 분리 필요성 검토 |
+위 트리는 초기 목표다. 아래 표는 `frontend/src/` 기준의 이전 경로와 R3~R4 이후 실제 배치를 기록한다.
+
+| 단계 | 이전 경로·책임 | 실제 위치와 책임 |
+| --- | --- | --- |
+| R3-01~02 | `features/settings/`의 `ModelSettings.tsx`, `RoleModelForm.tsx`, `ModelSlotFields.tsx` | [features/settings/model/](../../frontend/src/features/settings/model/)의 화면·API·입력 상태·검증 |
+| R3-03 | `features/settings/SchedulerLimitsPanel.tsx` | [features/settings/scheduler/](../../frontend/src/features/settings/scheduler/)의 전역·모델·역할 실행 한도 |
+| R3-04 | `features/settings/WebSearchSettingsPanel.tsx` | [features/settings/web-search/](../../frontend/src/features/settings/web-search/)의 키·정책·예산 입력과 API |
+| R3-05~06·08 | `shared/api/apiClient.ts`, `app/WorkspaceView.tsx`, `features/reviews/ReviewTaskDetail.tsx` | [공용 HTTP 처리](../../frontend/src/shared/api/apiClient.ts) 유지. [작업 기능](../../frontend/src/features/tasks/)에 명령·목록·공통 상세를 두고 리뷰 동작은 [리뷰 기능](../../frontend/src/features/reviews/)에서 소유. 앱 조합 타입은 [appTypes.ts](../../frontend/src/app/appTypes.ts)에 분리 |
+| R3-07 | `features/research/ResearchSchedules.tsx`의 예약·회차 조합 | [features/research/](../../frontend/src/features/research/) 내부에서 예약 API, 폼·목록·회차 훅으로 분리 |
+| R4-01 | `app/useOfficeWorkspaceSync.ts`와 `features/office/OfficeCanvas.tsx`의 오피스 상태 전달 | [워크스페이스 조합](../../frontend/src/app/useOfficeWorkspaceSync.ts)은 유지. 좌석 조회와 [Pixi 장면 연결](../../frontend/src/features/office/useOfficeSceneBridge.ts)은 오피스 기능에서 담당 |
+| R4-02 | `engine/world/officeSeatController.ts`의 상태 계산·렌더링 | [좌석 상태](../../frontend/src/engine/world/officeSeatState.ts), [좌석 시각화](../../frontend/src/engine/world/officeSeatVisuals.ts), [이동 경로](../../frontend/src/engine/world/officeNavigation.ts) 분리 |
+| R4-03 | `engine/world/`의 `createFurnitureLayout.ts`, `officeDecorRooms.ts` | [가구 배치](../../frontend/src/engine/world/officeFurniturePlacements.ts), [소품 배치](../../frontend/src/engine/world/officeDecorPlacements.ts)와 생성 함수 분리 |
+| R4-04 | `features/office/OfficeCanvas.tsx`의 Pixi 초기화·해제, `bindOfficeViewport.ts`의 입력 수명주기 | [캔버스 마운트](../../frontend/src/features/office/mountOfficeCanvas.ts)와 [뷰포트 입력](../../frontend/src/features/office/bindOfficeViewport.ts)에서 자원 정리 |
 
 R3-01에서 [모델 설정 화면·공급자 키 카드·역할별 모델 입력·검증·CSS](../../frontend/src/features/settings/model/)를 같은 기능 경로로 옮겼다. 앱 셸은 `features/settings/model`의 공개 진입점을 사용한다. 실행 한도와 웹 검색 패널은 모델 설정의 하위 탭에 연결한다.
 
@@ -269,41 +268,41 @@ PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize
 
 ## 9. 문서 체계 및 출처
 
-권장 저장: docs/development/REFACTORING_PLAN.md, docs/architecture/MULTI_RUNTIME_ARCHITECTURE.md, docs/adr/ 및 루트 AGENTS.md. 기존 문서 규칙을 조사하고 충돌은 R1에서 사용자 승인으로 해결한다.
+현행 문서의 탐색은 [문서 색인](../README.md)에서 시작한다. 단계별 범위와 인수 기준은 이 문서에서 관리하며, 경계·호환 결정은 [ADR 0001](../adr/0001-module-boundaries-and-compatibility.md)에 기록한다. [멀티 런타임 아키텍처](../architecture/MULTI_RUNTIME_ARCHITECTURE.md)는 R8 사용자 승인 이후 적용할 확장 계획이다.
 
 - https://github.com/kkukdev/Pixel-Agent-Office/tree/main/backend/app
 - https://github.com/kkukdev/Pixel-Agent-Office/tree/main/frontend/src
 - https://github.com/kkukdev/Pixel-Agent-Office/blob/main/compose.yaml
 - https://github.com/kkukdev/Pixel-Agent-Office/blob/main/backend/app/tasks/unified_worker.py
 
-초안의 목표 구조를 바탕으로 R1에서 모듈 소유권과 호환 기준을 승인했다. [ADR 0001](../adr/0001-module-boundaries-and-compatibility.md)에 R0에서 확보한 기준선과 단계별 검증 방법을 기록한다. 소스 이전과 이전 후 회귀 검증은 R2 이후에 수행한다.
-
-
 ## 10. 기존 문서 리팩터링 상세 계획
 
 문서 리팩터링은 코드 리팩터링과 동등한 필수 범위다. R0에서 기존 문서 전문을 읽고 HEAD 기준 실제 코드와 대조하며 R2~R5에서도 변경된 경로와 계약을 관련 문서에 반영한다. R6에서 전반 정비를 완료한다.
 
-### 10.1 현행 문서 목록 및 목표 이동표
+### 10.1 문서 이동 및 소유권 변경표
 
-2026-12-21 공개 main 파일 트리에서 확인한 목록이다. 아래 경로는 제안이며 문서 전문 및 로컬 변경을 R0에서 확인하고 R1에서 확정한다.
+R0 기준 `0d8602d`의 추적 문서 14개와 R1에서 승인한 신규 문서 2개를 `4468eaa` 및 R6-05 변경본과 대조했다. 아래의 실제 경로는 승인된 배치와 일치한다. 작업 이력에는 이전 경로를 보존하며 현재 안내는 실제 경로를 사용한다. Alembic의 확장자 없는 README와 에셋 라이선스는 원래 위치를 유지했다.
 
-| 기존 경로 | 목표 경로 | 정비 기준 |
-|---|---|---|
-| README.md | README.md | 소개, 실제 기술 스택, 빠른 시작, 문서 색인 |
-| frontend/README.md | frontend/README.md | 프론트엔드 실제 구조 및 개발 명령, 공통 설명은 링크 |
-| docs/BACKUP_RESTORE.md | [docs/operations/BACKUP_AND_RECOVERY.md](../operations/BACKUP_AND_RECOVERY.md) | R6-01 이동 및 SQLite WAL·볼륨·백업 복원 절차 검증 |
-| docs/COMMIT_CONVENTION.md | [docs/development/COMMIT_CONVENTION.md](COMMIT_CONVENTION.md) | R6-03 이동, 기존 메시지 규칙 보존과 사용자 Git 권한 연결 |
-| docs/DEPLOYMENT.md | [docs/operations/DEPLOYMENT_GUIDE.md](../operations/DEPLOYMENT_GUIDE.md) | R6-01 이동 및 Compose 4서비스·헬스체크·롤백 절차 정합화 |
-| docs/DESIGN_SYSTEM.md | [docs/architecture/DESIGN_SYSTEM.md](../architecture/DESIGN_SYSTEM.md) | R6-02 이동 및 CSS 토큰·픽셀 에셋·라이선스 대조 |
-| docs/UI_UX_ARCHITECTURE.md | [docs/architecture/UI_UX_ARCHITECTURE.md](../architecture/UI_UX_ARCHITECTURE.md) | R6-02 이동 및 역할 지시·검색 결과·반응형 화면 흐름 정합화 |
-| docs/UI_UX_VERIFICATION.md | [docs/development/UI_UX_VERIFICATION.md](UI_UX_VERIFICATION.md) | R6-03 이동, 현행 CI·수동 검증 방법과 이전 실행 기록 구분 |
-| .github/pull_request_template.md | 동일 | 변경 요약, 문서·테스트 검증 항목 |
-| 신규 AGENTS.md | AGENTS.md | 에이전트 권한 및 개발 기준 |
-| 신규 REFACTORING_PLAN.md | docs/development/REFACTORING_PLAN.md | 선행 계획 |
-| 신규 MULTI_RUNTIME_ARCHITECTURE.md | docs/architecture/MULTI_RUNTIME_ARCHITECTURE.md | 후속 계획, 미구현 명시 |
-| 문서 색인 | [docs/README.md](../README.md) | R6-04 추가, 현행 가이드·검증 기록과 개발 계획 구분 |
+| 이전 경로 | 실제 경로 | 처리·상태 | 소유 내용과 확인 근거 |
+| --- | --- | --- | --- |
+| `README.md` | [README.md](../../README.md) | R6-04 갱신 · 현행 | 제품 소개·로컬 시작·검증 명령. CI, 설정 예제, API·워커 진입점과 대조 |
+| `frontend/README.md` | [frontend/README.md](../../frontend/README.md) | R6-04 갱신 · 현행 | 프런트 개발·검증. [Vite 프록시](../../frontend/vite.config.ts), [패키지 스크립트](../../frontend/package.json)와 대조 |
+| `AGENTS.md` | [AGENTS.md](../../AGENTS.md) | R1-03·R6-03 링크 갱신 · 현행 | 한국어 주석, 설치·Git 권한과 승인 규칙. ADR 및 커밋 컨벤션 참조 대조 |
+| `docs/development/REFACTORING_PLAN.md` | [리팩터링 계획](REFACTORING_PLAN.md) | R6-05 갱신 · 선행 계획과 근거 | R0~R8의 범위 및 인수 기준, 이전·실제 경로와 본 변경표 |
+| `docs/architecture/MULTI_RUNTIME_ARCHITECTURE.md` | [멀티 런타임 아키텍처](../architecture/MULTI_RUNTIME_ARCHITECTURE.md) | R6-05 경로 대조 · 후속 계획 | 현행 재사용 접점과 미구현 Runner·Workspace·Preview 계획. R8 승인 후 착수 |
+| `docs/BACKUP_RESTORE.md` | [docs/operations/BACKUP_AND_RECOVERY.md](../operations/BACKUP_AND_RECOVERY.md) | R6-01 이동 · 현행 | WAL·체크섬·권한·시험/운영 복원 절차. [합성 WAL 복원 기록](../operations/BACKUP_AND_RECOVERY.md#복원-검증-범위) |
+| `docs/DEPLOYMENT.md` | [docs/operations/DEPLOYMENT_GUIDE.md](../operations/DEPLOYMENT_GUIDE.md) | R6-01 이동 · 현행 | 4서비스·GitHub·Cloudflare·헬스체크·업데이트·롤백. [Compose](../../compose.yaml)·[Nginx](../../infra/nginx/default.conf)와 대조 |
+| `docs/DESIGN_SYSTEM.md` | [docs/architecture/DESIGN_SYSTEM.md](../architecture/DESIGN_SYSTEM.md) | R6-02 이동 · 현행 | 토큰·픽셀 에셋·크기·라이선스. [CSS 토큰](../../frontend/src/styles/tokens.css), PNG와 배치 소스 대조 |
+| `docs/UI_UX_ARCHITECTURE.md` | [docs/architecture/UI_UX_ARCHITECTURE.md](../architecture/UI_UX_ARCHITECTURE.md) | R6-02 이동 · 현행 | 화면·역할 지시·검색 이력·반응형 흐름. [구현 경계와 API 계약](../architecture/UI_UX_ARCHITECTURE.md#5-구현-경계와-api-계약) 대조 |
+| `docs/COMMIT_CONVENTION.md` | [docs/development/COMMIT_CONVENTION.md](COMMIT_CONVENTION.md) | R6-03 이동 · 현행 | Conventional Commits의 제목·본문·푸터와 `BREAKING CHANGE` 표기. 기존 타입·예시와 Git 권한 링크 대조 |
+| `docs/UI_UX_VERIFICATION.md` | [docs/development/UI_UX_VERIFICATION.md](UI_UX_VERIFICATION.md) | R6-03 이동 · 현행 절차와 과거 기록 | 최초 검증 표·시나리오 보존. [최근 로컬 실행 기록](UI_UX_VERIFICATION.md#최근-로컬-실행-기록) 및 현행 CI·수동 검증 방법 |
+| `.github/pull_request_template.md` | [PR 템플릿](../../.github/pull_request_template.md) | R5-03·R6-03 갱신 · 현행 | PR의 자동 검사·수동 검증·배포 체크리스트. [CI](../../.github/workflows/ci.yml)와 작업명 대조 |
+| `backend/migrations/README` | [Alembic 안내](../../backend/migrations/README) | R6-04 갱신 · 현행 | 단일 SQLite DB·리비전 위치. [Alembic 설정](../../backend/alembic.ini)과 운영 문서 경로 대조 |
+| `frontend/public/assets/LICENSE` | [에셋 라이선스](../../frontend/public/assets/LICENSE) | 유지 · 현행 | Pixel Agents·MetroCity·프로젝트 에셋의 출처와 고지. R6-02 디자인 시스템 참조 대조 |
+| 신규 | [docs/adr/0001-module-boundaries-and-compatibility.md](../adr/0001-module-boundaries-and-compatibility.md) | R1-03 추가 · 승인된 결정 | 모듈 소유권, 의존 방향, 트랜잭션·호환·복귀 기준. §3.1 및 §4의 실제 배치와 연결 |
+| 신규 | [docs/README.md](../README.md) | R6-04 추가 · 현행 색인 | 운영·개발·UI 문서 탐색, 현행 가이드와 확장 계획 구분. 루트·프런트 README와 상호 참조 |
 
-추가 SYSTEM_ARCHITECTURE.md, BACKEND_ARCHITECTURE.md, DATABASE_ARCHITECTURE.md, TESTING_STRATEGY.md, ADR 등은 기존 문서와 중복되지 않는 경우에만 생성한다. 기존 문서 전문에서 추가 항목이 발견되면 목록을 확장한다.
+이동 커밋은 운영 `04d0d94`, UI 설계·디자인 `ccd63c3`, 커밋 규칙·검증 기록 `4c58d9b`다. R6-04의 `4468eaa`에서 문서 색인과 README 탐색 경로를 정비했다. 개별 운영 절차와 UI·개발 검증 방법은 표에 연결된 소유 문서에서 갱신한다.
 
 ### 10.2 실행 규칙
 
@@ -326,4 +325,19 @@ PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize
 - [ ] D07 기존 운영 지식 보존, 삭제·통합 승인 기록, 비밀정보 미노출
 - [ ] D08 문서 변경표와 검증 결과 제출, R8 사용자 승인
 
-R7에서는 기존 20개 인수 테스트와 D01~D08을 함께 확인한다. 설치가 필요한 테스트 및 Docker 빌드는 사용자에게 명령을 전달하고 결과 확인 전 통과 처리하지 않는다.
+R7에서는 기존 20개 인수 테스트와 문서 인수 자료를 함께 확인한다. 설치가 필요한 테스트 및 Docker 빌드는 사용자에게 명령을 전달하고 결과 확인 전 통과 처리하지 않는다.
+
+### 10.4 R6 검증 근거 및 인수 대기 항목
+
+R6-05는 `4468eaa` 기준 경로와 이전 단계의 실행 기록을 정리한 문서 검토다. 통합 회귀 및 실제 환경 확인은 R7, D08 최종 인수는 R8에서 기록한다.
+
+| 항목 | R6까지 확인한 근거 | 이후 확인 |
+| --- | --- | --- |
+| D01 문서 목록 | §10.1에서 기존 14개와 신규 2개의 처리·소유 문서·근거 연결 | R7-04에서 누락과 중복 재검토 |
+| D02 이동·이름 | 이동 6건과 신규 2건을 Git 이력 및 실제 파일과 대조. README·라이선스·GitHub 템플릿의 기존 이름 유지 | R7-04에서 최종 경로 확인 |
+| D03 참조 | 추적 Markdown 14개의 로컬 참조 378건(앵커 43건 포함), 디자인 PNG 63개와 README·PR 템플릿의 CI 참조 정적 확인 | R7-04에서 최종 참조 재검사 |
+| D04 구현 정합성 | §3.1의 백엔드 이전 57개 파일과 §4의 프런트엔드·엔진 9개 변경 단위, Compose·설정·CI 명령·Alembic 경로 대조. R6-03의 백엔드 71개·프런트 로그 2개 및 린트·타입·빌드 결과는 [실행 기록](UI_UX_VERIFICATION.md#최근-로컬-실행-기록) 참조 | R7-01~03에서 API·DB·워커, 브라우저, Compose 통합 회귀 |
+| D05 현행·계획 구분 | 색인에서 운영·개발 가이드와 확장 설계를 구분. 통합 워커와 API 공급자는 현행, Runner·Workspace·Preview는 미구현 확장 | R7-04에서 오래된 설명과 미검증 표시 재검토 |
+| D06 개발 권한 | [AGENTS.md](../../AGENTS.md)와 [커밋 메시지 규칙](COMMIT_CONVENTION.md)의 역할, README·PR의 사용자 직접 설치·Git 절차 대조 | R7-04에서 전체 문서 예시 재검토 |
+| D07 운영 지식 | [배포·롤백](../operations/DEPLOYMENT_GUIDE.md#업데이트와-데이터-유지) 및 [백업·시험 복원](../operations/BACKUP_AND_RECOVERY.md#복원-검증-범위)으로 운영 지식 연결. R6-01의 합성 WAL·체크섬 검증 기록, 승인된 이동 범위와 예제의 시크릿 참조 대조 | R7-03에서 배포·복구 실증, R7-04에서 보존·비밀정보 검토 |
+| D08 사용자 인수 | 문서 변경표와 기준 커밋 확보 | R7-04 결과와 최종 SHA를 제출하고 R8 사용자 승인 기록 |

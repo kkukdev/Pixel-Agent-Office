@@ -1,12 +1,13 @@
 # ADR 0001 — 모듈 책임과 호환 이전
 
-- 상태 · R1 결정 승인, 구현 예정
+- 상태 · R1 결정 승인, R2~R5 이전 결과 확인
 - 결정 범위 · R1-01 모듈 소유권·이전 순서·호환 전략, R1-02 ADR 경로·문서 보존 범위
-- 현행 검증 기준 · `0d8602d8b112c15ade634eec8994536d02af7694`
+- 이전 전 기준선 · `0d8602d8b112c15ade634eec8994536d02af7694`
+- 실제 배치 확인 · `4468eaa` 기준 [백엔드 이동 매핑](../development/REFACTORING_PLAN.md#31-이동-매핑)과 [프런트엔드·엔진 이동 매핑](../development/REFACTORING_PLAN.md#4-프론트엔드-목표-구조)
 
 ## 배경
 
-현재 FastAPI 앱은 [`backend/app/main.py`](../../backend/app/main.py)에서 라우터를 조립한다. `backend/app/tasks/`에는 작업 조회·저장, 리뷰, PM 계획, 예약, 권한과 워커 제어가 함께 있다. 명령과 리뷰가 검색 파이프라인과 임대 조건을 공유하고, 리뷰 접수와 웹훅 전달 이력이 같은 트랜잭션에 기록된다. 파일을 도메인별로 이동하려면 이 공유 관계와 트랜잭션의 소유자를 먼저 고정해야 한다.
+R0 기준 FastAPI 앱은 [`backend/app/main.py`](../../backend/app/main.py)에서 라우터를 조립했고, `backend/app/tasks/`에 작업 조회·저장, 리뷰, PM 계획, 예약, 권한과 워커 제어가 함께 있었다. 명령과 리뷰는 검색 파이프라인과 임대 조건을 공유했고, 리뷰 접수와 웹훅 전달 이력은 같은 트랜잭션에 기록됐다. 이 공유 관계와 트랜잭션 소유권을 기준으로 도메인 경계를 결정했다.
 
 [Compose](../../compose.yaml)는 `migrate`, `api`, `worker`, `web` 네 서비스를 사용한다. SQLite WAL, SQLAlchemy, Alembic, 기존 REST·SSE, YAML, CLI, UI/UX와 배포 계약을 유지한다. Multi-Runtime은 [확장 설계의 선행 조건](../architecture/MULTI_RUNTIME_ARCHITECTURE.md)에 따라 R8 인수 이후 적용한다.
 
@@ -24,9 +25,9 @@
 
 라우터가 HTTP 요청·응답과 인증 위임을 담당하고, 서비스가 유스케이스와 트랜잭션을 조합하며, 저장소와 어댑터는 각각 영속성과 외부 연동을 담당한다. 모듈 간 호출은 공개 서비스와 계약을 사용한다. 쓰기 작업에 이미 열린 `Connection`이 필요한 경우 같은 연결을 전달한다. `core/`에는 DB 엔진·경로·운영 로그 같은 기반만 둔다. `shared/`에는 실제로 여러 도메인이 사용하는 순수 타입과 함수를 둔다.
 
-아래 백엔드 경로는 `backend/app/` 기준이다. 현행 경로는 기준 SHA의 호출 관계를 식별하기 위한 기록이다.
+아래 백엔드 경로는 `backend/app/` 기준이다. 이전 경로는 R0 기준선의 호출 관계를 기록한다.
 
-| 현행 호출 경로 | 승인된 목표 경계 | 유지할 계약 |
+| 이전 호출 경로 | 승인된 모듈 경계 | 유지할 계약 |
 | --- | --- | --- |
 | `search_settings.py`, `search_settings_router.py`, `tasks/web_search_pipeline.py`, `integrations/web_search.py` | `modules/research/`는 설정·검색 정책·파이프라인을 소유하고, `infrastructure/search/`는 Tavily·Brave 요청과 응답 가공을 소유한다. | 명령·리뷰는 공개 검색 서비스로 실행하고 DTO는 순수 타입만 참조한다. 기존 `settings=None` 호출은 호환 진입점에서 같은 기본값을 사용한다. |
 | `integrations/provider_secrets.py` | LLM과 검색이 함께 쓰는 키 파일 어댑터를 `infrastructure/llm/provider_secrets.py` 한 곳에 둔다. | `secrets/providers.env`의 경로, 파일 우선 조회, 환경변수 폴백, 삭제 시 빈 항목 및 공유 잠금을 보존한다. |
@@ -58,11 +59,13 @@ R2-21부터 [통합 레인 분배](../../backend/app/workers/unified_dispatch.py
 
 | 검증 시점 | 비교 기준 |
 | --- | --- |
-| 현행 기준선 | R0-02 백엔드 64개 테스트와 프런트엔드 lint·타입 검사·번들 통과. R0-03 OpenAPI 36개 경로·41개 작업, SSE 재연결·권한 및 설정 샘플, 15석 계약 기록. R0-04 합성 WAL DB에서 백업 후 격리 복원 확인. R1-01에서 세 워커의 `--help`와 GitHub 심볼 재노출 확인. |
+| 이전 전 기준선 | R0-02 백엔드 64개 테스트와 프런트엔드 lint·타입 검사·번들 통과. R0-03 OpenAPI 36개 경로·41개 작업, SSE 재연결·권한 및 설정 샘플, 15석 계약 기록. R0-04 합성 WAL DB에서 백업 후 격리 복원 확인. R1-01에서 세 워커의 `--help`와 GitHub 심볼 재노출 확인. |
 | 파일 이동 | import 및 라우터 등록, Compose·CLI 명령, OpenAPI 문서와 실제 HTTP·SSE, YAML 저장 경로, Alembic head를 이전 결과와 비교한다. 일반 import와 지연 참조를 따로 점검한다. |
 | 유스케이스·워커 변경 | 관련 unittest를 실행해 claim 중복, lease 상실, 권한·변경안 결정, DAG 진행, 리뷰 게시 재조정 및 검색 결과를 비교한다. 기존 테스트가 패치하는 위치와 검증 항목을 보존한다. |
 | 화면·엔진 변경 | 기존 lint·타입 검사·프로덕션 번들과 15석·이동·SSE 상태·모바일 화면·마운트 해제 시나리오를 비교한다. 실제 브라우저와 Compose의 통합 검증은 R7의 실행 증거로 기록한다. |
 
 R5-02의 [권한 결정 및 오류 로그 회귀 검증](../development/UI_UX_VERIFICATION.md#r5-02-권한-결정-롤백과-api-오류-로그-검증)은 작업 API에서 재시도와 중복 결정을 확인한다. 승인 이력 저장 실패 시 권한 요청·작업 상태·임시 권한 발급을 하나의 트랜잭션으로 롤백하고 승인 이벤트는 커밋 후 기록한다. 외부 공급자 검증은 서비스가 호출하는 경계에서 대체하고, 브라우저 요청 로그는 공용 API 유틸리티에서 오류 응답과 네트워크 예외를 모의해 검증한다.
+
+이전 후 문서 검증 근거와 통합 검증 대기 항목은 [R6 검증 근거](../development/REFACTORING_PLAN.md#104-r6-검증-근거-및-인수-대기-항목)에 연결한다.
 
 검증 명령은 [리팩터링 계획의 품질 게이트](../development/REFACTORING_PLAN.md#5-코드-규칙과-품질-게이트)와 [저장소 권한 규칙](../../AGENTS.md#8-검증-및-보안)에 맞춰 기존 설치 환경에서 실행한다. 계약 차이 또는 원자성 회귀가 확인되면 해당 작업을 멈추고 실패한 명령·경로, 마지막으로 검증한 사용자 커밋 SHA, 되돌릴 커밋 단위를 기록한다. 이전 코드·이미지를 이용한 복귀는 사용자가 수행한다. 운영 데이터·스키마·배포 변경은 별도 승인 범위다.

@@ -13,6 +13,8 @@
 | [디자인 시스템](architecture/DESIGN_SYSTEM.md) | 색상·서체 토큰, 공용 컴포넌트, 픽셀 에셋 배치와 라이선스 |
 | [UI/UX 검증](development/UI_UX_VERIFICATION.md) | 현행 로컬·CI·브라우저 검증 방법과 이전 실행 기록 |
 | [ADR 0001](adr/0001-module-boundaries-and-compatibility.md) | 모듈 소유권, 공개 진입점, CLI 호환 및 회귀 검증 기준 |
+| [문서 이동 및 소유권 변경표](development/REFACTORING_PLAN.md#101-문서-이동-및-소유권-변경표) | 이전·현재 경로, 문서별 소유 내용과 보존 근거 |
+| [R6 검증 근거](development/REFACTORING_PLAN.md#104-r6-검증-근거-및-인수-대기-항목) | D01~D08 확인 자료와 R7 검증·R8 인수 대기 항목 |
 | [커밋 메시지 규칙](development/COMMIT_CONVENTION.md) | 커밋 제목·본문·푸터 작성 기준과 예시 |
 | [개발 에이전트 지침](../AGENTS.md) | 변경 범위, 사용자 설치·Git 권한, 주석과 검증 기준 |
 
