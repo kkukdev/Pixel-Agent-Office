@@ -1,18 +1,18 @@
 # Pixel Agent Office 프런트엔드
 
-Pixel Agent Office의 웹 앱입니다. React, TypeScript, Vite를 사용합니다.
+Pixel Agent Office의 React·TypeScript 웹 앱입니다. 제품 소개와 백엔드 개발 환경은 [루트 README](../README.md)를 참고하세요.
 
 ## 로컬 실행
 
-Node.js와 pnpm이 설치된 상태에서 저장소 루트에서 실행합니다.
+CI와 Docker 빌드에서 사용하는 Node.js 24와 pnpm 12 계열을 준비한 뒤, 사용자가 저장소 루트에서 아래 명령을 직접 실행합니다.
 
 ```powershell
 Set-Location frontend
 pnpm install --frozen-lockfile
-pnpm dev
+pnpm run dev
 ```
 
-터미널에 표시된 `Local` 주소를 브라우저에서 엽니다.
+터미널에 표시된 `Local` 주소를 브라우저에서 엽니다. 기본 주소는 `http://localhost:5173`입니다. 포트를 변경했다면 `.env`의 `GITHUB_AUTH_REDIRECT_URI`와 GitHub App의 Callback URL에도 같은 포트를 지정합니다. [Vite 설정](vite.config.ts)은 `/api` 요청을 `http://127.0.0.1:8000`으로 프록시합니다. 로그인과 실제 작업 처리를 확인하려면 [백엔드 API와 통합 워커](../README.md#2-백엔드-api-및-워커-실행-backend-디렉토리)를 함께 실행합니다.
 
 ## 모델 설정 화면
 
@@ -26,13 +26,15 @@ pnpm dev
 
 [앱 조합 타입](src/app/appTypes.ts)이 섹션·모바일 탭·Developer 작업량 공통 타입을 소유해 `app/` 컴포넌트와 훅 간 역방향 참조를 방지합니다. [앱 셸](src/App.tsx)과 `src/app/`은 [인증](src/features/auth/index.ts), [오피스](src/features/office/index.ts), [작업](src/features/tasks/index.ts), [정기 리서치](src/features/research/index.ts), [모델 설정](src/features/settings/model/index.ts)의 공개 진입점만 참조합니다.
 
-## 린트 및 빌드
+## 테스트 및 빌드 검증
 
 `frontend/`에서 실행합니다.
 
 ```powershell
-pnpm lint
-pnpm build
+node scripts/check-import-boundaries.mjs
+pnpm run lint
+node --test tests/apiClientLogging.test.mjs
+pnpm run build
 ```
 
-프로젝트 소개와 개발 계획은 [루트 README](../README.md)를 참고하세요.
+`pnpm run build`는 TypeScript 검사 후 Vite 빌드를 실행합니다. 수동 검증 시나리오와 실행 기록은 [UI/UX 검증 가이드](../docs/development/UI_UX_VERIFICATION.md), 관련 설계와 운영 가이드는 [문서 색인](../docs/README.md)을 참고하세요.

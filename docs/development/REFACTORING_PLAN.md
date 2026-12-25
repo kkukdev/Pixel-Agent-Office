@@ -301,7 +301,7 @@ PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize
 | 신규 AGENTS.md | AGENTS.md | 에이전트 권한 및 개발 기준 |
 | 신규 REFACTORING_PLAN.md | docs/development/REFACTORING_PLAN.md | 선행 계획 |
 | 신규 MULTI_RUNTIME_ARCHITECTURE.md | docs/architecture/MULTI_RUNTIME_ARCHITECTURE.md | 후속 계획, 미구현 명시 |
-| 문서 색인 | docs/README.md | 문서 목적 및 링크 |
+| 문서 색인 | [docs/README.md](../README.md) | R6-04 추가, 현행 가이드·검증 기록과 개발 계획 구분 |
 
 추가 SYSTEM_ARCHITECTURE.md, BACKEND_ARCHITECTURE.md, DATABASE_ARCHITECTURE.md, TESTING_STRATEGY.md, ADR 등은 기존 문서와 중복되지 않는 경우에만 생성한다. 기존 문서 전문에서 추가 항목이 발견되면 목록을 확장한다.
 
