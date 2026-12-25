@@ -130,4 +130,4 @@ Pixel Agent Office의 현재 정보 구조, 화면 배치와 작업 흐름을 �
 - 앱 셸([App.tsx](../../frontend/src/App.tsx))과 `frontend/src/app/`은 [공통 조합 타입](../../frontend/src/app/appTypes.ts)을 기준으로 내비게이션·워크스페이스 상태를 공유하며, 각 기능([auth](../../frontend/src/features/auth/index.ts)·[office](../../frontend/src/features/office/index.ts)·[tasks](../../frontend/src/features/tasks/index.ts)·[research](../../frontend/src/features/research/index.ts)·[settings/model](../../frontend/src/features/settings/model/index.ts))의 공개 진입점만 참조합니다. `shared/`와 `engine/`은 기능 모듈을 참조하지 않습니다.
 - PM 타임라인은 계획 조회 API의 하위 단계·선행 작업을 표시합니다. 선행 단계가 완료되면 후속 단계가 대기열에 들어가고, 실패가 전파되면 해당 후속 단계가 차단됩니다. [PM 계획 저장소](../../backend/app/modules/orchestration/plan_repository.py)
 - 정기 리서치 화면은 예약과 회차 조회에서 전달 목표, 작업 상태, 시도 이력을 표시합니다. [예약 라우터](../../backend/app/modules/scheduling/research_schedule_router.py)
-- 이 화면의 과거 브라우저 회귀 검증과 인수 항목은 [UI/UX 검증 기록](../UI_UX_VERIFICATION.md)에서 확인할 수 있습니다.
+- 이 화면의 과거 브라우저 회귀 검증과 인수 항목은 [UI/UX 검증 기록](../development/UI_UX_VERIFICATION.md)에서 확인할 수 있습니다.

@@ -292,11 +292,11 @@ PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize
 | README.md | README.md | 소개, 실제 기술 스택, 빠른 시작, 문서 색인 |
 | frontend/README.md | frontend/README.md | 프론트엔드 실제 구조 및 개발 명령, 공통 설명은 링크 |
 | docs/BACKUP_RESTORE.md | [docs/operations/BACKUP_AND_RECOVERY.md](../operations/BACKUP_AND_RECOVERY.md) | R6-01 이동 및 SQLite WAL·볼륨·백업 복원 절차 검증 |
-| docs/COMMIT_CONVENTION.md | docs/development/COMMIT_CONVENTION.md | 기존 세부 규칙 보존, AGENTS.md와 일치 |
+| docs/COMMIT_CONVENTION.md | [docs/development/COMMIT_CONVENTION.md](COMMIT_CONVENTION.md) | R6-03 이동, 기존 메시지 규칙 보존과 사용자 Git 권한 연결 |
 | docs/DEPLOYMENT.md | [docs/operations/DEPLOYMENT_GUIDE.md](../operations/DEPLOYMENT_GUIDE.md) | R6-01 이동 및 Compose 4서비스·헬스체크·롤백 절차 정합화 |
 | docs/DESIGN_SYSTEM.md | [docs/architecture/DESIGN_SYSTEM.md](../architecture/DESIGN_SYSTEM.md) | R6-02 이동 및 CSS 토큰·픽셀 에셋·라이선스 대조 |
 | docs/UI_UX_ARCHITECTURE.md | [docs/architecture/UI_UX_ARCHITECTURE.md](../architecture/UI_UX_ARCHITECTURE.md) | R6-02 이동 및 역할 지시·검색 결과·반응형 화면 흐름 정합화 |
-| docs/UI_UX_VERIFICATION.md | docs/development/UI_UX_VERIFICATION.md | 실제 테스트 및 수동 검증 기준 |
+| docs/UI_UX_VERIFICATION.md | [docs/development/UI_UX_VERIFICATION.md](UI_UX_VERIFICATION.md) | R6-03 이동, 현행 CI·수동 검증 방법과 이전 실행 기록 구분 |
 | .github/pull_request_template.md | 동일 | 변경 요약, 문서·테스트 검증 항목 |
 | 신규 AGENTS.md | AGENTS.md | 에이전트 권한 및 개발 기준 |
 | 신규 REFACTORING_PLAN.md | docs/development/REFACTORING_PLAN.md | 선행 계획 |

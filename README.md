@@ -222,5 +222,5 @@ docker compose up -d --remove-orphans
 - [백업 및 복원 가이드](docs/operations/BACKUP_AND_RECOVERY.md) — SQLite·설정·시크릿 수동 백업과 복구 절차
 - [UI/UX 아키텍처](docs/architecture/UI_UX_ARCHITECTURE.md) — 화면 구조, 오피스 캔버스 및 상호작용 설계
 - [디자인 시스템](docs/architecture/DESIGN_SYSTEM.md) — Deep Slate Blue 픽셀 스튜디오 토큰과 컴포넌트 규칙
-- [UI/UX 검증 체크리스트](docs/UI_UX_VERIFICATION.md) — 15석 정합성·접근성·보안 회귀 기준
-- [커밋 메시지 규칙](docs/COMMIT_CONVENTION.md) — Conventional Commits 작성 가이드
+- [UI/UX 검증 가이드](docs/development/UI_UX_VERIFICATION.md) — 현행 검증 절차와 15석·접근성·보안 회귀 기록
+- [커밋 메시지 규칙](docs/development/COMMIT_CONVENTION.md) — Conventional Commits 작성 가이드

@@ -2,6 +2,8 @@
 
 이 저장소의 커밋 메시지는 [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)을 따릅니다.
 
+제목은 저장소의 [브랜치 및 커밋 메시지 기준](../../AGENTS.md#62-브랜치-및-커밋-메시지)에 따라 변경 내용을 한국어 명사형으로 작성합니다. 실제 커밋과 원격 저장소 변경은 [Git 작업 권한](../../AGENTS.md#61-사용자-전용-git-변경-권한)에 따라 사용자가 직접 수행합니다.
+
 ```text
 <type>[!]: <description>
 
