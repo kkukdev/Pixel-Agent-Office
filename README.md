@@ -206,7 +206,7 @@ Pixel-Agent-Office/
 
 ## 서버 배포
 
-Linux `linux/amd64` 서버에서 **4개 서비스(`migrate` 일회성 + `api` + `worker` + `web`)** Docker Compose 구성과 Cloudflare Tunnel·Access로 운영할 수 있습니다. 각 컨테이너의 역할과 최초 설치 절차는 [서버 배포 가이드](docs/DEPLOYMENT.md)를 참고해 주세요.
+Linux `linux/amd64` 서버에서 **4개 서비스(`migrate` 일회성 + `api` + `worker` + `web`)** Docker Compose 구성과 Cloudflare Tunnel·Access로 운영할 수 있습니다. 각 컨테이너의 역할과 최초 설치 절차는 [서버 배포 가이드](docs/operations/DEPLOYMENT_GUIDE.md)를 참고해 주세요.
 
 ```bash
 # 최신 main 반영 후 전체 이미지 재빌드 및 안전 재기동
@@ -218,8 +218,8 @@ docker compose up -d --remove-orphans
 
 ## 문서
 
-- [서버 배포 가이드](docs/DEPLOYMENT.md) — Docker Compose, GitHub App, Cloudflare Tunnel·Access 설치
-- [백업 및 복원 가이드](docs/BACKUP_RESTORE.md) — SQLite·설정·시크릿 수동 백업과 복구 절차
+- [서버 배포 가이드](docs/operations/DEPLOYMENT_GUIDE.md) — Docker Compose, GitHub App, Cloudflare Tunnel·Access 설치
+- [백업 및 복원 가이드](docs/operations/BACKUP_AND_RECOVERY.md) — SQLite·설정·시크릿 수동 백업과 복구 절차
 - [UI/UX 아키텍처](docs/UI_UX_ARCHITECTURE.md) — 화면 구조, 오피스 캔버스 및 상호작용 설계
 - [디자인 시스템](docs/DESIGN_SYSTEM.md) — Deep Slate Blue 픽셀 스튜디오 토큰과 컴포넌트 규칙
 - [UI/UX 검증 체크리스트](docs/UI_UX_VERIFICATION.md) — 15석 정합성·접근성·보안 회귀 기준

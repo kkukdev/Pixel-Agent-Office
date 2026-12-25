@@ -1,0 +1,191 @@
+# 서버 배포
+
+Docker Compose로 Pixel Agent Office를 설치하고 Cloudflare Tunnel을 통해 접속하는 방법입니다. 저장소에서 제공하는 Compose 구성은 `linux/amd64`를 대상으로 합니다. 아래 설치·빌드·기동 및 GitHub·Cloudflare 변경은 운영자가 직접 수행합니다.
+
+## 설치 전 준비
+
+- Docker Engine과 Compose 플러그인을 사용할 수 있는 Linux x86-64 서버
+- Cloudflare에서 관리하는 도메인과 해당 도메인에 Tunnel 및 Access를 설정할 권한
+- 리뷰할 저장소에 설치할 GitHub App과 오피스에 로그인할 관리자 GitHub 계정
+- 작업에 사용할 LLM 공급자의 API 키
+
+Nginx는 프런트엔드를 제공하고 `/api/`와 SSE를 FastAPI로 전달합니다. API와 통합 워커는 같은 백엔드 이미지를 사용하고, 서버에 저장된 SQLite와 설정 파일을 공유합니다. 같은 Docker 호스트에서 별도로 실행한 `cloudflared`가 오피스 Nginx에 연결합니다.
+
+## 컨테이너 구성과 역할 (4개 서비스)
+
+`compose.yaml`은 역할별로 분리된 **4개 서비스**(상시 실행 3개 + 일회성 초기화 1개)로 구성됩니다.
+
+| 서비스 | 실행 형태 | 존재 의의 및 담당 역할 |
+| --- | --- | --- |
+| **`migrate`** | 일회성 (`Exited (0)`) | `data/`를 마운트해 `alembic upgrade head` 실행. 성공해야 `api`와 `worker` 기동 |
+| **`api`** | 상시 실행 | FastAPI REST API, SSE 실시간 스트림, GitHub OAuth 세션, 웹훅 서명 검증 및 설정·시크릿 저장 |
+| **`worker`** | 상시 실행 | `unified_worker` 단일 스레드 풀로 PR 리뷰, `config/agents.yaml` 전체 역할 명령, 정기 리서치 회차를 공정 라운드로빈 병렬 처리(`config/`·`secrets/` 읽기 전용 격리) |
+| **`web`** | 상시 실행 | `api` 헬스체크 통과 후 기동. Docker 네트워크에서 React 정적 파일, `/api/`·SSE(8080), GitHub 웹훅 전용 리스너(8081) 제공 |
+
+[Compose 구성](../../compose.yaml)은 `data/`를 `migrate`·`api`·`worker`에 바인드 마운트합니다. `api`와 `worker`는 `config/`와 `secrets/`도 사용하며, 워커의 설정·시크릿 마운트에는 읽기 전용 권한을 적용합니다. `web`만 외부 Tunnel 네트워크에 접속합니다. 호스트 포트 게시 없이 `cloudflared`가 Docker 네트워크의 `web`에 연결합니다. [Nginx 설정](../../infra/nginx/default.conf) · [Compose 시작 순서](https://docs.docker.com/compose/how-tos/startup-order/)
+
+## 저장소와 운영 파일 준비
+
+서버에서 애플리케이션을 관리할 계정으로 저장소를 클론합니다. 아래 경로는 예시입니다. 이후 명령은 `compose.yaml`이 있는 디렉터리에서 실행합니다.
+
+```bash
+git clone https://github.com/kkukdev/Pixel-Agent-Office.git pixel-agent-office
+cd pixel-agent-office
+```
+
+데이터와 키를 저장할 디렉터리를 만들고 설정 파일을 준비합니다. `id -u`와 `id -g`를 실행해 관리 계정의 UID와 GID를 확인합니다.
+
+```bash
+mkdir -p data secrets
+test -f .env || cp .env.example .env
+test -f config/repos.yaml || cp config/repos.example.yaml config/repos.yaml
+chmod 700 data secrets
+chmod 600 .env
+```
+
+`.env`의 `OFFICE_UID`와 `OFFICE_GID`를 확인한 값으로 설정합니다. `migrate`, API, 워커는 이 UID·GID로 실행합니다. 운영 계정은 `data/`, `config/`, `secrets/`에 쓸 수 있어야 하며, 워커 컨테이너는 설정과 시크릿을 읽기 전용으로 사용합니다. Compose는 바인드 마운트의 호스트 디렉터리를 자동 생성하지 않습니다.
+
+### GitHub App 설정
+
+설치 환경에서 사용할 GitHub App을 등록하고 리뷰할 저장소에 설치합니다. PR을 읽고 리뷰를 생성하려면 `Contents`와 `Pull requests` 읽기 권한이 필요합니다. GitHub PR에 결과를 게시하려면 App에 `Pull requests` 쓰기 권한을 부여합니다. 자동 게시와 관리자 수동 게시의 저장소 공개 범위는 아래 조건을 따릅니다. [GitHub App 등록 문서](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+
+코드에서 설치 토큰과 저장소 접근은 [GitHub 클라이언트](../../backend/app/infrastructure/github/github_client.py), PR 조회와 리뷰 게시는 같은 패키지의 [PR 조회 모듈](../../backend/app/infrastructure/github/github_pull_requests.py)과 [리뷰 게시 모듈](../../backend/app/infrastructure/github/github_review_publisher.py)이 담당합니다. 웹훅 수신은 [리뷰 모듈의 웹훅 라우터](../../backend/app/modules/reviews/github_webhook.py)가 `/api/webhooks/github`에서 처리합니다.
+
+- 서버 `.env`에 `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_AUTH_ADMIN_USER_ID`를 입력합니다. 관리자 식별자는 해당 GitHub 계정의 숫자 ID입니다.
+- GitHub App의 Redirect URI와 `.env`의 `GITHUB_AUTH_REDIRECT_URI`에 같은 운영 HTTPS 주소를 설정합니다. 예를 들어 운영 호스트가 `office.example.com`이면 주소는 `https://office.example.com/api/auth/github/callback`입니다.
+- `config/repos.yaml`에 오피스에서 사용할 `project_id`, 리뷰할 저장소의 `repo_id`, 해당 GitHub App의 `installation_id`를 입력합니다. GitHub App 개인 키는 `secrets/github-app.pem`에 저장하고 `chmod 600 secrets/github-app.pem`을 적용합니다.
+
+프로젝트 목록은 허용 목록과 로그인 사용자가 접근할 수 있는 App 설치·저장소의 조합을 대조합니다. PR 조회와 리뷰 접수는 해당 저장소로 제한된 설치 토큰의 범위를 확인합니다. 프로젝트 조회·리뷰 접수 라우터와 허용 목록 로더는 [프로젝트 모듈](../../backend/app/modules/projects/)에 있습니다.
+
+#### GitHub 리뷰 게시 조건
+
+- `review_publish_mode: internal`은 보고서를 오피스에 저장합니다. `github`와 `both`는 보고서 생성 후 GitHub에 자동 게시하며, 이 경우 비공개 저장소와 게시가 허용되는 권한 모드(B 또는 C)가 필요합니다. `both`는 GitHub 게시에 실패해도 오피스에 보고서를 남깁니다.
+- 관리자가 작업 상세에서 수동으로 게시할 때는 아직 게시되지 않은 완료 보고서와 현재 허용 목록에 일치하는 App 설치가 필요합니다. 공개 저장소도 수동 게시할 수 있습니다. 자동·수동 게시 모두 App의 `Pull requests` 쓰기 권한을 사용하며, 새 리뷰를 보낼 때 PR이 열려 있고 base·head 커밋이 보고서 작성 시점과 같은지 확인합니다. [게시 서비스](../../backend/app/modules/reviews/publication_service.py) · [GitHub 리뷰 게시 모듈](../../backend/app/infrastructure/github/github_review_publisher.py)
+
+### 작업 실행 설정
+
+LLM API 키와 웹 검색 API 키(Tavily·Brave, 선택 사항)는 첫 로그인 후 관리자 설정 화면에서 등록할 수 있습니다. 파일로 미리 준비하려면 [`secrets/providers.env.example`](../../secrets/providers.env.example)을 참고해 `secrets/providers.env`를 만들고 `chmod 600 secrets/providers.env`을 적용합니다. 역할별 모델 설정이 없으면 기본 공급자는 NVIDIA입니다.
+
+LLM과 웹 검색은 [공용 공급자 키 저장소](../../backend/app/infrastructure/llm/provider_secrets.py)를 사용합니다. 키 파일에 항목이 정의돼 있으면 파일 값을 사용하고, 정의되지 않았을 때만 환경 변수를 확인합니다.
+
+웹 검색은 설정된 공급자 순서에 따라 실패 시 다음 공급자를 시도합니다. 본문 추출을 켜면 Tavily를 사용하며, 본문을 가져오지 못한 URL은 검색 결과의 스니펫을 사용합니다. 공급자 호출과 결과 가공의 코드 위치는 [백엔드 이전 계획](../development/REFACTORING_PLAN.md#3-백엔드-목표-구조)에서 확인할 수 있습니다.
+
+명령과 PR 리뷰는 역할별 기본 검색 모드와 회전·쿼리·시간 예산을 [공용 검색 파이프라인](../../backend/app/modules/research/web_search_pipeline.py)에서 적용합니다.
+
+역할·스케줄러·공급자·웹 검색 설정을 파일에서 관리하려면 `config/`의 예제 파일을 참고합니다. 통합 워커(`worker`)는 `config/agents.yaml`에 정의된 전체 역할을 동적으로 읽어 처리하므로 역할을 조정해도 `compose.yaml` 명령을 수정할 필요가 없습니다. [Compose](../../compose.yaml)의 `python -m app.tasks.unified_worker --watch`는 기존 모듈 경로를 통해 [통합 워커](../../backend/app/workers/unified_worker.py)의 `main()`을 호출합니다.
+
+역할별 주·예비 모델은 `config/providers.yaml`, 검색 공급자 순서와 역할별 검색 정책은 `config/search.yaml`에 저장합니다. 모델 설정 화면에서 조정하는 역할별 실행 한도는 `config/agents.yaml`, 전역·모델별 한도는 `config/scheduler.yaml`에 저장합니다. [공급자 설정 모듈](../../backend/app/modules/providers/) · [검색 설정 모듈](../../backend/app/modules/research/)
+
+모델 설정 화면에서 새 API 키를 등록하면 공급자 인증이 성공한 뒤 공용 키 파일을 갱신합니다. 키 등록·삭제와 모델 응답 확인의 운영 이벤트에는 공급자, 결과 또는 오류 코드가 기록됩니다. [공급자 설정 서비스](../../backend/app/modules/providers/service.py)
+
+웹 검색 키는 Tavily 또는 Brave 테스트 검색으로 확인한 뒤 같은 키 파일에 저장합니다. 역할별 검색 모드는 `config/agents.yaml`에 정의된 역할을 기준으로 검증합니다. 본문 추출의 총 문자 예산은 URL 하나의 상한 이상이어야 하며, 총 검색 쿼리 상한은 최대 검색 회전 수 이상이어야 합니다. [검색 설정 서비스](../../backend/app/modules/research/service.py)
+
+## Cloudflare Tunnel과 Access 연결
+
+오피스와 같은 Docker 호스트에서 `cloudflared`를 실행합니다. 연결할 Tunnel이 없다면 먼저 Cloudflare에서 Tunnel을 생성하고 커넥터를 실행합니다. 같은 호스트에서 사용 중인 커넥터가 있으면 해당 커넥터에 오피스 경로를 추가할 수 있습니다. [Cloudflare Tunnel 시작 가이드](https://developers.cloudflare.com/tunnel/get-started/)
+
+오피스 Compose의 외부 네트워크 이름은 `cloudflare-tunnel-net`입니다. 처음 만드는 경우 `docker network create cloudflare-tunnel-net`을 실행합니다. 기존 외부 네트워크를 사용하려면 오피스 Compose의 `networks.tunnel.name`과 커넥터 Compose의 외부 네트워크 `name`을 실제 네트워크 이름에 맞춥니다. [Docker Compose 외부 네트워크 문서](https://docs.docker.com/compose/how-tos/networking/#use-an-existing-external-network)
+
+`cloudflared`를 관리하는 별도 Compose 파일에 아래와 같이 공용 네트워크를 연결합니다. 예시의 `cloudflared`는 커넥터 서비스 이름입니다.
+
+```yaml
+services:
+  cloudflared:
+    networks:
+      default: {}
+      tunnel: {}
+networks:
+  tunnel:
+    external: true
+    name: cloudflare-tunnel-net
+```
+
+1. Cloudflare Access에 운영 호스트 전체를 보호하는 애플리케이션을 추가하고, 관리자의 접근을 허용합니다.
+2. Tunnel에 운영 호스트를 등록하고 원본을 `http://pixel-agent-office-web:8080`으로 지정합니다. 해당 라우트에서 **Protect with Access**를 켭니다. [Cloudflare Access 설정](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#access-settings)
+3. `.env`의 `CF_ACCESS_TEAM_DOMAIN`에 `팀이름.cloudflareaccess.com`, `CF_ACCESS_AUDIENCE`에 오피스 Access 애플리케이션의 AUD 값, `CF_ACCESS_ADMIN_EMAIL`에 허용할 관리자 이메일을 입력합니다. 백엔드의 운영용 GitHub 로그인은 이 Access 구성의 인증을 사용합니다. [환경 변수 예제](../../.env.example) · [Access 설정 로더](../../backend/app/modules/auth/access_settings.py)
+
+## 빌드와 기동
+
+```bash
+docker compose config --quiet &&
+  docker compose build &&
+  docker compose up -d web &&
+  docker compose ps -a &&
+  docker compose exec -T web wget -qO- http://127.0.0.1:8080/api/health
+```
+
+`docker compose up -d web`은 `migrate` → `api` → `web` 순서로 필요한 서비스를 시작합니다. `migrate`는 성공하면 `Exited (0)`으로 표시되고, API 상태 확인 결과는 `{"status":"ok"}`입니다. 마이그레이션 실패 또는 API 헬스체크 실패가 있으면 `docker compose logs --no-color migrate api`로 원인을 확인합니다.
+
+운영 호스트에서 Cloudflare Access 인증과 GitHub 로그인을 차례로 진행합니다. 관리자 화면에서 사용할 공급자의 키와 역할별 모델을 저장한 뒤, 아래 명령으로 워커를 시작합니다.
+
+```bash
+docker compose up -d worker
+docker compose ps -a
+```
+
+## 배포 검증
+
+아래 예시의 `office.example.com`을 운영 호스트로 바꿔 실행합니다. 쿠키 없이 오피스 화면, 상태 확인 API, GitHub 세션 API에 각각 요청합니다. 각 경로가 Cloudflare Access 로그인으로 리디렉션되거나 인증 단계에서 차단되는지 확인합니다. 리디렉션이 있으면 상태 코드 뒤에 이동할 주소가 표시됩니다.
+
+```bash
+office_url='https://office.example.com'
+for path in / /api/health /api/auth/github/session; do
+  curl -q -sS -o /dev/null -w "${path} %{http_code} %{redirect_url}\n" "${office_url}${path}"
+done
+```
+
+Cloudflare Access 인증을 마친 뒤 GitHub 연결 전에는 브라우저에서 `/api/auth/github/session`을 열었을 때 `401`을 확인합니다. 등록한 관리자 계정으로 GitHub 로그인을 완료한 뒤에는 같은 경로가 `200`을 반환합니다.
+
+GitHub 로그인·콜백·로그아웃·세션 라우터와 Cloudflare Access 검증 및 설정 모듈은 [`backend/app/modules/auth/`](../../backend/app/modules/auth/)에 있습니다.
+
+시험용 저장소에서 수동 PR 리뷰를 한 건 요청합니다. 설정한 `review_publish_mode`에 따라 오피스 또는 GitHub PR의 결과를 확인하고, 외부 게시가 필요한 경우 [GitHub 리뷰 게시 조건](#github-리뷰-게시-조건)을 적용합니다.
+
+## 운영 상태와 로그 확인
+
+API와 워커는 [공통 운영 로그 모듈](../../backend/app/core/operational_log.py)에서 JSON 로그를 표준 출력으로 기록합니다.
+
+운영 호스트에서 관리자 GitHub 로그인을 마친 뒤 `/api/operations/status`를 열어 작업 큐 상태를 확인합니다. `review`는 PR 리뷰 큐이고, `command:researcher`처럼 `command:`로 시작하는 큐는 역할별 명령을 처리합니다. 응답에는 상태별 작업 수, 유효·만료 임대 수, 전체 동시 실행 한도가 표시됩니다.
+
+통합 워커 컨테이너(`worker`)의 기동 상태와 로그는 서버의 프로젝트 디렉터리에서 한 번에 확인합니다. 특정 작업을 조사할 때는 작업 상세의 UUID로 로그를 검색합니다.
+
+```bash
+docker compose ps -a
+task_id='작업 상세에 표시된 UUID'
+docker compose logs --no-color --since=30m worker | grep -F "$task_id"
+```
+
+특정 역할 로그만 좁혀 보고 싶을 때는 `command:researcher` 또는 `"worker": "review"` 패턴으로 필터링할 수 있습니다. `task_claimed`는 작업을 가져온 시점, `task_outcome`은 결과 또는 대기 상태를 저장한 시점, `task_requeued`는 만료 임대를 복구한 시점입니다. `external_request_*` 이벤트에서 공급자, 호출 종류, 소요 시간과 실패 유형을 확인합니다. 작업 로그의 `run_id`로 워커의 시작과 종료, 재시작 전후의 실행을 구분할 수 있습니다. 작업 프롬프트, PR 변경 내용, 응답 본문과 자격 증명은 워커 이벤트 필드에 포함하지 않습니다.
+
+`task_requeued`는 [점유 트랜잭션](../../backend/app/workers/task_claim.py)이 커밋된 뒤 기록됩니다. 복구된 작업을 같은 폴링에서 다시 점유할 수 있으며, 이전 임대 토큰으로 도착한 결과는 DB의 현재 실행 상태를 바꾸지 못합니다.
+
+## 업데이트와 데이터 유지
+
+1. 배포 중인 소스의 커밋과 이미지 ID를 기록합니다. 실행 중인 작업이 끝나면 기존 배포 디렉터리에서 [업데이트 전 백업](BACKUP_AND_RECOVERY.md#백업-만들기)을 만들고 시험 복원까지 확인합니다. 바로 업데이트한다면 백업 가이드의 재기동 단계를 보류합니다.
+2. 운영자가 새 소스의 Compose 설정을 확인하고 이미지를 빌드합니다. 새 마이그레이션을 시작하기 전에 기존 API와 워커가 정지했는지 확인합니다.
+
+```bash
+docker compose config --quiet &&
+  docker compose build --pull &&
+  docker compose up -d --remove-orphans web &&
+  docker compose ps -a
+```
+
+3. 마이그레이션 성공, API 헬스체크, 관리자 로그인과 기존 작업 내역을 확인한 뒤 `docker compose up -d worker`로 워커를 시작합니다. 기존 10개 컨테이너 구성에서 전환한다면 예전 Compose로 워커를 먼저 중지합니다. `--remove-orphans`는 같은 Compose 프로젝트에 남아 있는 이전 서비스 컨테이너를 정리합니다.
+
+SQLite와 작업 기록은 `data/`, 역할·저장소·공급자 설정은 `config/`, API 키는 `secrets/providers.env`에 저장됩니다. API와 워커가 새 컨테이너로 교체돼도 호스트의 같은 디렉터리를 사용합니다. API가 키 파일을 교체하면 워커는 새 요청에서 최신 키를 읽습니다. GitHub 로그인 세션은 API 메모리에 보관하므로 API 재시작 후에는 GitHub에 다시 로그인합니다.
+
+### 이전 버전으로 롤백
+
+업데이트 후 문제가 있으면 워커를 중지하고 운영자가 기존 배포의 API와 웹을 멈춥니다. 마이그레이션 결과와 배포 시점의 커밋·이미지 기록을 대조합니다. 이전 코드가 현재 DB 스키마와 설정을 읽을 수 있음을 확인한 경우에만 현재 데이터를 사용해 이전 버전으로 기동합니다.
+
+스키마 호환을 확인할 수 없거나 데이터까지 되돌려야 하면 [운영 복원 절차](BACKUP_AND_RECOVERY.md#운영-복원에-적용하기)에서 업데이트 전 백업의 DB·설정·커밋을 함께 복원합니다. DB가 되돌아가도 백업 이후 발생한 GitHub 게시와 외부 실행은 남아 있으므로 대기 작업을 다시 처리하기 전에 결과를 대조합니다.
+
+## 첫 릴리스 이후 · GitHub 웹훅 연결
+
+수신 라우터와 전달 이력 저장소는 [리뷰 모듈](../../backend/app/modules/reviews/)에 있습니다. GitHub에는 기존 `/api/webhooks/github` 주소를 등록합니다.
+
+자동·수동 리뷰 게시와 기존 게시 복구는 [게시 서비스](../../backend/app/modules/reviews/publication_service.py)에서 처리합니다. 전송 결과가 불확실하면 기존 리뷰를 확인하고 확인 결과를 외부 실행 이력에 기록합니다.
+
+자동 PR 리뷰를 운영에 연결할 때 공용 Tunnel에 별도 웹훅 호스트(예: `webhook.example.com`)를 등록하고 원본을 `http://pixel-agent-office-web:8081`로 지정합니다. 이 호스트는 `POST /api/webhooks/github`만 전달하며, FastAPI가 GitHub 요청의 서명을 검증합니다.
+
+GitHub App에 `https://webhook.example.com/api/webhooks/github`를 등록하고 PR 이벤트를 구독합니다. 서버 `.env`의 `GITHUB_WEBHOOK_SECRET`을 GitHub 웹훅 시크릿과 맞춥니다. 운영자가 시험 저장소의 `auto_review.enabled`를 켜고 허용 이벤트·브랜치·작성자·라벨·초안 조건을 확인합니다. 권한 모드 C의 자동 리뷰에는 `auto_review.confirm_autonomous: true`도 필요합니다. 정책에 맞는 PR 이벤트에서 리뷰가 등록되고 같은 전달을 재전송해도 작업이 중복 생성되지 않는지 시험합니다. [저장소 설정 예제](../../config/repos.example.yaml) · [GitHub App 웹훅 가이드](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/using-webhooks-with-github-apps)

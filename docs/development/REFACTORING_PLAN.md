@@ -291,9 +291,9 @@ PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize
 |---|---|---|
 | README.md | README.md | 소개, 실제 기술 스택, 빠른 시작, 문서 색인 |
 | frontend/README.md | frontend/README.md | 프론트엔드 실제 구조 및 개발 명령, 공통 설명은 링크 |
-| docs/BACKUP_RESTORE.md | docs/operations/BACKUP_AND_RECOVERY.md | SQLite WAL, 실제 볼륨, 백업·복원 검증 |
+| docs/BACKUP_RESTORE.md | [docs/operations/BACKUP_AND_RECOVERY.md](../operations/BACKUP_AND_RECOVERY.md) | R6-01 이동 및 SQLite WAL·볼륨·백업 복원 절차 검증 |
 | docs/COMMIT_CONVENTION.md | docs/development/COMMIT_CONVENTION.md | 기존 세부 규칙 보존, AGENTS.md와 일치 |
-| docs/DEPLOYMENT.md | docs/operations/DEPLOYMENT_GUIDE.md | Compose migrate/api/worker/web, 환경 변수, health, 롤백 |
+| docs/DEPLOYMENT.md | [docs/operations/DEPLOYMENT_GUIDE.md](../operations/DEPLOYMENT_GUIDE.md) | R6-01 이동 및 Compose 4서비스·헬스체크·롤백 절차 정합화 |
 | docs/DESIGN_SYSTEM.md | docs/architecture/DESIGN_SYSTEM.md | CSS 토큰, 공통 UI, 반응형 기준 |
 | docs/UI_UX_ARCHITECTURE.md | docs/architecture/UI_UX_ARCHITECTURE.md | React Feature, PixiJS bridge, 상태 및 화면 구조 |
 | docs/UI_UX_VERIFICATION.md | docs/development/UI_UX_VERIFICATION.md | 실제 테스트 및 수동 검증 기준 |
