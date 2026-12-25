@@ -294,8 +294,8 @@ PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize
 | docs/BACKUP_RESTORE.md | [docs/operations/BACKUP_AND_RECOVERY.md](../operations/BACKUP_AND_RECOVERY.md) | R6-01 이동 및 SQLite WAL·볼륨·백업 복원 절차 검증 |
 | docs/COMMIT_CONVENTION.md | docs/development/COMMIT_CONVENTION.md | 기존 세부 규칙 보존, AGENTS.md와 일치 |
 | docs/DEPLOYMENT.md | [docs/operations/DEPLOYMENT_GUIDE.md](../operations/DEPLOYMENT_GUIDE.md) | R6-01 이동 및 Compose 4서비스·헬스체크·롤백 절차 정합화 |
-| docs/DESIGN_SYSTEM.md | docs/architecture/DESIGN_SYSTEM.md | CSS 토큰, 공통 UI, 반응형 기준 |
-| docs/UI_UX_ARCHITECTURE.md | docs/architecture/UI_UX_ARCHITECTURE.md | React Feature, PixiJS bridge, 상태 및 화면 구조 |
+| docs/DESIGN_SYSTEM.md | [docs/architecture/DESIGN_SYSTEM.md](../architecture/DESIGN_SYSTEM.md) | R6-02 이동 및 CSS 토큰·픽셀 에셋·라이선스 대조 |
+| docs/UI_UX_ARCHITECTURE.md | [docs/architecture/UI_UX_ARCHITECTURE.md](../architecture/UI_UX_ARCHITECTURE.md) | R6-02 이동 및 역할 지시·검색 결과·반응형 화면 흐름 정합화 |
 | docs/UI_UX_VERIFICATION.md | docs/development/UI_UX_VERIFICATION.md | 실제 테스트 및 수동 검증 기준 |
 | .github/pull_request_template.md | 동일 | 변경 요약, 문서·테스트 검증 항목 |
 | 신규 AGENTS.md | AGENTS.md | 에이전트 권한 및 개발 기준 |
