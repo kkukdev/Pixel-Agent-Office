@@ -16,10 +16,11 @@
 
 ## 검증 결과
 
-- [ ] `pnpm --dir frontend run lint`
-- [ ] `pnpm --dir frontend run build`
-- [ ] `uv run --directory backend python -m unittest discover -s tests -v`
+- [ ] CI `Backend checks` 통과 (unittest 및 Python import 경계)
+- [ ] CI `Frontend checks` 통과 (lint, 타입 검사·빌드, API 로그 테스트 및 프론트엔드 import 경계)
 - [ ] 브라우저 / 실사용 시나리오 확인
+
+<!-- 로컬 재현 명령은 README의 테스트 및 빌드 검증을 참고해 주세요. -->
 
 ---
 

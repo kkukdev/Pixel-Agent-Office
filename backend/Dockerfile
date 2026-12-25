@@ -1,4 +1,4 @@
-FROM ghcr.io/astral-sh/uv:0.13.9 AS uv
+FROM ghcr.io/astral-sh/uv:0.13 AS uv
 FROM python:3.13-slim-bookworm
 
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \

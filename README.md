@@ -147,14 +147,23 @@ pnpm run dev
 
 ### 4. 테스트 및 빌드 검증
 
-```bash
-# 백엔드 전체 단위 테스트 (backend/ 디렉토리)
-uv run python -m unittest discover -s tests -v
+[CI](.github/workflows/ci.yml)는 `main`·`develop` 대상 PR과 `main` 푸시에서 아래 검사를 실행합니다. CI와 Docker 빌드는 uv `0.13` 계열과 pnpm `12` 계열을 사용하며, 프로젝트 의존성은 `uv.lock`과 `pnpm-lock.yaml`로 고정합니다. PR의 Checks 탭에서 `Backend checks`와 `Frontend checks` 결과를 확인합니다. 브라우저 실사용 검증은 PR 체크리스트에 별도로 기록합니다.
 
-# 프런트엔드 린트 및 프로덕션 빌드 (frontend/ 디렉토리)
+로컬에서는 위에서 준비한 환경에서 아래 명령을 실행합니다.
+
+```bash
+# 백엔드 단위 테스트 및 import 경계 (backend/ 디렉토리)
+uv run --no-sync python -B scripts/check_import_boundaries.py
+uv run --no-sync python -B -m unittest discover -s tests -v
+
+# 프론트엔드 검증 (frontend/ 디렉토리)
+node scripts/check-import-boundaries.mjs
 pnpm run lint
+node --test tests/apiClientLogging.test.mjs
 pnpm run build
 ```
+
+백엔드 검사는 모듈 초기화 시점의 Python import 순환과 `app/core/`의 상위 계층 참조를 검사합니다. 지연된 호환 호출의 동작은 기존 회귀 테스트로 확인합니다. 프론트엔드 검사는 타입을 포함한 정적 import·재노출의 순환, 공통 코드의 앱·기능 참조, 엔진의 React·HTTP 의존, 앱 셸의 기능 공개 진입점 사용을 검사합니다.
 
 ## 프로젝트 구조
 

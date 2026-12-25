@@ -237,7 +237,7 @@ PixiJS 생명주기(create/destroy), ticker, listener, texture ownership, resize
 ### R5 — 품질 정비
 - [x] R5-01 호출처 확인 및 승인된 임시 호환 모듈·타입 재노출 제거
 - [x] R5-02 모듈 경계·권한 결정 롤백·API 오류 로그 회귀 검증 보강
-- [ ] lint/typecheck/import 경계 CI 적용
+- [x] R5-03 [CI](../../.github/workflows/ci.yml)에 기존 테스트·lint·타입 검사·빌드 및 import 경계 검사 연결
 - 완료: 기준선 대비 회귀 없음, 신규 경계 위반 없음.
 
 ### R6 — 기존 문서 전반 리팩터링
