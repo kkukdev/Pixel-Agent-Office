@@ -84,7 +84,7 @@ unset AGENT_SERVER_POC_TOKEN
 
 ## Codex CLI 실계정 읽기 검증
 
-P1-02의 [별도 Compose](compose.codex.yaml)는 공식 Codex CLI `0.180.0`을 비대화형으로 한 번 실행합니다. API·워커 연결은 P1-03 범위입니다. 먼저 위의 HTTP 테스트를 실행합니다. Linux에서 같은 명령을 실행하면 실제 모의 자식 프로세스의 취소·시간 초과 테스트도 실행됩니다.
+P1-02의 [별도 Compose](compose.codex.yaml)는 공식 Codex CLI `0.180.0`을 비대화형으로 한 번 실행합니다. 먼저 위의 HTTP 테스트를 실행합니다. Linux에서 같은 명령을 실행하면 실제 모의 자식 프로세스의 취소·시간 초과 테스트도 실행됩니다. Codex 실계정 확인과 아래의 샘플 워커 검증은 개별적으로 진행할 수 있습니다.
 
 Linux Docker 환경에서 사용자가 다음 항목을 준비합니다.
 
@@ -116,3 +116,20 @@ docker compose -f compose.codex.yaml run --rm --name pixel-office-codex-read cod
 - `completed`는 CLI 정상 종료와 샘플 본문 일치를 확인한 결과입니다.
 - `subscription_limit`은 구독 한도 소진이 확인된 상태입니다. 자동 재호출이나 API 키 전환을 수행하지 않습니다.
 - 실행 중 다른 터미널에서 `docker stop pixel-office-codex-read`로 취소할 수 있습니다. 시간 초과나 취소 시 어댑터가 같은 프로세스 그룹을 종료하고, 일회용 컨테이너 종료 시 남은 컨테이너 프로세스도 정리됩니다. 버전·로그인·샌드박스 확인을 포함한 실행 제한은 120초입니다. 실계정 확인 호출은 승인된 최대 3회 범위에서 진행합니다.
+
+## 통합 워커 샘플 검증
+
+`backend/`에서 기존 가상환경으로 아래 테스트를 실행합니다. 테스트가 임시 SQLite와 루프백 Agent Server를 기동하고, 통합 워커 CLI를 호출해 작업 상세와 SSE의 `queued → running → completed` 전이를 확인합니다. 인증 실패와 Lease 교체 후 응답도 검증합니다.
+
+```bash
+uv run --no-sync python -B -m unittest discover -s tests -p test_fixture_worker.py -v
+```
+
+수동 단건 실행은 임시 테스트 DB를 사용하는 백엔드와 샘플 Agent Server가 같은 루프백을 공유하는 테스트 환경에서 진행합니다. 일반 워커를 실행하기 전에 테스트 앱에서 프로젝트 없이 Developer 직접 명령 `poc:fixture-read`를 등록하고, 생성된 UUID를 `FIXTURE_TASK_ID`에 지정합니다. `AGENT_SERVER_POC_TOKEN`은 샘플 서버에 설정한 내부 테스트 토큰과 일치해야 합니다.
+
+```bash
+uv run --no-sync python -B -m app.tasks.unified_worker \
+  --fixture-task-id "$FIXTURE_TASK_ID" --fixture-runner-port 8080
+```
+
+명시한 대기 작업 한 건만 점유합니다. 통합 워커는 Agent Server에 고정 `fixture-read` 요청을 보내고, 작업 UUID와 Lease는 워커에 보관합니다. 결과는 기존 작업 상세에서 확인할 수 있으며, 구독 계정·API 공급자 호출은 발생하지 않습니다. 독립 [PoC Compose](compose.yaml)는 네트워크를 끈 구성이므로 호스트 워커와 함께 검증할 때는 위의 임시 DB·루프백 통합 테스트를 사용합니다.

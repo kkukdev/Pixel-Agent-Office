@@ -14,6 +14,9 @@ from app.modules.tasks.task_repository import CommandRoutingMode
 from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 
 
+FIXTURE_COMMAND_INSTRUCTION = "poc:fixture-read"
+
+
 @dataclass(frozen=True)
 class ClaimedCommandTask:
     """실행 임대를 획득한 역할 명령 작업 스냅샷"""
@@ -36,8 +39,9 @@ def claim_next_command_task(
     max_role_parallel_runs: int,
     max_model_parallel_runs: int | None,
     seat_role: AgentRole | None = None,
+    fixture_task_id: str | None = None,
 ) -> ClaimedCommandTask | None:
-    """지정 역할의 실행 가능 명령을 전역·역할·모델 한도 및 빈 좌석 조건 하에 1건 점유"""
+    """빈 좌석과 실행 한도 내 명령 한 건 점유, fixture ID 지정 시 해당 테스트 명령만 허용"""
     lease_token = str(uuid4())
     # MATERIALIZED CTE로 빈 좌석과 실행 가능 1순위 후보(선행 완료·재시도 시각 도래)를 고정해 단일 UPDATE로 원자적 점유
     row = connection.execute(
@@ -52,6 +56,15 @@ def claim_next_command_task(
                         candidate.status = 'waiting_retry' AND research_run.next_retry_at <= unixepoch()
                     ))
                     AND command.role_id = :role_id
+                    AND (:fixture_task_id IS NULL OR (
+                        candidate.task_id = :fixture_task_id
+                        AND candidate.status = 'queued'
+                        AND candidate.parent_task_id IS NULL
+                        AND candidate.target_repo_id IS NULL
+                        AND command.routing_mode = 'direct'
+                        AND command.instruction = :fixture_instruction
+                        AND research_run.task_id IS NULL
+                    ))
                     AND (candidate.parent_task_id IS NULL OR EXISTS (
                         SELECT 1 FROM tasks AS parent
                         WHERE parent.task_id = candidate.parent_task_id AND parent.status = 'waiting_children'
@@ -82,6 +95,8 @@ def claim_next_command_task(
             "lease_token": lease_token,
             "lease_seconds": TASK_LEASE_SECONDS,
             "role_id": role_id,
+            "fixture_task_id": fixture_task_id,
+            "fixture_instruction": FIXTURE_COMMAND_INSTRUCTION,
             "model": model,
             "max_concurrent_tasks": max_concurrent_tasks,
             "max_role_parallel_runs": max_role_parallel_runs,

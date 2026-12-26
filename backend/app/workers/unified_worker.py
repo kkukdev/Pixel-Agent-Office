@@ -1,16 +1,20 @@
 """PR 리뷰·전 역할 명령·정기 리서치를 단일 스레드 풀로 공정 처리하는 통합 워커 모듈"""
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from threading import Event
+from uuid import UUID
 
 from app.modules.agents.agent_settings import AgentSettingsError, load_agent_settings
 from app.infrastructure.llm.llm import LLMProviderError
 from app.infrastructure.llm.llm_providers import provider_has_key
 from app.core.operational_log import configure_worker_logging, log_event
 from app.modules.providers.provider_settings import ProviderSettingsError, resolve_role_models
+from app.modules.runtimes.fixture_client import FIXTURE_PORT, FixtureRunnerClient
 from app.modules.scheduling.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
+from app.modules.tasks.fixture_execution import run_fixture_command_task
 from app.workers.task_leases import TaskLeaseLostError
 from app.workers.unified_dispatch import (
     ClaimedUnifiedExecution as ClaimedUnifiedExecution,
@@ -124,30 +128,40 @@ def main() -> int:
         help=f"단일 스레드 풀 최대 동시 실행 워커 수(기본값: {DEFAULT_MAX_WORKERS})",
     )
     parser.add_argument("--watch", action="store_true", help="종료 요청까지 대기열을 계속 확인")
+    parser.add_argument("--fixture-task-id", type=UUID, help="지정한 읽기 전용 테스트 명령 한 건만 실행")
+    parser.add_argument("--fixture-runner-port", type=int, help=f"테스트 Agent Server 루프백 포트(기본 {FIXTURE_PORT})")
     args = parser.parse_args()
+
+    if args.fixture_task_id is None and args.fixture_runner_port is not None:
+        parser.error("--fixture-runner-port는 --fixture-task-id와 함께 지정해 주세요.")
+    if args.fixture_task_id is not None and (args.watch or args.roles is not None or args.model is not None):
+        parser.error("읽기 테스트 단건 모드에서는 --watch, --roles, --model을 지정할 수 없습니다.")
 
     if args.watch:
         configure_worker_logging()
 
     include_reviews = not args.no_reviews
     try:
-        _validate_startup_configuration(
-            roles=args.roles,
-            include_reviews=include_reviews,
-            model=args.model,
-        )
-        if args.watch:
-            return watch_unified_tasks(
+        if args.fixture_task_id is not None:
+            runner = FixtureRunnerClient(
+                token=os.getenv("AGENT_SERVER_POC_TOKEN", ""),
+                port=args.fixture_runner_port if args.fixture_runner_port is not None else FIXTURE_PORT,
+            )
+            result = run_fixture_command_task(args.fixture_task_id, runner)
+        else:
+            _validate_startup_configuration(
                 roles=args.roles,
                 include_reviews=include_reviews,
                 model=args.model,
-                max_workers=args.max_workers,
             )
-        result = run_next_unified_task(
-            roles=args.roles,
-            include_reviews=include_reviews,
-            model=args.model,
-        )
+            if args.watch:
+                return watch_unified_tasks(
+                    roles=args.roles,
+                    include_reviews=include_reviews,
+                    model=args.model,
+                    max_workers=args.max_workers,
+                )
+            result = run_next_unified_task(roles=args.roles, include_reviews=include_reviews, model=args.model)
     except (
         AgentSettingsError,
         LLMProviderError,
@@ -162,6 +176,9 @@ def main() -> int:
         return 1
 
     if result is None:
+        if args.fixture_task_id is not None:
+            print("지정한 읽기 테스트 작업이 대기 중이고 실행 한도에 여유가 있는지 확인해 주세요.", file=sys.stderr)
+            return 1
         print("지금 실행할 수 있는 대기 작업이 없습니다.")
         return 0
 
