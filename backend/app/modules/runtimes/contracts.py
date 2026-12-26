@@ -28,11 +28,26 @@ class RuntimeContract(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 
+class AntigravityOptions(RuntimeContract):
+    """CLI에 고정 전달할 모델 식별자와 선택적 추론 강도"""
+
+    model_id: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=96)]
+    effort: Literal["low", "medium", "high", "xhigh"] | None = None
+
+
 class RuntimeProfile(RuntimeContract):
     """실행기에 연결할 프로필 이름과 런타임 종류"""
 
     profile_id: ProfileId
     runtime: RuntimeKind
+    antigravity: AntigravityOptions | None = None
+
+    @model_validator(mode="after")
+    def check_runtime_options(self) -> "RuntimeProfile":
+        """Antigravity 실행기에서만 해당 모델 설정 허용"""
+        if self.antigravity is not None and self.runtime != "antigravity_cli":
+            raise ValueError("Antigravity 모델은 Antigravity CLI 프로필에만 지정할 수 있습니다.")
+        return self
 
     @property
     def capability(self) -> RuntimeCapability:

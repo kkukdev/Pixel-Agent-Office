@@ -5,6 +5,10 @@ profiles:
     runtime: codex_cli
   antigravity-read:
     runtime: antigravity_cli
+    antigravity:
+      model_id: gemini-helium
+      # 생략하면 공급자의 모델 기본 추론 강도 사용
+      effort: low
 
 # 키는 repos.yaml의 project_id. 스냅샷은 이미 승인된 읽기 전용 참조만 지정
 # projects:

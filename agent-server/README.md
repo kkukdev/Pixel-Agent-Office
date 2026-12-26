@@ -147,4 +147,80 @@ uv run --no-sync python -B -m app.tasks.unified_worker --runtime-task-id "$TASK_
 uv run --no-sync python -B -m app.tasks.unified_worker --runtime-task-id "$CLI_TASK_ID" --runtime-auto --runtime-capability workspace_read
 ```
 
-구독 CLI 분기는 `AGENT_SERVER_RUNTIME_PORT`와 `AGENT_SERVER_RUNTIME_TOKEN`에 설정한 루프백 실행기만 호출합니다. 인증된 연결에서 `/internal/runtime/readiness`, `/internal/runtime/execute`, `/internal/runtime/cancel`을 순서에 맞춰 사용합니다. 준비 상태 응답은 로그인 방식, 유료 구독, 추가 크레딧 차단, 사용 가능한 포함량과 확인 시각을 포함합니다. 실행 응답에는 요청과 동일한 시도 ID가 필요하며 취소 확인은 `{"stopped": true}`로 받습니다. 동봉된 P1 샘플 서버는 `/internal/runs`를 제공하며, 위 통합 테스트에서는 구독 엔드포인트를 제공하는 로컬 모의 실행기를 사용합니다. 실제 Codex 구독 계정의 Linux 검증과 Antigravity 연결은 후속 검증 범위입니다.
+구독 CLI 분기는 `AGENT_SERVER_RUNTIME_PORT`와 `AGENT_SERVER_RUNTIME_TOKEN`에 설정한 루프백 실행기만 호출합니다. 인증된 연결에서 `/internal/runtime/readiness`, `/internal/runtime/execute`, `/internal/runtime/cancel`을 사용합니다. 준비 상태 응답은 로그인 방식, 유료 구독, 추가 크레딧 차단, 사용 가능한 포함량과 확인 시각을 포함합니다. 실행 응답에는 요청과 동일한 시도 ID가 필요하며 취소 확인은 `{"stopped": true}`로 받습니다. P1 샘플 서버의 `/internal/runs`와 Antigravity 구독 실행기는 각각 별도 Compose로 기동합니다.
+
+## Antigravity CLI 개인 구독 읽기 PoC
+
+[Antigravity PoC Compose](compose.antigravity.yaml)는 Linux에서 공식 `agy` **1.6.4**를 non-root로 실행하고, 고정 샘플 한 파일만 읽기 전용으로 마운트합니다. 내부 계약은 `workspace_id=poc-fixture`, 샘플 원본 바이트의 SHA-256, 명령 `poc:antigravity-read`, `read-only`가 모두 일치해야 실행합니다. 포트 8080은 같은 네트워크 네임스페이스의 루프백에서 사용합니다.
+
+### 사용자 준비 및 직접 로그인
+
+1. Linux 테스트 호스트에서 [공식 1.6.4 배포 파일](https://github.com/google-antigravity/antigravity-cli/releases/expanded_assets/1.6.4) 중 맞는 아카이브를 받습니다. 다운로드 디렉터리에서 `sha256sum agy_cli_linux_x64.tar.gz` 또는 `sha256sum agy_cli_linux_arm64.tar.gz`로 게시된 체크섬을 확인한 뒤 `tar -xzf <검증한-아카이브> -C <비어-있는-전용-디렉터리>`로 풀고, 패키지 구성물이 함께 있는 `agy` 실행 파일의 디렉터리를 아래에 지정합니다.
+2. 저장소 밖에 전용 로그인 홈과 내부 토큰 파일을 준비합니다. Compose의 UID/GID `1000:1000`이 홈을 소유하도록 하고 권한을 `0700`으로 설정합니다. 토큰 파일에는 32~128자 URL-safe 내부 토큰 한 줄을 넣고 실행 UID가 읽을 수 있도록 제한합니다. Google 인증·모델 통신이 제한된 별도 테스트 네트워크를 사용합니다.
+3. Linux 호스트의 `agent-server/`에서 이미지를 빌드하고 로그인합니다. 본인의 유료 Google AI Pro·Ultra 플랜과 추가 크레딧 꺼짐을 공식 CLI 화면에서 확인합니다. `/config`에서 `Use AI Credits`를 끄고 전용 홈의 `.gemini/antigravity-cli/settings.json`에 `"useG1Credits": false`가 저장됐는지 확인합니다. 전용 홈에는 테스트에 필요한 공식 로그인 이외의 MCP·플러그인·훅 설정을 넣지 않습니다. [계정 로그인](https://antigravity.google/docs/install/?tab=cli) · [크레딧 설정](https://antigravity.google/docs/plans/)
+
+```bash
+export AGENT_SERVER_AGY_PACKAGE=/absolute/path/to/agy-package
+export AGENT_SERVER_AGY_HOME=/absolute/path/to/private-agy-home
+export AGENT_SERVER_AGY_TOKEN_FILE=/absolute/path/to/internal-token
+export AGENT_SERVER_AGY_NETWORK=approved-google-egress-network
+docker compose build
+docker compose -f compose.antigravity.yaml config --quiet
+docker compose -f compose.antigravity.yaml run --rm --entrypoint /opt/agy/agy antigravity-read --version
+docker compose -f compose.antigravity.yaml run --rm --entrypoint /opt/agy/agy antigravity-read login --no-browser
+```
+
+CLI 메뉴에서 계정과 유료 플랜 확인을 마친 사용자가 아래 명령으로 서버를 시작합니다. `--confirm-subscription-only`는 본인 구독 플랜과 비용 차단에 대한 운영자 확인입니다. 서버는 버전, 로그인 상태, 명시적 크레딧 설정과 선택 모델의 두 포함량 창을 다시 검사합니다. 인식하지 못한 카탈로그나 사용량 응답은 실행 불가로 처리합니다.
+
+```bash
+docker compose -f compose.antigravity.yaml run --rm --name pixel-office-antigravity-read antigravity-read --confirm-subscription-only
+```
+
+같은 루프백의 백엔드 테스트 환경에서는 [런타임 프로필 예제](../config/runtime-profiles.example.yaml)의 `antigravity.model_id`와 선택적 `effort`를 사용합니다. PoC 모델은 Gemini Helium과 Gemini Neon을 지원하며, 실제 계정에서 확인된 조합의 `--model`·`--effort`만 전달합니다. 강도를 비워 두면 CLI 기본 강도를 사용합니다. 작업 상태에는 원본 JSONL·stderr 대신 샘플 일치 결과나 정규화된 오류를 반영합니다. [공식 CLI 옵션](https://antigravity.google/docs/cli/reference/#command-line-flags) · [스트리밍 응답](https://antigravity.google/docs/cli/headless/#streaming-json)
+
+### 테스트 컨테이너 내부 읽기 요청 확인
+
+다른 터미널에서 실행합니다. 이 명령은 모델을 한 번 호출할 수 있으므로 모의 HTTP 검증을 먼저 수행하고 사용자 승인된 최대 3회 범위에서만 실행합니다.
+
+```bash
+docker exec -i pixel-office-antigravity-read python -B - <<'PY'
+import json
+from hashlib import sha256
+from http.client import HTTPConnection
+from pathlib import Path
+from time import time
+from uuid import uuid4
+
+profile = {
+    "profile_id": "antigravity-read", "runtime": "antigravity_cli",
+    "antigravity": {"model_id": "gemini-helium", "effort": "low"},
+}
+token = Path("/run/secrets/agent_server_runtime_token").read_text().strip()
+
+def post(path, payload):
+    """같은 루프백의 인증된 실행기에 요청 한 건 전달"""
+    client = HTTPConnection("127.0.0.1", 8080, timeout=125)
+    try:
+        client.request("POST", path, json.dumps(payload), {
+            "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+        })
+        response = client.getresponse()
+        return json.load(response)
+    finally:
+        client.close()
+
+readiness = post("/internal/runtime/readiness", profile)
+assert readiness.get("ready") is True, readiness.get("error_code")
+result = post("/internal/runtime/execute", {
+    "profile": profile, "instruction": "poc:antigravity-read", "permission_profile": "read-only",
+    "workspace": {"workspace_id": "poc-fixture",
+                  "snapshot_sha": sha256(Path("/workspace/workspace.txt").read_bytes()).hexdigest()},
+    "attempt": {key: str(uuid4()) for key in ("task_id", "run_id", "attempt_id")},
+    "deadline": int(time()) + 120,
+})
+assert result.get("status") == "completed", result.get("error_code")
+print("Antigravity 읽기 PoC 완료")
+PY
+```
+
+서버는 동시에 한 실행만 허용하고 같은 실행 ID의 중복 요청을 차단합니다. 동일 실행의 취소 요청이 오거나 마감 시각에 도달하면 프로세스 그룹을 정리합니다. 실계정 검증을 마치면 `docker stop pixel-office-antigravity-read`로 테스트 서버를 종료합니다.

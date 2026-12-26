@@ -37,6 +37,8 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
     """내부 요청의 Bearer 인증, 고정 작업 검증 및 결과 응답"""
 
     server: "FixtureRunner"
+    request_paths = (RUN_PATH,)
+    max_request_bytes = MAX_REQUEST_BYTES
 
     def do_POST(self) -> None:
         """인증된 읽기 전용 테스트 요청에 작업 공간의 고정 결과 반환"""
@@ -49,7 +51,7 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
             self._respond(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
             return
 
-        if self.path != RUN_PATH:
+        if self.path not in self.request_paths:
             self._respond(HTTPStatus.NOT_FOUND, {"error": "not_found"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -61,7 +63,7 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
             self._respond(HTTPStatus.BAD_REQUEST, {"error": "invalid_content_length"})
             return
         length = lengths[0]
-        if len(length) > len(str(MAX_REQUEST_BYTES)) or int(length) > MAX_REQUEST_BYTES:
+        if len(length) > len(str(self.max_request_bytes)) or int(length) > self.max_request_bytes:
             self._respond(HTTPStatus.CONTENT_TOO_LARGE, {"error": "request_too_large"})
             return
 
@@ -76,13 +78,17 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             self._respond(HTTPStatus.BAD_REQUEST, {"error": "invalid_json"})
             return
+        self._dispatch(request)
+
+    def _dispatch(self, request: object) -> None:
+        """고정 샘플 요청과 일치하면 읽기 결과 반환"""
         if request != RUN_REQUEST:
             self._respond(HTTPStatus.UNPROCESSABLE_CONTENT, {"error": "unsupported_request"})
             return
 
         self._respond(HTTPStatus.OK, {"status": "completed", "summary": self.server.summary})
 
-    def _respond(self, status: HTTPStatus, payload: dict[str, str]) -> None:
+    def _respond(self, status: HTTPStatus, payload: dict[str, object]) -> None:
         """길이를 명시한 UTF-8 JSON 응답 전송"""
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)

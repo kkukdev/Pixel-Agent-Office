@@ -102,6 +102,8 @@ P1-03에서는 [통합 워커의 명시적 단건 모드](../../agent-server/REA
 
 스냅샷 QA는 기존 Gemini API를 재사용한다. Antigravity CLI의 개인 유료 구독 인증은 독립 런타임의 검증 범위다. [Gemini 스냅샷 QA 계약](#71-gemini-스냅샷-qa-계약)
 
+P3-03의 [Antigravity 읽기 PoC](../../agent-server/README.md#antigravity-cli-개인-구독-읽기-poc)는 공식 CLI `1.6.4`를 고정 테스트 환경에서 호출한다. 접수된 프로필의 모델과 추론 강도를 준비 상태 조회와 단일 읽기 실행에 전달한다. 워커는 접수 이후 해당 설정이 바뀌면 실행을 중단한다. 실행기는 고정 샘플의 해시·권한, 계정 및 포함량을 확인하고 취소 시 같은 프로세스 그룹을 정리한다. 설정 화면에서 모델·강도를 선택하고 저장하는 경로는 P3-04에 둔다.
+
 ## 7. GPT ↔ Gemini 협업
 
 기존 PM DAG와 plan_repository의 attach_task_plan / advance_task_plan 호출 지점을 활용한다. 별도 A2A/MCP는 MVP 필수 아님. PM 계획의 하위 작업에 runtime profile, input artifact IDs, expected output schema, snapshot SHA를 연결한다. 작업 A 결과를 DB에 저장하고 의존 작업 B에 필요한 부분만 전달한다. 예: Gemini Planner(API) → Codex Developer(CLI) → Gemini QA(API, diff + test report) → Codex 수정 → 사용자 승인. 수정 반복은 기본 최대 2회 제안; DAG 자체는 순환 금지, 재작업은 새로운 단계로 추가. 서로의 CLI나 인증정보를 직접 호출/공유하지 않는다.

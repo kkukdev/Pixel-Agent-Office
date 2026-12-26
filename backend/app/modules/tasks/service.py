@@ -186,7 +186,9 @@ def enqueue_command(
         except (OSError, ValueError):
             raise InvalidCommandError("선택한 런타임과 프로젝트 설정을 확인해 주세요.") from None
         runtime_choice = RuntimeCommandChoice(
-            selection=selection, profile=RuntimeProfile(profile_id=profile.profile_id, runtime=profile.runtime),
+            selection=selection, profile=RuntimeProfile(
+                profile_id=profile.profile_id, runtime=profile.runtime, antigravity=profile.antigravity,
+            ),
             project_id=request.project_id, workspace=workspace,
         )
 

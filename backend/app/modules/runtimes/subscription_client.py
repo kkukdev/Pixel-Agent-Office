@@ -12,6 +12,8 @@ from app.modules.runtimes.runner_transport import LoopbackRunner, RunnerRequestE
 
 SUBSCRIPTION_TIMEOUT_SECONDS = 120
 SUBSCRIPTION_ADMIN_TIMEOUT_SECONDS = 5
+# Antigravity는 여러 독립 CLI 조회로 계정·모델별 한도를 확인
+ANTIGRAVITY_READINESS_TIMEOUT_SECONDS = 18
 
 
 class SubscriptionRunner(Protocol):
@@ -35,7 +37,10 @@ class SubscriptionRunnerClient(LoopbackRunner):
 
     def readiness(self, profile: RuntimeProfile) -> SubscriptionReadiness:
         """공급자 로그인·구독·추가 결제 차단에 대한 구조화된 조회 응답 검증"""
-        response = self.post("/internal/runtime/readiness", profile.model_dump(), timeout=SUBSCRIPTION_ADMIN_TIMEOUT_SECONDS)
+        timeout = ANTIGRAVITY_READINESS_TIMEOUT_SECONDS if profile.runtime == "antigravity_cli" else SUBSCRIPTION_ADMIN_TIMEOUT_SECONDS
+        response = self.post(
+            "/internal/runtime/readiness", profile.model_dump(exclude_none=True), timeout=timeout,
+        )
         try:
             return SubscriptionReadiness.model_validate(response)
         except ValidationError:
@@ -46,7 +51,7 @@ class SubscriptionRunnerClient(LoopbackRunner):
         remaining = request.deadline - time()
         if remaining <= 0:
             raise RunnerRequestError("timeout")
-        response = self.post("/internal/runtime/execute", request.model_dump(), timeout=remaining)
+        response = self.post("/internal/runtime/execute", request.model_dump(exclude_none=True), timeout=remaining)
         try:
             return RuntimeResult.model_validate(response)
         except ValidationError:
@@ -74,6 +79,8 @@ def check_subscription_account(runner: SubscriptionRunner, profile: RuntimeProfi
     """준비 상태 조회 결과가 승인된 유료 로그인, 비용 차단, 신선한 구독량인지 확인"""
     started_at = int(time())
     readiness = runner.readiness(profile)
+    if readiness.error_code in ("configuration", "credits_not_blocked", "connection", "timeout", "invalid_response"):
+        raise RunnerRequestError(readiness.error_code)
     required_auth = "chatgpt" if profile.runtime == "codex_cli" else "google"
     if readiness.auth_mode != required_auth or not readiness.paid_subscription:
         raise RunnerRequestError("authentication")

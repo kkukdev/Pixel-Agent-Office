@@ -66,7 +66,12 @@ class RuntimeDispatchTests(unittest.TestCase):
         self.enterContext(patch.object(runtime_execution, "load_scheduler_settings", return_value=SchedulerSettings()))
         self.enterContext(patch.object(runtime_execution, "load_allowed_repositories", return_value={"example": PROJECT}))
         self.settings = runtime_profiles.RuntimeProfileSettings.model_validate({
-            "profiles": {"codex-read": {"runtime": "codex_cli"}, "antigravity-read": {"runtime": "antigravity_cli"}},
+            "profiles": {
+                "codex-read": {"runtime": "codex_cli"},
+                "antigravity-read": {
+                    "runtime": "antigravity_cli", "antigravity": {"model_id": "gemini-helium", "effort": "low"},
+                },
+            },
             "projects": {"example": {
                 "allowed_profiles": ["existing-api", "codex-read", "antigravity-read"],
                 "automatic": {"text": "existing-api", "workspace_read": "codex-read"},
@@ -281,3 +286,18 @@ class RuntimeDispatchTests(unittest.TestCase):
         self.assertEqual(execution_request["workspace"], WORKSPACE.model_dump())
         self.assertNotIn("lease_token", execution_request)
         self.assertEqual(self._state(task_id)["result_markdown"], "루프백 자료")
+        self.assertNotIn("antigravity", execution_request["profile"])
+
+        requests.clear()
+        antigravity_task = self._queue()
+        args = ["worker", "--runtime-task-id", str(antigravity_task), "--runtime-profile", "antigravity-read",
+                "--runtime-capability", "workspace_read"]
+        with (
+            patch.object(sys, "argv", args),
+            patch.dict(os.environ, {"AGENT_SERVER_RUNTIME_PORT": str(server.server_port), "AGENT_SERVER_RUNTIME_TOKEN": token}),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(unified_worker.main(), 0)
+        self.assertEqual(requests[0][2]["antigravity"], {"model_id": "gemini-helium", "effort": "low"})
+        self.assertEqual(requests[0][2], requests[1][2]["profile"])
+        self.assertEqual(self._state(antigravity_task)["result_markdown"], "루프백 자료")

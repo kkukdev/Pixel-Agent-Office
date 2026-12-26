@@ -220,8 +220,8 @@ def _claim_runtime_command(
         )
         # 자동 선택도 접수 시 확정하므로 정책 변경으로 다른 모델이나 스냅샷으로 바뀌는 호출 방지
         if choice is not None and (
-            (profile.profile_id, profile.runtime, workspace) !=
-            (choice.profile.profile_id, choice.profile.runtime, choice.workspace)
+            (profile.profile_id, profile.runtime, profile.antigravity, workspace) !=
+            (choice.profile.profile_id, choice.profile.runtime, choice.profile.antigravity, choice.workspace)
         ):
             raise RuntimeProfileError("접수 이후 런타임 선택 설정이 변경됐습니다.")
     except (ValueError, OSError) as error:

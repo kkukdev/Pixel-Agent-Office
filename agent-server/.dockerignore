@@ -3,3 +3,5 @@
 !server.py
 !adapters/
 !adapters/codex.py
+!adapters/antigravity.py
+!antigravity_server.py

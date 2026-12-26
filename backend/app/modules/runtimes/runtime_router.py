@@ -89,7 +89,7 @@ def read_runtime_catalog(
 
     profiles = {DEFAULT_API_PROFILE: RuntimeProfile(profile_id=DEFAULT_API_PROFILE, runtime="api")}
     profiles.update({
-        profile_id: RuntimeProfile(profile_id=profile_id, runtime=definition.runtime)
+        profile_id: RuntimeProfile(profile_id=profile_id, runtime=definition.runtime, antigravity=definition.antigravity)
         for profile_id, definition in settings.profiles.items()
     })
     projects = []

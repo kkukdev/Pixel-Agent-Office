@@ -1,0 +1,51 @@
+name: pixel-agent-office-antigravity-poc
+
+services:
+  antigravity-read:
+    image: pixel-agent-office-agent-server-poc:local
+    pull_policy: never
+    entrypoint: ["python", "antigravity_server.py"]
+    command: []
+    init: true
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 1g
+    cpus: 1.0
+    stop_grace_period: 20s
+    tmpfs: ["/tmp:size=64m,mode=1777,nosuid,nodev"]
+    # 공식 로그인과 실행이 같은 전용 홈을 사용하고, 서비스 포트는 컨테이너 루프백에만 바인딩
+    environment:
+      HOME: /agy-home
+    volumes:
+      - type: bind
+        source: ${AGENT_SERVER_AGY_PACKAGE:?공식 Antigravity 패키지 디렉터리 필요}
+        target: /opt/agy
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${AGENT_SERVER_AGY_HOME:?전용 Antigravity 인증 홈 필요}
+        target: /agy-home
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./fixtures/workspace.txt
+        target: /workspace/workspace.txt
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets: [agent_server_runtime_token]
+    networks: [antigravity-egress]
+
+secrets:
+  agent_server_runtime_token:
+    file: ${AGENT_SERVER_AGY_TOKEN_FILE:?내부 실행기 토큰 파일 필요}
+
+networks:
+  antigravity-egress:
+    # 운영자가 Google 인증·모델 통신 범위만 허용한 전용 네트워크 연결
+    external: true
+    name: ${AGENT_SERVER_AGY_NETWORK:?공급자 통신이 제한된 테스트 네트워크 필요}

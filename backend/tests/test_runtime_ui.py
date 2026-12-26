@@ -62,7 +62,12 @@ class RuntimeScreenTests(unittest.TestCase):
             self.enterContext(patch.object(module, "load_scheduler_settings", return_value=SchedulerSettings()))
         self.enterContext(patch.object(runtime_execution, "load_allowed_repositories", return_value={PROJECT_ID: PROJECT}))
         self.settings = runtime_profiles.RuntimeProfileSettings.model_validate({
-            "profiles": {"codex-read": {"runtime": "codex_cli"}, "antigravity-read": {"runtime": "antigravity_cli"}},
+            "profiles": {
+                "codex-read": {"runtime": "codex_cli"},
+                "antigravity-read": {
+                    "runtime": "antigravity_cli", "antigravity": {"model_id": "gemini-helium", "effort": "low"},
+                },
+            },
             "projects": {
                 PROJECT_ID: {
                     "allowed_profiles": ["existing-api", "codex-read", "antigravity-read"],
@@ -208,6 +213,23 @@ class RuntimeScreenTests(unittest.TestCase):
                          ("antigravity-read", "subscription_limit", RESET_AT))
         self.runner.cancel.assert_called_once()
         self.api_key.assert_not_called()
+
+    def test_work_is_blocked_when_antigravity_effort_changes_after_enqueue(self) -> None:
+        """같은 프로필의 추론 강도가 바뀌어도 이미 접수한 명령은 다른 값으로 실행하지 않음"""
+        task_id = self._enqueue(project_id=PROJECT_ID, runtime={
+            "mode": "manual", "profile_id": "antigravity-read", "capability": "workspace_read",
+        })
+        policy = self.settings.model_copy(deep=True)
+        original = policy.profiles["antigravity-read"].antigravity
+        assert original is not None
+        policy.profiles["antigravity-read"] = policy.profiles["antigravity-read"].model_copy(
+            update={"antigravity": original.model_copy(update={"effort": "high"})},
+        )
+        self.rules.return_value = policy
+        self.assertEqual(self._run(task_id), (task_id, "failed"))
+        self.assertEqual(self.client.get(f"/api/tasks/{task_id}").json()["runtime"]["error_code"], "configuration")
+        self.runner.readiness.assert_not_called()
+        self.runner.execute.assert_not_called()
 
     def test_legacy_command_access_and_runtime_capability_validation(self) -> None:
         """기존 미지정 명령과 미승인 프로젝트·PM·기능 불일치 요청 확인"""

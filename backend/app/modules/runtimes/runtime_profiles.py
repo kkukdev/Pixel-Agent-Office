@@ -2,14 +2,14 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from app.core.paths import PROJECT_ROOT
 from app.modules.providers.provider_settings import RoleModels, resolve_role_models
 from app.modules.runtimes.contracts import (
-    ProfileId, RuntimeCapability, RuntimeContract, RuntimeProfile, RuntimeSelection, RuntimeWorkspace,
+    AntigravityOptions, ProfileId, RuntimeCapability, RuntimeContract, RuntimeProfile, RuntimeSelection, RuntimeWorkspace,
 )
 
 
@@ -32,6 +32,14 @@ class RuntimeProfileDefinition(RuntimeContract):
     """YAML에서 허용하는 런타임 선언, 인증정보와 테스트 실행기 등록 제외"""
 
     runtime: Literal["api", "codex_cli", "antigravity_cli"]
+    antigravity: AntigravityOptions | None = None
+
+    @model_validator(mode="after")
+    def check_runtime_options(self) -> "RuntimeProfileDefinition":
+        """런타임과 모델 옵션이 일치하는 선언만 허용"""
+        if self.antigravity is not None and self.runtime != "antigravity_cli":
+            raise ValueError("Antigravity 모델은 Antigravity CLI 프로필에만 지정할 수 있습니다.")
+        return self
 
 
 class ProjectRuntimeRules(RuntimeContract):
@@ -79,7 +87,7 @@ def resolve_runtime_profile(
         return ApiRuntimeProfile(profile_id=profile_id, models=resolve_role_models(role_id, model_override))
     if model_override is not None:
         raise RuntimeProfileError("기존 API 모델 오버라이드는 CLI 프로필에 적용할 수 없습니다.")
-    return RuntimeProfile(profile_id=profile_id, runtime=definition.runtime)
+    return RuntimeProfile(profile_id=profile_id, runtime=definition.runtime, antigravity=definition.antigravity)
 
 
 def select_runtime_profile(
