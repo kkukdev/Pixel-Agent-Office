@@ -1,0 +1,203 @@
+"""명시적으로 지정한 직접 명령의 프로필 분배, 준비 상태와 구독 한도 처리"""
+
+from time import time
+from uuid import UUID
+
+from pydantic import ValidationError
+from ruamel.yaml.error import YAMLError
+
+from app.core.database import engine
+from app.core.operational_log import log_event, trace_external_request
+from app.infrastructure.llm.llm import LLMProviderError
+from app.infrastructure.llm.llm_providers import provider_has_key
+from app.modules.agents.agent_settings import AgentSettingsError, load_agent_settings
+from app.modules.projects.repository_settings import load_allowed_repositories
+from app.modules.runtimes.contracts import (
+    RuntimeAttempt, RuntimeCapability, RuntimeEvent, RuntimeProfile, RuntimeRequest, RuntimeResult,
+    RuntimeRun, RuntimeSelection, RuntimeWorkspace,
+)
+from app.modules.runtimes.runner_transport import RunnerRequestError
+from app.modules.runtimes.runtime_profiles import ApiRuntimeProfile, RuntimeProfileError, select_runtime_profile
+from app.modules.runtimes.runtime_repository import append_runtime_event, last_subscription_limit, reserve_runtime_attempt
+from app.modules.runtimes.subscription_client import SUBSCRIPTION_TIMEOUT_SECONDS, SubscriptionRunner, configured_subscription_runner
+from app.modules.scheduling.scheduler_settings import load_scheduler_settings
+from app.modules.tasks.command_outcome import CommandExecutionStatus, persist_command_outcome, persist_runtime_terminal
+from app.modules.tasks.command_repository import (
+    SUBSCRIPTION_LEASE_PREFIX, ClaimedCommandTask, claim_next_command_task, read_runtime_command_target,
+)
+from app.modules.tasks.command_runner import ClaimedCommandExecution, execute_claimed_command_task
+from app.workers.model_execution import TaskModelRunner
+from app.workers.task_leases import TaskLeaseLostError
+
+
+def _project_id(repo_id: int | None) -> str | None:
+    """저장된 작업의 저장소 ID를 허용 목록의 프로젝트로 역조회"""
+    if repo_id is None:
+        return None
+    try:
+        repositories = load_allowed_repositories()
+    except (OSError, ValueError, YAMLError):
+        raise RuntimeProfileError("프로젝트 런타임 선택에 필요한 허용 저장소 설정을 확인해 주세요.") from None
+    project = next((repo for repo in repositories.values() if repo.repo_id == repo_id), None)
+    if project is None:
+        raise RuntimeProfileError("작업의 저장소가 허용 프로젝트 목록에 없습니다.")
+    return project.project_id
+
+
+def _start_attempt(task: ClaimedCommandTask, run: RuntimeRun) -> RuntimeRun:
+    """외부 호출 전에 기존 임대와 현재 시도의 실행 시작을 원자적으로 기록"""
+    event = RuntimeEvent(run_id=run.run_id, attempt_id=run.attempt_id, seq=run.last_seq + 1, kind="started")
+    with engine.begin() as connection:
+        if not append_runtime_event(connection, event, lease_token=task.lease_token):
+            raise TaskLeaseLostError("현재 런타임 실행 시도를 시작할 수 없습니다.")
+    return run.model_copy(update={"status": "running", "last_seq": event.seq})
+
+
+def _check_subscription(runner: SubscriptionRunner, profile: RuntimeProfile) -> None:
+    """공식 계정·유료 구독·초과 과금 차단과 신선한 포함량 확인을 모두 요구"""
+    started_at = int(time())
+    readiness = runner.readiness(profile)
+    required_auth = "chatgpt" if profile.runtime == "codex_cli" else "google"
+    if readiness.auth_mode != required_auth or not readiness.paid_subscription:
+        raise RunnerRequestError("authentication")
+    if not readiness.credits_blocked:
+        raise RunnerRequestError("credits_not_blocked")
+    if readiness.included_quota_available is False or readiness.error_code == "subscription_limit":
+        raise RunnerRequestError("subscription_limit")
+    if not readiness.ready or readiness.error_code is not None:
+        raise RunnerRequestError(readiness.error_code or "configuration")
+    checked_at = readiness.checked_at
+    if readiness.included_quota_available is not True or checked_at is None or not started_at <= checked_at <= int(time()):
+        raise RunnerRequestError("configuration")
+    with engine.connect() as connection:
+        blocked_at = last_subscription_limit(connection, profile.runtime)
+    if blocked_at is not None and checked_at <= blocked_at:
+        raise RunnerRequestError("subscription_limit")
+
+
+def _stop_subscription(runner: SubscriptionRunner, attempt: RuntimeAttempt) -> None:
+    """동일 실행 시도의 종료를 요청하고 종료 확인 실패는 원문 없이 기록"""
+    try:
+        runner.cancel(attempt)
+    except RunnerRequestError as error:
+        log_event("runtime_cancel_unconfirmed", worker="unified", task_id=attempt.task_id, error_code=error.code)
+
+
+def _finish_selected(
+    task: ClaimedCommandTask, role_id: str, run: RuntimeRun, result: RuntimeResult,
+) -> tuple[str, CommandExecutionStatus]:
+    """런타임 종료와 기존 큐·SSE 이력을 같은 트랜잭션으로 반영"""
+    error_code = None if result.status == "completed" else result.error_code or (
+        "timeout" if result.status == "timed_out" else "execution_failed"
+    )
+    with engine.begin() as connection:
+        persist_runtime_terminal(connection, task, run, status=result.status, error_code=error_code)
+        status = persist_command_outcome(
+            connection, task, role_id=role_id, plan=None,
+            result=result.summary if error_code is None else None, error_code=error_code, retryable=False,
+        )
+    log_event("task_outcome", worker="unified", task_id=task.task_id, role_id=role_id, operation=run.runtime,
+              status=status, error_code=error_code)
+    return task.task_id, status
+
+
+def _execute_subscription(
+    task: ClaimedCommandTask, role_id: str, run: RuntimeRun, profile: RuntimeProfile, workspace: RuntimeWorkspace,
+    runner: SubscriptionRunner | None,
+) -> tuple[str, CommandExecutionStatus]:
+    """구독 준비 실패를 저장하고 승인된 읽기 요청은 한 번만 전송"""
+    attempt = RuntimeAttempt(task_id=task.task_id, run_id=run.run_id, attempt_id=run.attempt_id)
+    try:
+        if runner is None:
+            try:
+                runner = configured_subscription_runner()
+            except ValueError:
+                raise RunnerRequestError("configuration") from None
+            if runner is None:
+                raise RunnerRequestError("configuration")
+        _check_subscription(runner, profile)
+    except RunnerRequestError as error:
+        result = RuntimeResult(attempt=attempt, status="failed", error_code=error.code)
+        return _finish_selected(task, role_id, run, result)
+
+    run = _start_attempt(task, run)
+    request = RuntimeRequest(
+        attempt=attempt, profile=profile, workspace=workspace, instruction=task.instruction,
+        permission_profile="read-only", deadline=int(time()) + SUBSCRIPTION_TIMEOUT_SECONDS,
+    )
+    try:
+        with trace_external_request(task.task_id, "agent_server", profile.runtime):
+            result = runner.execute(request)
+            if result.attempt != attempt or (
+                result.status == "completed" and (not (result.summary or "").strip() or result.error_code)
+            ):
+                raise RunnerRequestError("invalid_response")
+            if time() >= request.deadline:
+                raise RunnerRequestError("timeout")
+    except RunnerRequestError as error:
+        _stop_subscription(runner, attempt)
+        result = RuntimeResult(
+            attempt=attempt, status="timed_out" if error.code == "timeout" else "failed", error_code=error.code,
+        )
+    else:
+        if result.error_code == "subscription_limit" or result.status == "timed_out":
+            _stop_subscription(runner, attempt)
+        if result.error_code == "subscription_limit":
+            result = RuntimeResult(attempt=attempt, status="failed", error_code="subscription_limit")
+
+    return _finish_selected(task, role_id, run, result)
+
+
+def run_runtime_command_task(
+    task_id: UUID, *, selection: RuntimeSelection, capability: RuntimeCapability, runner: SubscriptionRunner | None = None,
+) -> tuple[str, CommandExecutionStatus] | None:
+    """지정 작업의 런타임을 최초 선택하고 기존 한도·Lease에서 한 번만 실행"""
+    with engine.connect() as connection:
+        target = read_runtime_command_target(connection, str(task_id))
+    if target is None:
+        return None
+    agents = load_agent_settings()
+    role = next((item for item in agents.roles if item.role_id == target.role_id), None)
+    if role is None:
+        raise AgentSettingsError("작업의 역할을 오피스 설정에서 찾을 수 없습니다.")
+    try:
+        profile, workspace = select_runtime_profile(
+            role.role_id, project_id=_project_id(target.repo_id), capability=capability, selection=selection,
+        )
+    except ValidationError:
+        raise RuntimeProfileError("런타임 선택에 필요한 프로젝트 설정을 확인해 주세요.") from None
+    scheduler = load_scheduler_settings()
+    api = profile if isinstance(profile, ApiRuntimeProfile) else None
+    with engine.begin() as connection:
+        task = claim_next_command_task(
+            connection, role_id=role.role_id, seat_role=role, runtime_target=target, subscription=api is None,
+            model=api.models.primary.execution_key if api else f"{SUBSCRIPTION_LEASE_PREFIX}{profile.runtime}",
+            max_concurrent_tasks=scheduler.max_concurrent_tasks, max_role_parallel_runs=role.max_parallel_runs,
+            max_model_parallel_runs=scheduler.model_limit(api.models.primary) if api else 1,
+        )
+        if task is None:
+            return None
+        reservation = reserve_runtime_attempt(
+            connection, task_id=task.task_id, lease_token=task.lease_token, profile=profile, selection=selection,
+        )
+        if not reservation.created:
+            raise TaskLeaseLostError("이미 예약된 런타임 실행 시도입니다.")
+
+    run = reservation.run
+    if api is not None:
+        error_code = "authentication"
+        try:
+            key_available = provider_has_key(api.models.primary.provider)
+        except LLMProviderError:
+            key_available = False
+            error_code = "configuration"
+        if not key_available:
+            result = RuntimeResult(attempt=run, status="failed", error_code=error_code)
+            return _finish_selected(task, role.role_id, run, result)
+        started = _start_attempt(task, run)
+        model_runner = TaskModelRunner(task.task_id, task.lease_token, api.models, scheduler)
+        claimed = ClaimedCommandExecution(role.role_id, role, tuple(agents.roles), task, (), model_runner)
+        return execute_claimed_command_task(claimed, runtime_run=started)
+
+    assert workspace is not None
+    return _execute_subscription(task, role.role_id, run, profile, workspace, runner)

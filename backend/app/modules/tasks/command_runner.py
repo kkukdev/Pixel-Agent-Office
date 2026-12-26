@@ -16,7 +16,8 @@ from app.infrastructure.llm.llm_providers import (
 )
 from app.core.operational_log import log_event, trace_external_request
 from app.modules.providers.provider_settings import ModelReference, resolve_role_models
-from app.modules.tasks.command_outcome import CommandExecutionStatus, persist_command_outcome
+from app.modules.runtimes.contracts import RuntimeRun
+from app.modules.tasks.command_outcome import CommandExecutionStatus, persist_command_outcome, persist_runtime_terminal
 from app.modules.tasks.command_repository import (
     ClaimedCommandTask,
     claim_next_command_task,
@@ -230,6 +231,8 @@ def claim_next_command_execution(
 
 def execute_claimed_command_task(
     claimed: ClaimedCommandExecution,
+    *,
+    runtime_run: RuntimeRun | None = None,
 ) -> tuple[str, CommandExecutionStatus]:
     """점유된 역할 명령 1건의 PM 계획 수립 또는 직접 응답 생성·저장 수행"""
     task = claimed.task
@@ -313,6 +316,11 @@ def execute_claimed_command_task(
 
     # 외부 모델 호출이 끝난 뒤 결과와 후속 상태를 한 트랜잭션에 반영
     with engine.begin() as connection:
+        if runtime_run is not None:
+            persist_runtime_terminal(
+                connection, task, runtime_run,
+                status="completed" if error_code is None else "failed", error_code=error_code,
+            )
         status = persist_command_outcome(
             connection,
             task,

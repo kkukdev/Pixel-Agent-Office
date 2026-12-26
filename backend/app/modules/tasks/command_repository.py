@@ -15,6 +15,28 @@ from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, Pe
 
 
 FIXTURE_COMMAND_INSTRUCTION = "poc:fixture-read"
+SUBSCRIPTION_LEASE_PREFIX = "subscription-cli:"
+
+
+@dataclass(frozen=True)
+class RuntimeCommandTarget:
+    """큐에서 읽은 단일 직접 명령의 작업·역할·프로젝트 경계"""
+
+    task_id: str
+    role_id: str
+    repo_id: int | None
+
+
+def read_runtime_command_target(connection: Connection, task_id: str) -> RuntimeCommandTarget | None:
+    """실행 프로필을 적용할 수 있는 대기 중 독립 직접 명령만 조회"""
+    row = connection.execute(text("""
+        SELECT tasks.task_id, command.role_id, tasks.target_repo_id
+        FROM tasks JOIN task_commands AS command USING (task_id)
+        WHERE tasks.task_id = :task_id AND tasks.status = 'queued' AND tasks.parent_task_id IS NULL
+            AND command.routing_mode = 'direct' AND command.instruction != :fixture_instruction
+            AND NOT EXISTS (SELECT 1 FROM research_schedule_runs WHERE task_id = tasks.task_id)
+    """), {"task_id": task_id, "fixture_instruction": FIXTURE_COMMAND_INSTRUCTION}).one_or_none()
+    return RuntimeCommandTarget(*row) if row is not None else None
 
 
 @dataclass(frozen=True)
@@ -40,9 +62,18 @@ def claim_next_command_task(
     max_model_parallel_runs: int | None,
     seat_role: AgentRole | None = None,
     fixture_task_id: str | None = None,
+    runtime_target: RuntimeCommandTarget | None = None,
+    subscription: bool = False,
 ) -> ClaimedCommandTask | None:
-    """빈 좌석과 실행 한도 내 명령 한 건 점유, fixture ID 지정 시 해당 테스트 명령만 허용"""
+    """빈 좌석과 실행 한도 내에서 일반 또는 명시적으로 지정한 명령 한 건 점유"""
     lease_token = str(uuid4())
+    # 새 저장소 참조는 명시적 Runtime dispatch에만 적용해 기존 워커의 쿼리 계약 유지
+    runtime_filter = """
+        AND candidate.task_id = :runtime_task_id AND candidate.target_repo_id IS :runtime_repo_id
+        AND candidate.status = 'queued' AND command.routing_mode = 'direct' AND candidate.parent_task_id IS NULL
+        AND command.instruction != :fixture_instruction AND research_run.task_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM runtime_runs WHERE task_id = candidate.task_id)
+    """ if runtime_target is not None else ""
     # MATERIALIZED CTE로 빈 좌석과 실행 가능 1순위 후보(선행 완료·재시도 시각 도래)를 고정해 단일 UPDATE로 원자적 점유
     row = connection.execute(
         text(f"""
@@ -56,6 +87,7 @@ def claim_next_command_task(
                         candidate.status = 'waiting_retry' AND research_run.next_retry_at <= unixepoch()
                     ))
                     AND command.role_id = :role_id
+                    {runtime_filter}
                     AND (:fixture_task_id IS NULL OR (
                         candidate.task_id = :fixture_task_id
                         AND candidate.status = 'queued'
@@ -87,6 +119,11 @@ def claim_next_command_task(
             WHERE task_id = (SELECT task_id FROM next_command)
                 AND status = (SELECT status FROM next_command)
                 AND ({RUN_SLOT_AVAILABLE})
+                AND (NOT :subscription OR NOT EXISTS (
+                    SELECT 1 FROM tasks AS active_cli
+                    WHERE active_cli.status = 'running' AND active_cli.lease_expires_at > unixepoch()
+                        AND active_cli.lease_model LIKE :subscription_model
+                ))
                 AND (:seat_candidates IS NULL OR EXISTS (SELECT 1 FROM free_seat))
             RETURNING task_id, parent_task_id, permission_mode, web_search_mode,
                       (SELECT status FROM next_command) AS previous_status
@@ -97,6 +134,10 @@ def claim_next_command_task(
             "role_id": role_id,
             "fixture_task_id": fixture_task_id,
             "fixture_instruction": FIXTURE_COMMAND_INSTRUCTION,
+            "runtime_task_id": runtime_target.task_id if runtime_target is not None else None,
+            "runtime_repo_id": runtime_target.repo_id if runtime_target is not None else None,
+            "subscription": subscription,
+            "subscription_model": f"{SUBSCRIPTION_LEASE_PREFIX}%",
             "model": model,
             "max_concurrent_tasks": max_concurrent_tasks,
             "max_role_parallel_runs": max_role_parallel_runs,
@@ -145,13 +186,14 @@ def requeue_expired_command_tasks(
                 lease_seat = NULL
             WHERE status = 'running'
                 AND lease_expires_at <= unixepoch()
+                AND (lease_model IS NULL OR lease_model NOT LIKE :subscription_model)
                 AND EXISTS (
                     SELECT 1 FROM task_commands
                     WHERE task_id = tasks.task_id AND role_id = :role_id
                 )
             RETURNING task_id
         """),
-        {"role_id": role_id},
+        {"role_id": role_id, "subscription_model": f"{SUBSCRIPTION_LEASE_PREFIX}%"},
     ).scalars().all()
     for task_id in task_ids:
         record_task_status_change(connection, task_id, "running", "queued")

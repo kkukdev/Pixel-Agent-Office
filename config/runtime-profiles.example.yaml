@@ -5,3 +5,14 @@ profiles:
     runtime: codex_cli
   antigravity-read:
     runtime: antigravity_cli
+
+# 키는 repos.yaml의 project_id. 스냅샷은 이미 승인된 읽기 전용 참조만 지정
+# projects:
+#   example-project:
+#     allowed_profiles: [existing-api, codex-read]
+#     automatic:
+#       text: existing-api
+#       workspace_read: codex-read
+#     workspace:
+#       workspace_id: example-snapshot
+#       snapshot_sha: '0123456789abcdef0123456789abcdef01234567'

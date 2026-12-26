@@ -1,0 +1,70 @@
+"""내부 CLI 실행기의 구독 확인·단일 실행·취소에 사용하는 루프백 클라이언트"""
+
+from os import getenv
+from time import time
+from typing import Protocol
+
+from pydantic import ValidationError
+
+from app.modules.runtimes.contracts import RuntimeAttempt, RuntimeProfile, RuntimeRequest, RuntimeResult, SubscriptionReadiness
+from app.modules.runtimes.runner_transport import LoopbackRunner, RunnerRequestError
+
+
+SUBSCRIPTION_TIMEOUT_SECONDS = 120
+SUBSCRIPTION_ADMIN_TIMEOUT_SECONDS = 5
+
+
+class SubscriptionRunner(Protocol):
+    """선택된 CLI에 실행 전 확인과 단건 제어를 요청하는 워커 경계"""
+
+    def readiness(self, profile: RuntimeProfile) -> SubscriptionReadiness:
+        """대상 프로필의 개인 구독 및 포함량 상태 확인"""
+        ...
+
+    def execute(self, request: RuntimeRequest) -> RuntimeResult:
+        """승인된 작업 공간을 사용하는 하나의 실행 시도 전달"""
+        ...
+
+    def cancel(self, attempt: RuntimeAttempt) -> None:
+        """한도 소진이나 통신 실패 뒤 동일 시도만 종료 요청"""
+        ...
+
+
+class SubscriptionRunnerClient(LoopbackRunner):
+    """설치 운영자가 연결한 내부 구독 런타임에만 CLI 요청 전달"""
+
+    def readiness(self, profile: RuntimeProfile) -> SubscriptionReadiness:
+        """공급자 로그인·구독·추가 결제 차단에 대한 구조화된 조회 응답 검증"""
+        response = self.post("/internal/runtime/readiness", profile.model_dump(), timeout=SUBSCRIPTION_ADMIN_TIMEOUT_SECONDS)
+        try:
+            return SubscriptionReadiness.model_validate(response)
+        except ValidationError:
+            raise RunnerRequestError("invalid_response") from None
+
+    def execute(self, request: RuntimeRequest) -> RuntimeResult:
+        """마감 시각 내 승인된 실행 시도 한 건의 정규화 결과 반환"""
+        remaining = request.deadline - time()
+        if remaining <= 0:
+            raise RunnerRequestError("timeout")
+        response = self.post("/internal/runtime/execute", request.model_dump(), timeout=remaining)
+        try:
+            return RuntimeResult.model_validate(response)
+        except ValidationError:
+            raise RunnerRequestError("invalid_response") from None
+
+    def cancel(self, attempt: RuntimeAttempt) -> None:
+        """선택했던 시도의 종료를 요청하고 확인되지 않은 응답 거절"""
+        response = self.post("/internal/runtime/cancel", attempt.model_dump(), timeout=SUBSCRIPTION_ADMIN_TIMEOUT_SECONDS)
+        if response != {"stopped": True}:
+            raise RunnerRequestError("invalid_response")
+
+
+def configured_subscription_runner() -> SubscriptionRunnerClient | None:
+    """내부 연결이 명시된 환경에서만 구독 실행 클라이언트 구성"""
+    port = getenv("AGENT_SERVER_RUNTIME_PORT")
+    token = getenv("AGENT_SERVER_RUNTIME_TOKEN")
+    if port is None and token is None:
+        return None
+    if not port or not port.isascii() or not port.isdecimal() or len(port) > 5 or not token:
+        raise ValueError("AGENT_SERVER_RUNTIME_PORT와 AGENT_SERVER_RUNTIME_TOKEN을 확인해 주세요.")
+    return SubscriptionRunnerClient(port=int(port), token=token)

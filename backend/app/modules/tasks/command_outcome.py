@@ -1,16 +1,32 @@
 """역할 명령 결과의 임대 검증, PM 계획 진행 및 리서치 시도 저장 모듈"""
 
-from typing import Literal
+from typing import Literal, get_args
 
 from sqlalchemy.engine import Connection
 
 from app.modules.orchestration.plan_repository import TaskPlanRequest, advance_task_plan, attach_task_plan
+from app.modules.runtimes.contracts import RuntimeErrorCode, RuntimeEvent, RuntimeRun, TerminalStatus
+from app.modules.runtimes.runtime_repository import append_runtime_event
 from app.modules.scheduling.research_retry_repository import finish_research_attempt
 from app.modules.tasks.command_repository import ClaimedCommandTask
 from app.workers.task_leases import TaskLeaseLostError, finish_task_lease
 
 
 CommandExecutionStatus = Literal["completed", "failed", "waiting_children", "waiting_retry"]
+
+
+def persist_runtime_terminal(
+    connection: Connection, task: ClaimedCommandTask, run: RuntimeRun, *, status: TerminalStatus, error_code: str | None,
+) -> None:
+    """기존 작업 결과를 확정할 연결에 정규화한 런타임 종료 이벤트 반영"""
+    event_error = None
+    if status in ("failed", "timed_out"):
+        event_error = error_code if error_code in get_args(RuntimeErrorCode) else "execution_failed"
+    event = RuntimeEvent(
+        run_id=run.run_id, attempt_id=run.attempt_id, seq=run.last_seq + 1, kind=status, error_code=event_error,
+    )
+    if not append_runtime_event(connection, event, lease_token=task.lease_token):
+        raise TaskLeaseLostError("런타임 실행 임대를 잃어 결과를 저장하지 못했습니다.")
 
 
 def persist_command_outcome(

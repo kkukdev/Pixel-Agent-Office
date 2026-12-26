@@ -16,7 +16,7 @@ RuntimeStatus = Literal["reserved", "running", "completed", "failed", "cancelled
 EventKind = Literal["reserved", "started", "progress", "completed", "failed", "cancelled", "timed_out"]
 RuntimeErrorCode = Literal[
     "authentication", "configuration", "connection", "execution_failed", "invalid_request", "invalid_response",
-    "permission_denied", "rate_limit", "subscription_limit", "timeout", "upstream",
+    "permission_denied", "rate_limit", "subscription_limit", "timeout", "upstream", "credits_not_blocked",
 ]
 
 
@@ -129,6 +129,16 @@ class RuntimeReadiness(RuntimeContract):
 
     ready: bool
     error_code: RuntimeErrorCode | None = None
+
+
+class SubscriptionReadiness(RuntimeReadiness):
+    """신뢰된 CLI 실행기가 확인한 개인 구독과 포함량 상태"""
+
+    auth_mode: Literal["chatgpt", "google", "api_key", "unknown"] = "unknown"
+    paid_subscription: bool = False
+    credits_blocked: bool = False
+    included_quota_available: bool | None = None
+    checked_at: Annotated[int, Field(gt=0)] | None = None
 
 
 class AgentRuntime(Protocol):

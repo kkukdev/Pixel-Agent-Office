@@ -133,3 +133,18 @@ uv run --no-sync python -B -m app.tasks.unified_worker \
 ```
 
 명시한 대기 작업 한 건만 점유합니다. 통합 워커는 Agent Server에 고정 `fixture-read` 요청을 보내고, 작업 UUID와 Lease는 워커에 보관합니다. 결과는 기존 작업 상세에서 확인할 수 있으며, 구독 계정·API 공급자 호출은 발생하지 않습니다. 독립 [PoC Compose](compose.yaml)는 네트워크를 끈 구성이므로 호스트 워커와 함께 검증할 때는 위의 임시 DB·루프백 통합 테스트를 사용합니다.
+
+## 런타임 선택과 구독 준비 상태 검증
+
+P2-02는 선택한 독립 직접 명령 한 건을 분배하는 내부 워커 모드를 추가합니다. 임시 테스트 DB에서 명령 UUID를 지정하고 같은 DB에 일반 감시 워커를 띄우기 전에 실행합니다. 프로젝트의 `allowed_profiles`와 `automatic` 기능 규칙은 [런타임 설정 예제](../config/runtime-profiles.example.yaml)에 있습니다. `--runtime-profile`을 지정하면 자동 규칙보다 직접 선택을 우선 적용합니다.
+
+```bash
+# backend/ 디렉터리. 텍스트 작업과 CLI 분배를 임시 DB에서 검증
+uv run --no-sync python -B -m unittest discover -s tests -p test_runtime_dispatch.py -v
+
+# 이미 등록한 테스트 명령 UUID로 직접 선택 또는 프로젝트 규칙에 따른 자동 선택
+uv run --no-sync python -B -m app.tasks.unified_worker --runtime-task-id "$TASK_ID" --runtime-profile existing-api
+uv run --no-sync python -B -m app.tasks.unified_worker --runtime-task-id "$CLI_TASK_ID" --runtime-auto --runtime-capability workspace_read
+```
+
+구독 CLI 분기는 `AGENT_SERVER_RUNTIME_PORT`와 `AGENT_SERVER_RUNTIME_TOKEN`에 설정한 루프백 실행기만 호출합니다. 인증된 연결에서 `/internal/runtime/readiness`, `/internal/runtime/execute`, `/internal/runtime/cancel`을 순서에 맞춰 사용합니다. 준비 상태 응답은 로그인 방식, 유료 구독, 추가 크레딧 차단, 사용 가능한 포함량과 확인 시각을 포함합니다. 실행 응답에는 요청과 동일한 시도 ID가 필요하며 취소 확인은 `{"stopped": true}`로 받습니다. 동봉된 P1 샘플 서버는 `/internal/runs`를 제공하며, 위 통합 테스트에서는 구독 엔드포인트를 제공하는 로컬 모의 실행기를 사용합니다. 실제 Codex 구독 계정의 Linux 검증과 Antigravity 연결은 후속 검증 범위입니다.

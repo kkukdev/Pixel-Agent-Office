@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app.modules.runtimes.contracts import RuntimeEvent, RuntimeProfile, RuntimeRun, RuntimeSelection
+from app.modules.runtimes.contracts import RuntimeEvent, RuntimeKind, RuntimeProfile, RuntimeRun, RuntimeSelection
 from app.workers.task_leases import TaskLeaseLostError
 
 
@@ -136,6 +136,13 @@ def get_runtime_run(connection: Connection, run_id: str) -> RuntimeRun | None:
         SELECT {RUN_COLUMNS} FROM runtime_runs WHERE run_id = :run_id
     """), {"run_id": run_id}).mappings().one_or_none()
     return RuntimeRun.model_validate(dict(row)) if row is not None else None
+
+
+def last_subscription_limit(connection: Connection, runtime: RuntimeKind) -> int | None:
+    """같은 구독 실행기의 최근 한도 소진 이후 확인된 준비 상태만 허용하기 위한 시각 조회"""
+    return connection.execute(text("""
+        SELECT max(updated_at) FROM runtime_runs WHERE runtime = :runtime AND error_code = 'subscription_limit'
+    """), {"runtime": runtime}).scalar_one()
 
 
 def list_runtime_events(

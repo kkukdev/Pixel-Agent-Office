@@ -12,9 +12,11 @@ from app.infrastructure.llm.llm import LLMProviderError
 from app.infrastructure.llm.llm_providers import provider_has_key
 from app.core.operational_log import configure_worker_logging, log_event
 from app.modules.providers.provider_settings import ProviderSettingsError, resolve_role_models
+from app.modules.runtimes.contracts import RuntimeSelection
 from app.modules.runtimes.fixture_client import FIXTURE_PORT, FixtureRunnerClient
 from app.modules.scheduling.scheduler_settings import SchedulerSettingsError, load_scheduler_settings
 from app.modules.tasks.fixture_execution import run_fixture_command_task
+from app.modules.tasks.runtime_execution import run_runtime_command_task
 from app.workers.task_leases import TaskLeaseLostError
 from app.workers.unified_dispatch import (
     ClaimedUnifiedExecution as ClaimedUnifiedExecution,
@@ -130,12 +132,21 @@ def main() -> int:
     parser.add_argument("--watch", action="store_true", help="종료 요청까지 대기열을 계속 확인")
     parser.add_argument("--fixture-task-id", type=UUID, help="지정한 읽기 전용 테스트 명령 한 건만 실행")
     parser.add_argument("--fixture-runner-port", type=int, help=f"테스트 Agent Server 루프백 포트(기본 {FIXTURE_PORT})")
+    parser.add_argument("--runtime-task-id", type=UUID, help="지정한 독립 직접 명령 한 건에 런타임 프로필 적용")
+    selection_group = parser.add_mutually_exclusive_group()
+    selection_group.add_argument("--runtime-profile", help="직접 선택할 런타임 프로필")
+    selection_group.add_argument("--runtime-auto", action="store_true", help="프로젝트 규칙으로 런타임 프로필 선택")
+    parser.add_argument("--runtime-capability", choices=("text", "workspace_read"), help="요청 기능(기본 text)")
     args = parser.parse_args()
 
     if args.fixture_task_id is None and args.fixture_runner_port is not None:
         parser.error("--fixture-runner-port는 --fixture-task-id와 함께 지정해 주세요.")
     if args.fixture_task_id is not None and (args.watch or args.roles is not None or args.model is not None):
         parser.error("읽기 테스트 단건 모드에서는 --watch, --roles, --model을 지정할 수 없습니다.")
+    if args.runtime_task_id is None and (args.runtime_profile is not None or args.runtime_auto or args.runtime_capability):
+        parser.error("런타임 선택 옵션에는 --runtime-task-id가 필요합니다.")
+    if args.runtime_task_id is not None and (args.fixture_task_id or args.watch or args.roles is not None or args.model):
+        parser.error("런타임 단건 모드는 읽기 테스트·감시·역할·모델 오버라이드와 함께 사용할 수 없습니다.")
 
     if args.watch:
         configure_worker_logging()
@@ -148,6 +159,14 @@ def main() -> int:
                 port=args.fixture_runner_port if args.fixture_runner_port is not None else FIXTURE_PORT,
             )
             result = run_fixture_command_task(args.fixture_task_id, runner)
+        elif args.runtime_task_id is not None:
+            if args.runtime_profile is not None:
+                selection = RuntimeSelection(mode="manual", profile_id=args.runtime_profile)
+            else:
+                selection = RuntimeSelection(mode="automatic" if args.runtime_auto else "legacy")
+            result = run_runtime_command_task(
+                args.runtime_task_id, selection=selection, capability=args.runtime_capability or "text",
+            )
         else:
             _validate_startup_configuration(
                 roles=args.roles,
@@ -176,8 +195,8 @@ def main() -> int:
         return 1
 
     if result is None:
-        if args.fixture_task_id is not None:
-            print("지정한 읽기 테스트 작업이 대기 중이고 실행 한도에 여유가 있는지 확인해 주세요.", file=sys.stderr)
+        if args.fixture_task_id is not None or args.runtime_task_id is not None:
+            print("지정한 단건 작업의 대기 상태, 실행 이력 및 한도에 여유가 있는지 확인해 주세요.", file=sys.stderr)
             return 1
         print("지금 실행할 수 있는 대기 작업이 없습니다.")
         return 0
