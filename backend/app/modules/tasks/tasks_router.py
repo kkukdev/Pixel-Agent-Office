@@ -16,6 +16,7 @@ from app.modules.permissions.change_request_repository import (
 )
 from app.modules.permissions.permission_repository import decide_review_permission
 from app.modules.orchestration.plan_repository import PlannedTask, PlanProjectAccessError, TaskPlanRequest, save_task_plan
+from app.modules.orchestration.snapshot_qa_router import snapshot_qa_router
 from app.modules.runtimes.runtime_profiles import RuntimeProfileError
 from app.modules.reviews import publication_service
 from app.modules.tasks import service
@@ -38,6 +39,7 @@ tasks_router = APIRouter(
         401: {"description": "GitHub 세션이 없거나 유효하지 않음"},
     },
 )
+tasks_router.include_router(snapshot_qa_router)
 
 _MANUAL_PUBLISH_ERRORS: dict[str, tuple[int, str]] = {
     "github_publish_permission_denied": (403, "GitHub App에 리뷰 게시 권한이 없습니다."),

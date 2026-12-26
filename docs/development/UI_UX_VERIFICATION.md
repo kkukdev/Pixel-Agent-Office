@@ -22,6 +22,12 @@ uv run --no-sync python -B -m unittest discover -s tests -p test_ui_ux_regressio
 
 이 회귀 테스트는 15석 ID, 에셋, 작업 요약 응답, 주요 라우트 등록과 마크다운·다이얼로그 규칙을 검사합니다. 브라우저 세션과 실서비스 연동 결과는 수동 기록에 남깁니다. [UI 회귀 테스트](../../backend/tests/test_ui_ux_regression.py)
 
+### PM 스냅샷 QA 검증
+
+`backend/` 테스트 환경에서 `uv run --no-sync python -B -m unittest discover -s tests -p test_snapshot_qa_flow.py -v`로 모의 공급자와 임시 SQLite의 계획·검토·재작업·종료 흐름을 검증합니다. 테스트는 같은 스냅샷으로 진행되는 채택과 거절, 동시 승인 요청의 중복 차단, 재작업 2회 상한, 승인하지 않았거나 일치하지 않는 자료 및 잘못된 Gemini 응답의 차단을 검사합니다. [PM QA 통합 테스트](../../backend/tests/test_snapshot_qa_flow.py)
+
+PC와 모바일에서는 QA를 요청한 부모 작업의 상세에서 스냅샷, 재작업 횟수, 판정 및 근거가 표시되는지 확인합니다. 재작업 승인과 최종 채택·거절은 확인 대화상자를 거쳐 처리하고, 확인 취소 시 요청이 전송되지 않는지와 결정 후 상태가 갱신되는지 확인합니다. 자료 승인 요청은 검증 환경의 합성 diff와 테스트 집계를 사용합니다. [API 요청 계약](../architecture/MULTI_RUNTIME_ARCHITECTURE.md#71-gemini-스냅샷-qa-계약)
+
 ## 최근 로컬 실행 기록
 
 R6-03 문서 정리 시 `ccd63c3` 기준 작업본을 검사했습니다. 기존 설치 환경을 사용했고, 백엔드 테스트는 격리 복사본에서, 프론트엔드 번들은 임시 출력 경로에서 실행했습니다.

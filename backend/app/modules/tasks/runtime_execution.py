@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from time import time
+from typing import get_args
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -15,11 +16,14 @@ from app.infrastructure.llm.llm import LLMProviderError
 from app.infrastructure.llm.llm_providers import provider_has_key
 from app.modules.agents.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
 from app.modules.orchestration.handoff_repository import read_plan_snapshot
+from app.modules.orchestration.snapshot_qa_repository import read_review_evidence
 from app.modules.projects.repository_settings import load_allowed_repositories
 from app.modules.runtimes.contracts import (
-    RuntimeAttempt, RuntimeCapability, RuntimeCommandChoice, RuntimeEvent, RuntimeProfile, RuntimeRequest, RuntimeResult,
+    RuntimeAttempt, RuntimeCapability, RuntimeCommandChoice, RuntimeErrorCode, RuntimeEvent, RuntimeProfile, RuntimeRequest, RuntimeResult,
     RuntimeRun, RuntimeSelection, RuntimeWorkspace,
 )
+from app.modules.runtimes.gemini_qa import evaluate_prepared_qa
+from app.modules.runtimes.qa_contracts import PreparedQaEvidence, SnapshotQaResult
 from app.modules.runtimes.runner_transport import RunnerRequestError
 from app.modules.runtimes.runtime_profiles import (
     ApiRuntimeProfile, RuntimeProfileError, load_runtime_profiles, require_project_snapshot, select_runtime_profile,
@@ -52,6 +56,7 @@ class ClaimedRuntimeCommand:
     workspace: RuntimeWorkspace | None
     configuration_changed: bool
     prerequisites: tuple[str, ...] = ()
+    qa_evidence: PreparedQaEvidence | None = None
 
 
 def _project_id(repo_id: int | None) -> str | None:
@@ -95,7 +100,7 @@ def _stop_subscription(runner: SubscriptionRunner, attempt: RuntimeAttempt) -> N
 
 
 def _finish_selected(
-    task: ClaimedCommandTask, role_id: str, run: RuntimeRun, result: RuntimeResult,
+    task: ClaimedCommandTask, role_id: str, run: RuntimeRun, result: RuntimeResult, *, qa_result: SnapshotQaResult | None = None,
 ) -> tuple[str, CommandExecutionStatus]:
     """런타임 종료와 기존 큐·SSE 이력을 같은 트랜잭션으로 반영"""
     error_code = None if result.status == "completed" else result.error_code or (
@@ -109,6 +114,7 @@ def _finish_selected(
             connection, task, role_id=role_id, plan=None,
             result=result.summary if error_code is None else None, error_code=error_code, retryable=False,
             runtime_run=run,
+            qa_result=qa_result,
         )
     log_event("task_outcome", worker="unified", task_id=task.task_id, role_id=role_id, operation=run.runtime,
               status=status, error_code=error_code)
@@ -217,6 +223,7 @@ def _claim_runtime_command(
     if role is None:
         raise AgentSettingsError("작업의 역할을 오피스 설정에서 찾을 수 없습니다.")
     configuration_changed = False
+    snapshot = None
     try:
         project_id = _project_id(target.repo_id)
         if choice is not None and project_id != choice.project_id:
@@ -267,11 +274,34 @@ def _claim_runtime_command(
             raise TaskLeaseLostError("이미 예약된 런타임 실행 시도입니다.")
 
         prerequisites = ()
+        qa_evidence = None
         if task.parent_task_id is not None and api is not None:
-            prerequisites = tuple(read_prerequisite_results(connection, task.task_id, snapshot_parent=task.parent_task_id))
+            qa_evidence = read_review_evidence(connection, task.task_id)
+            if qa_evidence is None:
+                prerequisites = tuple(read_prerequisite_results(connection, task.task_id, snapshot_parent=task.parent_task_id))
+            elif snapshot is None or qa_evidence.snapshot_sha != snapshot.snapshot_sha:
+                configuration_changed = True
 
     return ClaimedRuntimeCommand(task, role, tuple(agents.roles), scheduler, reservation.run, profile, workspace,
-                                 configuration_changed, prerequisites)
+                                 configuration_changed, prerequisites, qa_evidence)
+
+
+def _execute_snapshot_qa(
+    claimed: ClaimedRuntimeCommand, run: RuntimeRun, profile: ApiRuntimeProfile, evidence: PreparedQaEvidence,
+) -> tuple[str, CommandExecutionStatus]:
+    """전용 QA 단계는 승인 자료로 Gemini를 한 번 호출하고 판정과 결과를 함께 저장"""
+    task = claimed.task
+    try:
+        with trace_external_request(task.task_id, "gemini", "evaluate_snapshot_qa"):
+            review = evaluate_prepared_qa(evidence, profile.models.primary, task_id=task.task_id)
+    except LLMProviderError as error:
+        code = error.code if error.code in get_args(RuntimeErrorCode) else "execution_failed"
+        return _finish_selected(task, claimed.role.role_id, run, RuntimeResult(attempt=run, status="failed", error_code=code))
+
+    summary = "\n".join([review.summary, *(f"- {item.evidence_ref}: {item.description}" for item in review.findings)])
+    return _finish_selected(
+        task, claimed.role.role_id, run, RuntimeResult(attempt=run, status="completed", summary=summary), qa_result=review,
+    )
 
 
 def execute_claimed_runtime_command(
@@ -283,6 +313,9 @@ def execute_claimed_runtime_command(
         result = RuntimeResult(attempt=run, status="failed", error_code="configuration")
         return _finish_selected(task, role.role_id, run, result)
     if isinstance(profile, ApiRuntimeProfile):
+        if claimed.qa_evidence is not None and profile.models.primary.provider != "gemini":
+            result = RuntimeResult(attempt=run, status="failed", error_code="configuration")
+            return _finish_selected(task, role.role_id, run, result)
         error_code = "authentication"
         try:
             key_available = provider_has_key(profile.models.primary.provider)
@@ -293,6 +326,8 @@ def execute_claimed_runtime_command(
             result = RuntimeResult(attempt=run, status="failed", error_code=error_code)
             return _finish_selected(task, role.role_id, run, result)
         started = _start_attempt(task, run)
+        if claimed.qa_evidence is not None:
+            return _execute_snapshot_qa(claimed, started, profile, claimed.qa_evidence)
         model_runner = TaskModelRunner(task.task_id, task.lease_token, profile.models, claimed.scheduler)
         command = ClaimedCommandExecution(role.role_id, role, claimed.roles, task, claimed.prerequisites, model_runner)
         return execute_claimed_command_task(command, runtime_run=started)

@@ -2,6 +2,7 @@ import { AlertBanner, Button } from '../../shared/ui'
 import { TaskPlanDetails } from './TaskPlanDetails'
 import { TaskResultViewer } from './TaskResultViewer'
 import { TaskRuntimeCard } from './TaskRuntimeCard'
+import { TaskSnapshotQaCard } from './TaskSnapshotQaCard'
 import { ReviewChangePanel } from '../reviews/ReviewChangePanel'
 import { ReviewPermissionPanel } from '../reviews/ReviewPermissionPanel'
 import { ReviewPublicationCard } from '../reviews/ReviewPublicationCard'
@@ -108,6 +109,14 @@ export function TaskDetailView({
                     )}
 
                     {task.runtime && <TaskRuntimeCard runtime={task.runtime} />}
+                    {task.snapshot_qa && (
+                        <TaskSnapshotQaCard
+                            key={`${taskId}-${task.snapshot_qa.review_task_id}-${task.snapshot_qa.status}`}
+                            taskId={taskId}
+                            qa={task.snapshot_qa}
+                            onProcessed={refreshAfterDecision}
+                        />
+                    )}
                     {task.error_code && task.error_code !== task.runtime?.error_code
                         && task.error_code !== task.review_publication?.error_code && (
                         <AlertBanner tone="danger" title="작업 실행 오류">

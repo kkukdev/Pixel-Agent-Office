@@ -116,3 +116,26 @@ def read_step_handoffs(connection: Connection, parent_task_id: str, task_id: str
         ORDER BY source.rowid
     """), {"parent": parent_task_id, "task_id": task_id}).mappings()
     return tuple(StepHandoff(snapshot=snapshot, **row) for row in rows)
+
+
+def attach_completed_dependency(connection: Connection, parent_task_id: str, task_id: str, source_id: str) -> str:
+    """새 검토·재작업 노드에 같은 계획의 기존 완료 산출물만 간선으로 추가"""
+    params = {"parent": parent_task_id, "task_id": task_id, "source": source_id}
+    artifact = connection.execute(text("""
+        SELECT artifact.artifact_id FROM pm_step_artifacts AS artifact
+        JOIN tasks AS source ON source.task_id = artifact.task_id AND source.status = 'completed'
+        JOIN tasks AS child ON child.parent_task_id = source.parent_task_id AND child.status = 'waiting_dependencies'
+        WHERE source.task_id = :source AND source.parent_task_id = :parent AND child.task_id = :task_id
+            AND source.rowid < child.rowid
+    """), params).scalar_one_or_none()
+    if artifact is None:
+        raise ValueError("같은 계획의 앞선 완료 산출물만 후속 작업에 인계할 수 있습니다.")
+    # 새 노드에서 이미 완료된 노드로만 이어지는 간선이므로 순환 없이 기존 인계를 재사용
+    connection.execute(text("""
+        INSERT INTO task_dependencies (task_id, prerequisite_task_id) VALUES (:task_id, :source)
+    """), params)
+    connection.execute(text("""
+        INSERT INTO pm_task_handoffs (message_id, parent_task_id, from_task_id, to_task_id)
+        VALUES (:message, :parent, :source, :task_id)
+    """), {**params, "message": str(uuid4())})
+    return artifact

@@ -185,6 +185,7 @@
     gap: 0.375rem;
 }
 
+.task-detail-qa-actions,
 .task-publication-actions {
     display: inline-flex;
     flex-wrap: wrap;

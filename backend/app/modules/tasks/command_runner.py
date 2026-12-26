@@ -16,6 +16,7 @@ from app.infrastructure.llm.llm_providers import (
 )
 from app.core.operational_log import log_event, trace_external_request
 from app.modules.orchestration.handoff_repository import read_plan_snapshot
+from app.modules.orchestration.snapshot_qa_repository import read_snapshot_qa
 from app.modules.providers.provider_settings import ModelReference, resolve_role_models
 from app.modules.runtimes.contracts import RuntimeRun
 from app.modules.tasks.command_outcome import CommandExecutionStatus, persist_command_outcome, persist_runtime_terminal
@@ -115,6 +116,7 @@ def _generate_plan(
     task_id: str,
     lease_token: str,
     automatic_runtime: bool = False,
+    snapshot_qa: bool = False,
 ) -> TaskPlanRequest:
     """PM 모델 응답 JSON을 검증된 하위 작업 계획(`TaskPlanRequest`)으로 변환
 
@@ -145,6 +147,8 @@ def _generate_plan(
             "제공 자료만 쓰면 capability는 text, 승인된 스냅샷 읽기가 필요한 경우에만 workspace_read입니다. "
             "파일 생성·수정이나 명령 실행은 계획하지 마세요. "
         )
+    if snapshot_qa:
+        scope += "QA는 서버에서 별도로 진행합니다. 모든 단계의 결과가 모이는 최종 산출물 단계 하나를 계획하세요. "
     system_prompt = (
         "당신은 PM입니다. 사용자 목표를 필요한 단계만 포함하는 계획으로 나누세요. "
         f"{scope}{_PM_PLAN_SYSTEM_PROMPT}JSON 객체 하나로 답하고 각 단계에는 {fields}만 넣으세요. "
@@ -192,6 +196,7 @@ class ClaimedCommandExecution:
     prerequisites: tuple[str, ...]
     model_runner: TaskModelRunner
     automatic_plan: bool = False
+    snapshot_qa: bool = False
 
 
 def claim_next_command_execution(
@@ -230,6 +235,7 @@ def claim_next_command_execution(
             else ()
         )
         automatic_plan = bool(task and task.routing_mode == "orchestrated" and read_plan_snapshot(connection, task.task_id))
+        snapshot_qa = bool(automatic_plan and task and read_snapshot_qa(connection, task.task_id))
 
     if task is None:
         return None
@@ -243,6 +249,7 @@ def claim_next_command_execution(
         prerequisites=prerequisites,
         model_runner=model_runner,
         automatic_plan=automatic_plan,
+        snapshot_qa=snapshot_qa,
     )
 
 
@@ -277,6 +284,7 @@ def execute_claimed_command_task(
             plan = claimed.model_runner.run(lambda selected: _generate_plan(
                 task.instruction, claimed.roles, selected,
                 task_id=task.task_id, lease_token=task.lease_token, automatic_runtime=claimed.automatic_plan,
+                snapshot_qa=claimed.snapshot_qa,
             ))
         else:
             search_outcome = run_web_search_pipeline(

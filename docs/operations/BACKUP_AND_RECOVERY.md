@@ -76,6 +76,8 @@ Alembic `0021`의 런타임 실행과 이벤트는 동일한 SQLite 파일에 �
 
 Alembic `0023`의 PM 스냅샷 참조·단계 산출물 요약·인계 메시지도 같은 SQLite 백업에 포함됩니다. 스냅샷을 고정한 PM 요청이 등록된 DB는 기록 손실을 방지하기 위해 `0022`로의 다운그레이드를 거절합니다. `config/runtime-profiles.yaml`의 프로젝트 규칙도 같은 시점에 보관합니다. DB의 스냅샷 값은 참조 식별자이며 저장소 파일은 별도 위치에서 관리합니다. [PM 인계 마이그레이션](../../backend/migrations/versions/0023_create_pm_handoffs.py)
 
+Alembic `0024`부터는 PM QA의 전송 승인 자료, 판정 및 사용자 결정도 같은 백업에 포함됩니다. QA를 요청한 계획이 존재하면 `0023`으로의 다운그레이드가 중단됩니다. [PM QA 마이그레이션](../../backend/migrations/versions/0024_create_pm_snapshot_qa.py)
+
 ## 별도 디렉터리에서 시험 복원
 
 `backup_dir`를 신뢰할 수 있는 백업의 출력 경로로 바꿉니다. 체크섬을 먼저 확인한 뒤 생성한 새 디렉터리에 압축을 풀고 SQLite를 읽기 전용으로 검사합니다. 운영 예약 실행이나 GitHub 리뷰 게시를 피하기 위해 시험 복원은 파일 검증까지만 수행합니다.

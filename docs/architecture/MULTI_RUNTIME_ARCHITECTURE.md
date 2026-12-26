@@ -114,11 +114,11 @@ PM은 기존 API 모델로 계획을 작성한다. 각 단계의 `capability`는
 
 성공 단계의 산출물은 완료한 작업·실행·시도와 연결된 결과 텍스트(최대 12,000자)다. [내부 인계](../../backend/app/modules/orchestration/handoff_repository.py)는 `message_id`, 부모·출발·도착 작업 ID, 완료 실행·시도 ID, 프로젝트·스냅샷, 산출물 ID와 요약을 연결한다. 완료 상태·종료 이벤트·산출물·인계와 다음 단계의 대기열 전환은 동일 트랜잭션에 저장한다. 모든 직접 선행 작업의 완료와 인계를 확인한 뒤 다음 단계가 실행된다. DAG 간선마다 인계는 한 번 저장된다. API 단계는 인계 요약을 참고 자료로 받고, 구독 CLI 단계는 기존 읽기 전용 요청으로 동일한 스냅샷 참조를 받는다.
 
-구조화된 QA, 재작업 노드 추가와 반복 상한은 P4-02 범위다. QA 자료로 사용할 diff와 테스트 보고서는 출처 및 전송 승인 확인이 필요하다. 공급자 출력은 신뢰하지 않는 자료로 취급하고 권한과 비용은 백엔드 정책으로 판단한다.
+자동 런타임 PM 명령에 `snapshot_qa: true`를 지정하면 P4-02의 구조화된 검토가 활성화된다. PM 계획은 최종 산출물 단계 하나를 지정하고, 그 단계가 완료되면 부모 작업은 자료 승인을 기다린다. QA 판정은 작업 상세의 `snapshot_qa`에서 확인하며, 자료 전송은 API로 승인하고 최종 채택·재작업·거절은 작업 상세에서 결정할 수 있다. [PM QA 동작](../../backend/app/modules/orchestration/snapshot_qa_service.py) · [작업 상세 카드](../../frontend/src/features/tasks/TaskSnapshotQaCard.tsx)
 
 ### 7.1. Gemini 스냅샷 QA 계약
 
-P3-01의 [스냅샷 QA 호출](../../backend/app/modules/runtimes/gemini_qa.py)은 내부 호출자가 승인과 출처를 확인한 [자료 계약](../../backend/app/modules/runtimes/qa_contracts.py)을 사용한다. 스냅샷 식별자는 40자리 또는 64자리 소문자 16진수이고, 변경 자료와 테스트 보고서의 식별자가 평가 대상과 일치해야 한다. P4-01의 일반 단계 요약은 PM 인계에 사용한다. 고정 diff·테스트 보고서를 QA에 넘기고 판정을 처리하는 흐름은 P4-02에서 다룬다.
+스냅샷 QA는 사용자가 출처를 확인하고 전송을 승인한 자료를 사용한다. 40자리 또는 64자리 소문자 16진수인 `snapshot_sha`는 PM 계획, 변경 자료, 테스트 보고서에서 일치해야 한다. 일반 단계 결과는 완료 시도의 산출물 참조로 검토와 연결된다. Gemini 입력의 변경 내용과 테스트 집계는 사용자가 승인한 자료에서 온다. [자료 계약](../../backend/app/modules/runtimes/qa_contracts.py) · [검토 호출](../../backend/app/modules/runtimes/gemini_qa.py)
 
 | 자료 | 공급자에 전달하는 내용 |
 | --- | --- |
@@ -128,7 +128,13 @@ P3-01의 [스냅샷 QA 호출](../../backend/app/modules/runtimes/gemini_qa.py)�
 
 QA 호출은 입력으로 받은 값만 사용한다. 로그 원문, 첨부 파일과 작업 경로 조회 권한은 호출 계약에 포함되지 않는다. 비밀 경로와 인식 가능한 자격 증명 형식이 포함된 자료는 항목 단위로 제외한다. 호출자는 전송 승인 전에 원문을 검토한다. 정규화 JSON이 64 KiB를 넘으면 전송을 중단한다.
 
-`qa` 역할의 주 모델을 Gemini로 설정한 경우 기존 API 키, `generateContent`와 역할 출력 한도로 한 번 호출한다. [Gemini 생성 API](https://aistudio.google.com/api-reference/generate-content)의 JSON 응답을 받아 `snapshot_sha`, `verdict`, `summary`, `findings`를 로컬에서 검증한다. 문제의 근거 참조는 이번 요청으로 전달한 자료에 있어야 한다. `pass`는 누락 없는 변경과 테스트 성공 자료가 있고 문제 목록이 비었을 때 유효하다. `fail`에는 근거가 있는 문제가 필요하며, 검증 자료가 부족하면 `insufficient_evidence`를 사용한다. 이 판정은 QA 참고 결과이며 승인과 재작업 연결은 P4-02에서 다룬다.
+`qa` 역할의 주 모델을 Gemini로 설정하면 각 승인 자료당 기존 Gemini API 키와 역할 출력 한도로 `generateContent`를 한 번 호출한다. JSON 응답의 `snapshot_sha`, `verdict`, `summary`, `findings`를 검증한다. 근거 참조는 실제 전송 자료에 포함돼야 한다. `pass`는 누락 없는 변경과 모두 성공한 테스트가 있고 문제 목록이 비었을 때 유효하다. `fail`은 근거 있는 문제를 요구한다. `insufficient_evidence`, 형식 오류, 공급자 실패는 재작업을 만들지 않고 종료한다. [Gemini 생성 API](https://aistudio.google.com/api-reference/generate-content)
+
+1. 부모 작업이 `waiting_evidence`이면 `POST /api/tasks/{task_id}/snapshot-qa/evidence`에 `X-Office-Action: snapshot-qa-submit` 헤더를 사용한다. JSON의 `source_task_id`는 현재 작업 상세에 표시된 산출물 생산자이며, `confirm_send`는 `true`여야 한다. `evidence`에는 `snapshot_sha`, `diff: {snapshot_sha, files}`, `test_report: {snapshot_sha, checks}`를 담는다. `files`의 항목은 `path`와 `patch`, `checks`의 항목은 `name`, `passed`, `failed`, `skipped`다.
+2. 검토가 통과하면 사용자 채택을 기다린다. 수정이 필요하면 사용자가 승인할 때만 같은 스냅샷에 대한 텍스트 수정 제안 단계가 생긴다. 재작업은 최대 2회이며, 다음 검토마다 해당 산출물의 새 자료 승인이 필요하다. 재작업은 기존 완료 노드를 참조하는 새 DAG 노드로 추가된다.
+3. 작업 상세의 확인 대화상자 또는 `POST /api/tasks/{task_id}/snapshot-qa/decision`으로 결정한다. API는 `X-Office-Action: snapshot-qa-decide` 헤더와 현재 `review_task_id`, `decision: "approve"` 또는 `"reject"`를 받는다. 거절하거나 두 번째 재작업 이후 검토가 다시 실패하면 계획을 종료한다. 이전 검토 ID 또는 중복 요청은 `409`로 처리한다.
+
+자료와 판정, 사용자 승인·거절은 검토별로 보존된다. 스냅샷 재검증과 기존 프로젝트 권한 검사를 사용하며, 이 단계에서 수행하는 재작업은 파일 수정 없이 제안을 작성한다. [QA 승인·검토 마이그레이션](../../backend/migrations/versions/0024_create_pm_snapshot_qa.py)
 
 ## 8. Workspace / Git
 
@@ -179,7 +185,7 @@ P4-01 [리비전 `0023`](../../backend/migrations/versions/0023_create_pm_handof
 - [ ] Antigravity CLI의 유료 개인 계정·공식 실행 조건 확인 및 읽기 PoC
 
 ### Phase 4 — 협업
-- [ ] 기존 PM DAG에 handoff 및 snapshot ref 추가, 구조화 QA, 재작업 상한
+- [x] 기존 PM DAG의 스냅샷·단계 인계, 구조화 QA와 재작업 상한을 읽기 전용 fixture로 검증
 - 완료: GPT 개발 → Gemini QA → 수정 → 승인 흐름 검증.
 
 ### Phase 5 — 권한/격리

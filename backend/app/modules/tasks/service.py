@@ -6,6 +6,7 @@ from uuid import UUID
 from app.core.operational_log import log_event
 from app.modules.agents.agent_settings import load_agent_settings
 from app.modules.orchestration.handoff_repository import PlanSnapshot
+from app.modules.orchestration.snapshot_qa_repository import SnapshotQaStatus
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.runtimes.contracts import RuntimeCommandChoice, RuntimeSelection
 from app.modules.runtimes.runtime_profiles import load_runtime_profiles, pin_runtime_choice, require_project_snapshot
@@ -60,6 +61,8 @@ def get_task_detail(task_id: str) -> TaskDetail:
         raise TaskNotFoundError("작업을 찾을 수 없습니다.")
 
     detail = TaskDetail.model_validate({**task, **_extract_task_summary_fields(task)})
+    if task["snapshot_qa_json"] is not None:
+        detail.snapshot_qa = SnapshotQaStatus.model_validate_json(task["snapshot_qa_json"])
     detail.search_trace = parse_task_search_trace(task["search_trace_json"])
     if task["runtime_status"] is not None:
         detail.runtime = TaskRuntimeDetail(
@@ -165,6 +168,8 @@ def enqueue_command(
     if all(role.role_id != role_id for role in agents.roles):
         raise InvalidCommandError("오피스에 설정된 에이전트 역할을 지정해 주세요.")
     automatic_plan = routing_mode == "orchestrated" and request.runtime is not None
+    if request.snapshot_qa and not automatic_plan:
+        raise InvalidCommandError("스냅샷 QA는 자동 런타임을 지정한 PM 계획에서 사용할 수 있습니다.")
     if automatic_plan and (
         request.runtime.mode != "automatic" or request.runtime.capability != "text" or request.project_id is None
     ):
@@ -206,6 +211,7 @@ def enqueue_command(
         web_search_mode=request.web_search_mode,
         runtime_choice=runtime_choice,
         plan_snapshot=plan_snapshot,
+        snapshot_qa=request.snapshot_qa,
     )
     log_event(
         "command_task_created",

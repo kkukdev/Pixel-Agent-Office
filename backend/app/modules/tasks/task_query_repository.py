@@ -9,7 +9,7 @@ from app.core import database as app_database
 
 
 def get_task(task_id: str) -> RowMapping | None:
-    """작업 ID로 작업 본체·리뷰·명령·대기 권한 요청·최신 변경 요청 통합 조회
+    """작업 ID로 작업 본체·리뷰·명령·권한 요청·변경 요청·스냅샷 QA 통합 조회
 
     Args:
         task_id: 조회할 작업 ID
@@ -38,6 +38,11 @@ def get_task(task_id: str) -> RowMapping | None:
                        run.status AS runtime_status,
                        run.error_code AS runtime_error_code,
                        run.quota_reset_at AS runtime_quota_reset_at,
+                       CASE WHEN qa.parent_task_id IS NOT NULL THEN json_object(
+                           'status', qa.status, 'snapshot_sha', qa_snapshot.snapshot_sha,
+                           'source_task_id', qa.source_task_id, 'review_task_id', qa.review_task_id,
+                           'rework_count', qa.rework_count, 'result', json(qa_review.result_json)
+                       ) END AS snapshot_qa_json,
                        pending.request_id AS permission_request_id,
                        pending.tool_action AS permission_tool_action,
                        pending.resource_repo_id AS permission_resource_repo_id,
@@ -57,6 +62,9 @@ def get_task(task_id: str) -> RowMapping | None:
                 LEFT JOIN task_commands AS command ON command.task_id = t.task_id
                 LEFT JOIN task_runtime_choices AS choice ON choice.task_id = t.task_id
                 LEFT JOIN runtime_runs AS run ON run.task_id = t.task_id
+                LEFT JOIN pm_snapshot_qa AS qa ON qa.parent_task_id = t.task_id
+                LEFT JOIN pm_plan_snapshots AS qa_snapshot ON qa_snapshot.parent_task_id = qa.parent_task_id
+                LEFT JOIN pm_snapshot_reviews AS qa_review ON qa_review.review_task_id = qa.review_task_id
                 LEFT JOIN permission_requests AS pending
                     ON t.status = 'waiting_approval'
                     AND pending.request_id = (

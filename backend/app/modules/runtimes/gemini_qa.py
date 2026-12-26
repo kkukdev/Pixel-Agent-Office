@@ -7,8 +7,8 @@ from pydantic import ValidationError
 
 from app.infrastructure.llm.llm import ChatMessage, LLMProviderError
 from app.infrastructure.llm.llm_providers import complete_model_text, resolve_model_max_tokens
-from app.modules.providers.provider_settings import resolve_role_models
-from app.modules.runtimes.qa_contracts import ApprovedQaSnapshot, SnapshotQaResult
+from app.modules.providers.provider_settings import ModelReference, resolve_role_models
+from app.modules.runtimes.qa_contracts import ApprovedQaSnapshot, PreparedQaEvidence, SnapshotQaResult
 
 
 _MAX_EVIDENCE_BYTES = 64 * 1024
@@ -58,7 +58,7 @@ def _normalize_hunks(patch: str) -> str:
     return "\n".join(lines)
 
 
-def _prepare_evidence(materials: ApprovedQaSnapshot) -> tuple[str, set[str], bool]:
+def prepare_qa_evidence(materials: ApprovedQaSnapshot) -> PreparedQaEvidence:
     """선택된 파일·테스트를 제한된 JSON으로 변환하고 근거 집합과 통과 가능 범위 계산"""
     files = [
         {"ref": f"diff:{item.path}", "patch": _normalize_hunks(item.patch)}
@@ -93,14 +93,19 @@ def _prepare_evidence(materials: ApprovedQaSnapshot) -> tuple[str, set[str], boo
         bool(files) and bool(checks) and omitted_files == 0 and omitted_checks == 0
         and all(item.passed > 0 and item.failed == 0 and item.skipped == 0 for item in materials.test_report.checks)
     )
-    refs = {str(item["ref"]) for item in [*files, *checks]}
-    return payload, refs, can_pass
+    refs = tuple(str(item["ref"]) for item in [*files, *checks])
+    return PreparedQaEvidence(snapshot_sha=materials.snapshot_sha, payload=payload, refs=refs, can_pass=can_pass)
 
 
 def evaluate_gemini_snapshot(materials: ApprovedQaSnapshot, *, task_id: str | None = None) -> SnapshotQaResult:
     """승인 전처리가 끝난 값으로 QA 역할의 Gemini 모델을 한 번 호출하고 응답 근거 검증"""
-    payload, refs, can_pass = _prepare_evidence(materials)
+    evidence = prepare_qa_evidence(materials)
     model = resolve_role_models("qa", None).primary
+    return evaluate_prepared_qa(evidence, model, task_id=task_id)
+
+
+def evaluate_prepared_qa(evidence: PreparedQaEvidence, model: ModelReference, *, task_id: str | None = None) -> SnapshotQaResult:
+    """저장된 정규화 자료로 확정된 QA 모델을 한 번 호출하고 응답 검증"""
     if model.provider != "gemini":
         raise LLMProviderError("configuration", "스냅샷 QA의 주 모델을 Gemini로 설정해 주세요.")
 
@@ -113,7 +118,7 @@ def evaluate_gemini_snapshot(materials: ApprovedQaSnapshot, *, task_id: str | No
             "자료가 누락·제외됐거나 검증이 부족하고 확인된 문제가 없다면 insufficient_evidence로 답하세요. "
             "누락 없는 변경과 모두 통과한 테스트에 문제가 없을 때만 pass와 빈 문제 목록을 반환하세요."
         )},
-        {"role": "user", "content": payload},
+        {"role": "user", "content": evidence.payload},
     ]
     response = complete_model_text(
         "gemini", model.model_id, messages,
@@ -127,9 +132,9 @@ def evaluate_gemini_snapshot(materials: ApprovedQaSnapshot, *, task_id: str | No
 
     # 모델이 다른 스냅샷을 지목하거나 보내지 않은 근거를 인용하면 결과 반영 차단
     if (
-        result.snapshot_sha != materials.snapshot_sha
-        or any(finding.evidence_ref not in refs for finding in result.findings)
-        or (result.verdict == "pass" and (not can_pass or result.findings))
+        result.snapshot_sha != evidence.snapshot_sha
+        or any(finding.evidence_ref not in evidence.refs for finding in result.findings)
+        or (result.verdict == "pass" and (not evidence.can_pass or result.findings))
         or (result.verdict == "fail" and not result.findings)
     ):
         raise LLMProviderError("invalid_response", "Gemini QA 결과의 스냅샷, 근거 또는 판정이 올바르지 않습니다.")

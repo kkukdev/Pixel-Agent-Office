@@ -45,7 +45,7 @@ PLAN_STEPS = [
 ]
 
 
-class RuntimeScreenTests(unittest.TestCase):
+class RuntimeScreenFixture(unittest.TestCase):
     """격리 DB와 모의 공급자만 사용해 공개 API 및 실제 통합 큐 검증"""
 
     def setUp(self) -> None:
@@ -68,7 +68,11 @@ class RuntimeScreenTests(unittest.TestCase):
             AgentRole(role_id="pm", label="PM", max_parallel_runs=1, seats=[AgentSeat(
                 seat_id="office-upper-row-1-left", appearance=0,
             )]),
+            AgentRole(role_id="qa", label="QA", max_parallel_runs=1, seats=[AgentSeat(
+                seat_id="project-room-top-left", appearance=3,
+            )]),
         ])
+        self.agents = agents
         for module in (unified_dispatch, command_runner, runtime_execution, runtime_router, service, tasks_router):
             self.enterContext(patch.object(module, "load_agent_settings", return_value=agents))
         for module in (command_runner, runtime_execution):
@@ -157,6 +161,10 @@ class RuntimeScreenTests(unittest.TestCase):
         response = self.client.post(f"/api/tasks/{parent}/plan", headers=PLAN_HEADERS, json={"steps": steps})
         self.assertEqual(response.status_code, 201, response.text)
         return [step["task_id"] for step in response.json()]
+
+
+class RuntimeScreenTests(RuntimeScreenFixture):
+    """명령 화면과 런타임 선택 및 PM 계획의 기존 실행 경로 검증"""
 
     def test_pm_automatic_handoffs_preserve_snapshot_and_freeze_results(self) -> None:
         """자동 PM 계획, CLI·API 분기, 여러 선행 인계와 완료 산출물 불변성 검증"""

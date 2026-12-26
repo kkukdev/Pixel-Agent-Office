@@ -3,6 +3,7 @@
 import { requestJson, requestVoid } from '../../shared/api/apiClient'
 import type { RuntimeCommandInput } from '../settings/runtime/runtimeApi'
 import type { PermissionMode } from './PermissionModeSelector'
+import type { SnapshotQaDecision } from './snapshotQa'
 import { isValidTaskDetail, type TaskDetail } from './taskDetailValidation'
 import type { TaskSummary } from './taskSummary'
 import type { WebSearchMode } from './webSearchMode'
@@ -59,6 +60,16 @@ export function buildTaskPlanPath(taskId: string): string {
 /** 지정 작업 상세 조회 API 경로 구성 */
 export function buildTaskDetailPath(taskId: string): string {
     return `${TASKS_API_PATH}/${encodeURIComponent(taskId)}`
+}
+
+/** 현재 검토 ID에 한정된 스냅샷 QA 승인·거절 요청 전달 */
+export async function submitSnapshotQaDecision(
+    taskId: string, reviewTaskId: string, decision: SnapshotQaDecision, signal: AbortSignal,
+): Promise<void> {
+    await requestVoid(`${buildTaskDetailPath(taskId)}/snapshot-qa/decision`, {
+        method: 'POST', action: 'snapshot-qa-decide', jsonBody: { review_task_id: reviewTaskId, decision }, signal,
+        fallbackMessage: 'QA 결정을 저장하지 못했습니다.',
+    })
 }
 
 /** 역할 ID에 따른 라우팅 모드(PM 자동 계획 또는 직접 실행) 반환 */

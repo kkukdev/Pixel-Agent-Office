@@ -74,6 +74,15 @@ class ApprovedQaSnapshot(QaContract):
         return self
 
 
+class PreparedQaEvidence(QaContract):
+    """비밀·크기 검사 뒤 검토 요청에 사용할 불변 자료와 허용 근거"""
+
+    snapshot_sha: SnapshotSha
+    payload: str = Field(repr=False)
+    refs: tuple[str, ...]
+    can_pass: bool
+
+
 class SnapshotQaFinding(QaContract):
     """전달한 파일 또는 테스트 검사에 근거한 품질 문제"""
 

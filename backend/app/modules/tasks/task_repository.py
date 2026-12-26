@@ -10,6 +10,7 @@ from app.core.database import engine
 from app.modules.research.search_settings import WebSearchMode
 from app.modules.runtimes.contracts import RuntimeCommandChoice
 from app.modules.orchestration.handoff_repository import PlanSnapshot, insert_plan_snapshot
+from app.modules.orchestration.snapshot_qa_repository import enroll_snapshot_qa
 from app.modules.reviews.review_task_repository import (
     REVIEW_LEASE_SECONDS,
     ClaimedReviewTask,
@@ -151,6 +152,7 @@ def create_command_task(
     web_search_mode: WebSearchMode | None = None,
     runtime_choice: RuntimeCommandChoice | None = None,
     plan_snapshot: PlanSnapshot | None = None,
+    snapshot_qa: bool = False,
 ) -> str:
     """역할 명령·대기 작업·최초 상태 이력을 단일 트랜잭션으로 저장"""
     with engine.begin() as connection:
@@ -166,6 +168,8 @@ def create_command_task(
         )
         if plan_snapshot is not None:
             insert_plan_snapshot(connection, task_id, plan_snapshot)
+            if snapshot_qa:
+                enroll_snapshot_qa(connection, task_id)
         return task_id
 
 

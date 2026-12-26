@@ -12,6 +12,7 @@ from sqlalchemy.engine import Connection
 from app.core.database import engine
 from app.core.operational_log import log_event
 from app.modules.orchestration.handoff_repository import read_plan_snapshot
+from app.modules.orchestration.snapshot_qa_repository import gate_pm_completion, read_snapshot_qa, set_qa_source
 from app.modules.permissions.permission_repository import expire_task_grants
 from app.modules.projects.repository_settings import load_allowed_repositories
 from app.modules.runtimes.contracts import RuntimeCapability, RuntimeCommandChoice, RuntimeSelection
@@ -209,6 +210,13 @@ def attach_task_plan(
         return False
 
     choices = _resolve_step_choices(connection, parent_task_id, parent["target_repo_id"], plan)
+    qa_source = None
+    if read_snapshot_qa(connection, parent_task_id) is not None:
+        prerequisites = {key for step in plan.steps for key in step.depends_on}
+        final_steps = [step.step_key for step in plan.steps if step.step_key not in prerequisites]
+        if len(final_steps) != 1:
+            raise RuntimeProfileError("스냅샷 QA 계획에는 최종 산출물 단계가 하나 필요합니다.")
+        qa_source = final_steps[0]
     record_task_status_change(connection, parent_task_id, previous_status, "waiting_children")
     task_ids: dict[str, str] = {}
     for step in plan.steps:
@@ -238,6 +246,8 @@ def attach_task_plan(
             """),
             edges,
         )
+    if qa_source is not None:
+        set_qa_source(connection, parent_task_id, task_ids[qa_source])
 
     return True
 
@@ -312,7 +322,12 @@ def _finalize_parent_if_complete(connection: Connection, parent_task_id: str) ->
     ):
         return
 
-    status = "completed" if all(child["status"] == "completed" for child in children) else "failed"
+    successful = all(child["status"] == "completed" for child in children)
+    finalize, qa_error = gate_pm_completion(connection, parent_task_id, successful=successful)
+    if not finalize:
+        return
+    status = "completed" if successful and qa_error is None else "failed"
+    error_code = qa_error or ("pm_step_failed" if status == "failed" else None)
     sections = [
         f"## {number}. {child['role_id']} · {child['status']}\n\n"
         f"{child['result_markdown'] or child['error_code'] or child['status']}"
@@ -329,7 +344,7 @@ def _finalize_parent_if_complete(connection: Connection, parent_task_id: str) ->
             "parent_task_id": parent_task_id,
             "status": status,
             "result_markdown": "\n\n".join(sections),
-            "error_code": "pm_step_failed" if status == "failed" else None,
+            "error_code": error_code,
         },
     )
     expire_task_grants(connection, parent_task_id)
@@ -339,7 +354,7 @@ def _finalize_parent_if_complete(connection: Connection, parent_task_id: str) ->
         task_id=parent_task_id,
         role_id="pm",
         status=status,
-        error_code="pm_step_failed" if status == "failed" else None,
+        error_code=error_code,
     )
 
 

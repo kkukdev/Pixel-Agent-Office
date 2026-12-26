@@ -6,7 +6,9 @@ from sqlalchemy.engine import Connection
 
 from app.modules.orchestration.handoff_repository import publish_step_handoffs, read_plan_snapshot
 from app.modules.orchestration.plan_repository import TaskPlanRequest, advance_task_plan, attach_task_plan
+from app.modules.orchestration.snapshot_qa_repository import store_review_result, set_qa_phase
 from app.modules.runtimes.contracts import RuntimeErrorCode, RuntimeEvent, RuntimeRun, TerminalStatus
+from app.modules.runtimes.qa_contracts import SnapshotQaResult
 from app.modules.runtimes.runtime_profiles import RuntimeProfileError
 from app.modules.runtimes.runtime_repository import append_runtime_event
 from app.modules.scheduling.research_retry_repository import finish_research_attempt
@@ -43,6 +45,7 @@ def persist_command_outcome(
     retryable: bool,
     search_trace_json: str | None = None,
     runtime_run: RuntimeRun | None = None,
+    qa_result: SnapshotQaResult | None = None,
 ) -> CommandExecutionStatus:
     """같은 연결에서 임대 토큰을 검증하고 명령 결과·이력과 후속 상태 반영"""
     if plan is not None:
@@ -78,6 +81,10 @@ def persist_command_outcome(
         if error_code is None and read_plan_snapshot(connection, task.parent_task_id) is not None:
             if runtime_run is None or runtime_run.task_id != task.task_id:
                 raise ValueError("스냅샷 계획의 단계에는 완료된 런타임 실행 시도가 필요합니다.")
+            if qa_result is not None:
+                store_review_result(connection, task.task_id, qa_result)
             publish_step_handoffs(connection, task.parent_task_id, runtime_run, result or "")
         advance_task_plan(connection, task.parent_task_id)
+    elif task.routing_mode == "orchestrated" and error_code is not None:
+        set_qa_phase(connection, task.task_id, "failed")
     return "completed" if error_code is None else "failed"

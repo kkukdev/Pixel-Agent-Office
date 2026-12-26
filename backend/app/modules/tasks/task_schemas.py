@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.modules.projects.repository_settings import ReviewPublishMode
+from app.modules.orchestration.snapshot_qa_repository import SnapshotQaStatus
 from app.modules.permissions.change_request_repository import ChangeDecision, ChangeFollowUp
 from app.modules.tasks.task_repository import CommandRoutingMode
 from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
@@ -36,6 +37,7 @@ class CommandRequest(BaseModel):
     )
     project_id: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]*$")
     runtime: RuntimeCommandInput | None = None
+    snapshot_qa: bool = Field(default=False, strict=True, description="스냅샷이 고정된 PM 자동 계획에 구조화된 QA 추가")
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
     web_search_mode: WebSearchMode | None = Field(
         default=None,
@@ -220,6 +222,7 @@ class TaskDetail(TaskSummary):
     search_trace: TaskSearchTrace | None = None
     command: TaskCommand | None = None
     runtime: TaskRuntimeDetail | None = None
+    snapshot_qa: SnapshotQaStatus | None = None
     pending_permission_request: PendingPermissionRequest | None = None
     change_request: RequirementChangeRequest | None = None
     review_publication: ReviewPublication | None = None
