@@ -22,6 +22,17 @@ TOKEN_FILE = Path("/run/secrets/agent_server_poc_token")
 FIXTURE_FILE = Path("/workspace/workspace.txt")
 
 
+def read_fixture(fixture: Path) -> str:
+    """고정된 UTF-8 샘플 경로와 크기를 검증하고 비교용 원문 반환"""
+    if fixture.is_symlink() or not fixture.is_file():
+        raise ValueError("Runner 작업 공간에 샘플 파일이 없습니다.")
+    with fixture.open("rb") as source:
+        content = source.read(MAX_FIXTURE_BYTES + 1)
+    if not content or len(content) > MAX_FIXTURE_BYTES:
+        raise ValueError("Runner 샘플 크기가 허용 범위를 벗어났습니다.")
+    return content.decode("utf-8").strip()
+
+
 class RunnerRequestHandler(BaseHTTPRequestHandler):
     """내부 요청의 Bearer 인증, 고정 작업 검증 및 결과 응답"""
 
@@ -93,15 +104,9 @@ class FixtureRunner(HTTPServer):
         """토큰과 샘플을 검증해 소켓을 열기 전에 잘못된 마운트 차단"""
         if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) is None:
             raise ValueError("Runner 내부 인증 토큰의 형식이 올바르지 않습니다.")
-        if fixture.is_symlink() or not fixture.is_file():
-            raise ValueError("Runner 작업 공간에 샘플 파일이 없습니다.")
-        with fixture.open("rb") as source:
-            content = source.read(MAX_FIXTURE_BYTES + 1)
-        if not content or len(content) > MAX_FIXTURE_BYTES:
-            raise ValueError("Runner 샘플 크기가 허용 범위를 벗어났습니다.")
 
         self.authorization = f"Bearer {token}"
-        self.summary = content.decode("utf-8").strip()
+        self.summary = read_fixture(fixture)
         super().__init__(address, RunnerRequestHandler)
 
     def get_request(self) -> tuple[socket, tuple[str, int]]:

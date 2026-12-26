@@ -81,3 +81,38 @@ PY
 docker compose down
 unset AGENT_SERVER_POC_TOKEN
 ```
+
+## Codex CLI 실계정 읽기 검증
+
+P1-02의 [별도 Compose](compose.codex.yaml)는 공식 Codex CLI `0.180.0`을 비대화형으로 한 번 실행합니다. API·워커 연결은 P1-03 범위입니다. 먼저 위의 HTTP 테스트를 실행합니다. Linux에서 같은 명령을 실행하면 실제 모의 자식 프로세스의 취소·시간 초과 테스트도 실행됩니다.
+
+Linux Docker 환경에서 사용자가 다음 항목을 준비합니다.
+
+- [공식 릴리스](https://github.com/openai/codex/releases/tag/rust-v0.180.0)에서 컨테이너 아키텍처에 맞는 `codex-package-x86_64-unknown-linux-musl.tar.gz` 또는 `codex-package-aarch64-unknown-linux-musl.tar.gz`를 받아 배포 서명을 확인합니다. 패키지 트리 전체를 저장소 밖에 압축 해제하고 `bin/codex`가 있는 디렉터리를 사용합니다.
+- 저장소 밖에 이 테스트 전용 인증 홈을 만들고, 컨테이너의 UID/GID `1000:1000`으로 읽고 쓸 수 있게 소유권과 디렉터리 권한 `0700`을 설정합니다. 공식 CLI가 이 홈의 자격 증명을 관리합니다.
+- OpenAI 로그인과 Codex 공급자 통신만 허용하도록 별도 테스트 네트워크의 egress를 구성합니다. Compose의 `external`은 이 네트워크를 연결하는 설정이며, egress 제한은 네트워크 운영 환경에서 적용합니다.
+
+준비한 디렉터리와 네트워크의 실제 이름을 지정하고 `agent-server/`에서 실행합니다. 기본 이미지가 아직 없거나 소스가 바뀌었을 때 `docker compose build`로 갱신합니다.
+
+```bash
+export AGENT_SERVER_CODEX_PACKAGE=/절대/경로/코덱스-패키지
+export AGENT_SERVER_CODEX_HOME=/절대/경로/전용-인증-홈
+export AGENT_SERVER_CODEX_NETWORK=승인된-테스트-네트워크
+docker compose build
+docker compose -f compose.codex.yaml config --quiet
+docker compose -f compose.codex.yaml run --rm --entrypoint /opt/codex/bin/codex codex-read \
+  -c 'forced_login_method="chatgpt"' -c 'cli_auth_credentials_store="file"' login --device-auth
+```
+
+본인의 ChatGPT 계정으로 직접 로그인한 뒤, 계정 화면에서 **유효한 유료 구독, 남은 구독량, 자동 충전 꺼짐, 사용 가능한 추가 크레딧 없음**을 확인합니다. 확인할 수 있으면 다음 명령을 실행합니다. 옵션은 계정 소유자의 수동 확인을 기록하는 입력이며 CLI 로그인 상태만으로 추가 크레딧 설정이 자동 검증되지는 않습니다. [계정 인증](https://learn.chatgpt.com/docs/auth) · [크레딧 정책](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business)
+
+```bash
+docker compose -f compose.codex.yaml run --rm --name pixel-office-codex-read codex-read \
+  --confirm-subscription-only
+```
+
+어댑터는 읽기 전용 마운트·고정 버전·ChatGPT 로그인·샌드박스의 인증 홈 접근 차단을 확인한 뒤 샘플 한 파일을 읽도록 요청합니다. `poc-read` 프로필은 샘플과 실행에 필요한 경로를 읽기 전용으로 열고 도구 네트워크를 끕니다. 샌드박스 검사에 실패하면 모델 요청을 보류합니다. JSONL 원문 대신 허용된 이벤트와 고정 샘플 일치 여부를 출력합니다. [Codex 권한 프로필](https://learn.chatgpt.com/docs/permissions) · [비대화형 출력](https://learn.chatgpt.com/docs/non-interactive-mode)
+
+- `completed`는 CLI 정상 종료와 샘플 본문 일치를 확인한 결과입니다.
+- `subscription_limit`은 구독 한도 소진이 확인된 상태입니다. 자동 재호출이나 API 키 전환을 수행하지 않습니다.
+- 실행 중 다른 터미널에서 `docker stop pixel-office-codex-read`로 취소할 수 있습니다. 시간 초과나 취소 시 어댑터가 같은 프로세스 그룹을 종료하고, 일회용 컨테이너 종료 시 남은 컨테이너 프로세스도 정리됩니다. 버전·로그인·샌드박스 확인을 포함한 실행 제한은 120초입니다. 실계정 확인 호출은 승인된 최대 3회 범위에서 진행합니다.

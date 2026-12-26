@@ -1,0 +1,46 @@
+name: pixel-agent-office-codex-poc
+
+services:
+  codex-read:
+    image: pixel-agent-office-agent-server-poc:local
+    pull_policy: never
+    entrypoint: ["python", "-m", "adapters.codex"]
+    command: []
+    init: true
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    tmpfs: ["/tmp:size=32m,mode=1777,nosuid,nodev"]
+    # 최초 공식 로그인에도 전용 인증 디렉터리만 사용
+    environment:
+      HOME: /tmp
+      CODEX_HOME: /codex-home
+    volumes:
+      - type: bind
+        source: ${AGENT_SERVER_CODEX_PACKAGE:?공식 Codex 패키지 디렉터리 필요}
+        target: /opt/codex
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${AGENT_SERVER_CODEX_HOME:?전용 Codex 인증 디렉터리 필요}
+        target: /codex-home
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./fixtures
+        target: /workspace
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [codex-egress]
+
+networks:
+  codex-egress:
+    # 운영자가 승인된 OpenAI 접속 범위로 제한한 전용 네트워크만 사용
+    external: true
+    name: ${AGENT_SERVER_CODEX_NETWORK:?공급자 통신이 제한된 테스트 네트워크 필요}

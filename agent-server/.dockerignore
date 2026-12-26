@@ -1,3 +1,5 @@
 **
 !Dockerfile
 !server.py
+!adapters/
+!adapters/codex.py

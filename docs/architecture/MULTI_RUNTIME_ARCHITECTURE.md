@@ -93,9 +93,9 @@ profiles:
 
 P1-01은 [별도 Compose 프로젝트](../../agent-server/compose.yaml)로 샘플만 읽는 더미 Runner를 기동한다. 통신은 컨테이너 루프백의 인증된 `POST /internal/runs`로 제한한다. non-root, 읽기 전용 rootfs와 샘플 마운트, 제한된 임시 쓰기 공간, capability 제거와 자원 한도를 적용한다. 내부 인증 토큰 하나를 시크릿 파일로 연결한다. 실행 및 검증 명령은 [Agent Server PoC 안내](../../agent-server/README.md)를 따른다.
 
-후속 단계에서는 공급자 통신이 가능한 별도 실행 환경과 워커의 내부 인증 연결을 검증한다. Runner의 호스트 포트는 비공개로 유지하고, 운영 DB·Docker Socket을 전달하지 않는다. 공급자별 인증 홈은 공식 CLI가 관리하며 접근 권한을 제한하고 백업·로그에서 제외한다. 작업별 컨테이너와 프로젝트별 마운트는 실제 저장소 접근을 도입할 때 검토한다.
+P1-02는 [별도 실행 구성](../../agent-server/compose.codex.yaml)에서 Codex `0.180.0`을 사용한다. 공식 CLI가 관리하는 전용 인증 홈과 샘플 마운트만 제공한다. 사용자가 추가 크레딧을 쓸 수 없는 구독 조건을 확인한 뒤, 어댑터가 ChatGPT 로그인 모드와 `poc-read` 권한 프로필을 검증한다. JSONL은 샘플 일치와 상태만 반환하고 취소·시간 초과는 Linux 프로세스 그룹에 적용한다. [실계정 검증 절차](../../agent-server/README.md#codex-cli-실계정-읽기-검증)
 
-Codex: 공식 CLI 설치 버전 고정, device login 지원 확인, codex login status, codex exec --json --sandbox read-only --cd /workspaces/... 로 읽기 PoC. 이후 workspace-write, JSONL parsing, process group cancel, timeout, App Server 기반 승인/세션을 검증한다. 구독 사용량은 공유되며 무제한 아님. 계정 자격과 공식 자동화 허용 범위 확인. API 키를 우발적으로 상속하지 않도록 환경변수 allowlist 사용.
+P1-03에서는 워커의 내부 인증 연결을 검증한다. Runner의 호스트 포트는 비공개로 유지하고, 운영 DB·Docker Socket을 전달하지 않는다. 공급자별 인증 홈은 공식 CLI가 관리하며 접근 권한을 제한하고 백업·로그에서 제외한다. 작업별 컨테이너와 프로젝트별 마운트는 실제 저장소 접근을 도입할 때 검토한다.
 
 Gemini: 현행 Gemini API를 우선 재사용한다. Gemini CLI 또는 Antigravity headless/구독 인증은 현재 계정과 공식 지원 여부를 검증한 뒤 별도 adapter로 추가한다. CLI 지원이 확인되지 않으면 API 경로 유지. Gemini API가 파일을 직접 읽는다고 가정하지 말고 승인된 diff/snapshot 자료를 전달한다. 이전 v1.1의 공급자 전환 정책은 이번 소스 검토에서 재검증하지 않았다.
 
@@ -211,7 +211,7 @@ SQLite WAL, SQLAlchemy, Alembic을 유지한다. 대량 CLI/빌드 로그와 결
 | [공급자 설정](../../backend/app/modules/providers/) | API 모델 설정 | Runtime 프로필 참조 검토 |
 | [워커](../../backend/app/workers/) | 점유·임대·레인 분배 및 실행 위임 | Runtime 준비 상태와 실행 분배 연결 |
 | [LLM 인프라](../../backend/app/infrastructure/llm/) | API 어댑터 | 기존 API 실행 경로 재사용 |
-| [agent-server/](../../agent-server/README.md) | P1-01 구현 | 독립 테스트 서비스, 내부 인증과 고정 샘플 읽기. 실 CLI 어댑터와 워커 연결은 후속 단계 |
+| [agent-server/](../../agent-server/README.md) | P1-01·P1-02 구현 | 독립 테스트 서비스, 내부 인증, 고정 샘플 읽기 및 Codex CLI 어댑터. 워커 연결은 후속 단계 |
 | `preview-manager/` | 미구현 | 제한된 빌드·실행 컨트롤러 |
 | `frontend/src/features/` 하위 `workspace/`, `preview/`, `console/`, `artifacts/` | 미구현 | 신규 화면 및 기능 |
 | `frontend/src/features/settings/runtime/` | 미구현 | Runtime 설정 화면 |
