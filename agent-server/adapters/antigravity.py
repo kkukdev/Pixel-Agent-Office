@@ -23,7 +23,7 @@ AGY_HOME = Path("/agy-home")
 MAX_OUTPUT_BYTES = 256 * 1024
 RUN_SECONDS = 120
 MODELS = frozenset({"gemini-helium", "gemini-4-neon"})
-EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
+EFFORTS = ("low", "medium", "high", "xhigh")
 QUOTA_WINDOWS = frozenset({"gemini-weekly", "gemini-5h"})
 FIXTURE_PROMPT = "현재 작업 공간의 workspace.txt 한 줄만 읽고 줄바꿈을 제외한 내용을 text 필드로 그대로 반환하세요."
 FIXTURE_SCHEMA = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}
@@ -210,27 +210,57 @@ def _quota(payload: bytes) -> tuple[bool, int | None]:
         return False, None
 
 
+def _check_account(*, confirmed: bool, deadline: float, cancelled: Event) -> None:
+    """목록 조회와 실행이 공용으로 사용하는 개인 유료 구독·버전·비용 설정 검증"""
+    if not confirmed:
+        raise AgyError("authentication")
+    _check_local_settings()
+    code, version, _ = invoke(("--version",), deadline, cancelled)
+    if code or re.fullmatch(rb"(?:(?:agy(?: version)?|Antigravity CLI)[ \t]+)?v?" + re.escape(AGY_VERSION.encode()), version.strip()) is None:
+        raise AgyError("configuration")
+    code, _, _ = invoke((*SESSION_FLAGS, "login", "--status"), deadline, cancelled)
+    if code:
+        raise AgyError("authentication")
+
+
+def _listed_models(deadline: float, cancelled: Event) -> dict[str, list[str]]:
+    """CLI 카탈로그의 실제 모델 식별자에서 읽기 정책으로 허용한 모델과 강도 추출"""
+    code, output, _ = invoke((*SESSION_FLAGS, "models"), deadline, cancelled)
+    if code:
+        raise AgyError("configuration")
+    listed = set(re.findall(rb"[A-Za-z0-9_.-]+", output))
+    models: dict[str, list[str]] = {}
+    for model in sorted(MODELS):
+        efforts = [effort for effort in EFFORTS if f"{model}-{effort}".encode("ascii") in listed]
+        if efforts or model.encode("ascii") in listed:
+            models[model] = efforts
+    return models
+
+
+def model_catalog(*, confirmed: bool, deadline: float, cancelled: Event) -> dict[str, object]:
+    """추론 호출 없이 현재 구독 계정에서 선택 가능한 모델과 강도 반환"""
+    try:
+        _check_account(confirmed=confirmed, deadline=deadline, cancelled=cancelled)
+        return {"models": [
+            {"model_id": model_id, "efforts": efforts}
+            for model_id, efforts in _listed_models(deadline, cancelled).items()
+        ]}
+    except AgyError as error:
+        if error.code == "cleanup_failed":
+            raise
+        return {"models": [], "error_code": "connection" if error.code == "cancelled" else error.code}
+    except (OSError, ValueError, subprocess.SubprocessError, RecursionError):
+        return {"models": [], "error_code": "configuration"}
+
+
 def readiness(options: ModelOptions, *, confirmed: bool, deadline: float, cancelled: Event) -> dict[str, object]:
     """계정 소유자의 플랜 확인에 더해 CLI 로그인·모델·비용·포함량을 새로 점검"""
     state: dict[str, object] = {"ready": False}
     try:
-        if not confirmed:
-            raise AgyError("authentication")
-        _check_local_settings()
-        code, version, _ = invoke(("--version",), deadline, cancelled)
-        if code or re.fullmatch(rb"(?:(?:agy(?: version)?|Antigravity CLI)[ \t]+)?v?" + re.escape(AGY_VERSION.encode()), version.strip()) is None:
-            raise AgyError("configuration")
-        code, _, _ = invoke((*SESSION_FLAGS, "login", "--status"), deadline, cancelled)
-        if code:
-            raise AgyError("authentication")
+        _check_account(confirmed=confirmed, deadline=deadline, cancelled=cancelled)
         state.update(auth_mode="google", paid_subscription=True, credits_blocked=True)
-        code, models, _ = invoke((*SESSION_FLAGS, "models"), deadline, cancelled)
-        listed = set(re.findall(rb"[a-z0-9-]+", models))
-        entry = f"{options.model_id}-{options.effort}" if options.effort else options.model_id
-        if code or (
-            entry.encode("ascii") not in listed
-            and (options.effort is not None or not any(f"{entry}-{effort}".encode("ascii") in listed for effort in EFFORTS))
-        ):
+        efforts = _listed_models(deadline, cancelled).get(options.model_id)
+        if efforts is None or (options.effort is not None and options.effort not in efforts):
             raise AgyError("configuration")
         code, data, _ = invoke((*SESSION_FLAGS, "usage", "--json"), deadline, cancelled)
         if code:

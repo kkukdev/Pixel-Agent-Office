@@ -1,4 +1,4 @@
-"""내부 CLI 실행기의 구독 확인·단일 실행·취소에 사용하는 루프백 클라이언트"""
+"""내부 CLI 실행기의 모델 조회·구독 확인·단건 제어용 루프백 클라이언트"""
 
 from os import getenv
 from time import time
@@ -6,7 +6,10 @@ from typing import Protocol
 
 from pydantic import ValidationError
 
-from app.modules.runtimes.contracts import RuntimeAttempt, RuntimeProfile, RuntimeRequest, RuntimeResult, SubscriptionReadiness
+from app.modules.runtimes.contracts import (
+    AntigravityModelCatalog, RuntimeAttempt, RuntimeErrorCode, RuntimeProfile, RuntimeRequest, RuntimeResult,
+    SubscriptionReadiness,
+)
 from app.modules.runtimes.runner_transport import LoopbackRunner, RunnerRequestError
 
 
@@ -14,6 +17,12 @@ SUBSCRIPTION_TIMEOUT_SECONDS = 120
 SUBSCRIPTION_ADMIN_TIMEOUT_SECONDS = 5
 # Antigravity는 여러 독립 CLI 조회로 계정·모델별 한도를 확인
 ANTIGRAVITY_READINESS_TIMEOUT_SECONDS = 18
+
+
+class _AntigravityModelsResponse(AntigravityModelCatalog):
+    """내부 목록과 함께 전달되는 정규화된 조회 실패 사유"""
+
+    error_code: RuntimeErrorCode | None = None
 
 
 class SubscriptionRunner(Protocol):
@@ -45,6 +54,17 @@ class SubscriptionRunnerClient(LoopbackRunner):
             return SubscriptionReadiness.model_validate(response)
         except ValidationError:
             raise RunnerRequestError("invalid_response") from None
+
+    def antigravity_models(self) -> AntigravityModelCatalog:
+        """승인된 내부 실행기에서 현재 계정의 모델·강도만 조회"""
+        response = self.post("/internal/runtime/models", {}, timeout=ANTIGRAVITY_READINESS_TIMEOUT_SECONDS)
+        try:
+            result = _AntigravityModelsResponse.model_validate(response)
+        except ValidationError:
+            raise RunnerRequestError("invalid_response") from None
+        if result.error_code is not None:
+            raise RunnerRequestError(result.error_code)
+        return AntigravityModelCatalog(models=result.models)
 
     def execute(self, request: RuntimeRequest) -> RuntimeResult:
         """마감 시각 내 승인된 실행 시도 한 건의 정규화 결과 반환"""

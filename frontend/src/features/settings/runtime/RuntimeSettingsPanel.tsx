@@ -1,17 +1,23 @@
+import { useState } from 'react'
+
 import { AlertBanner, Badge, Button, Panel } from '../../../shared/ui'
-import { describeRuntimeError, formatQuotaReset, runtimeLabels } from './runtimeApi'
+import { useModelSettingsRequest } from '../model/useModelSettingsRequest'
+import { AntigravityProfileForm } from './AntigravityProfileForm'
+import { antigravityEffortLabel, antigravityModelLabel, describeRuntimeError, formatQuotaReset, runtimeLabels } from './runtimeApi'
 import { useRuntimeCatalog } from './useRuntimeCatalog'
 import './RuntimeSettingsPanel.css'
 
-/** API 키 관리 경로와 유료 구독 CLI의 실행 가능 상태를 구분해 표시 */
+/** API 키 관리 경로, CLI 실행 준비 상태와 Antigravity 프로필 편집 표시 */
 export function RuntimeSettingsPanel() {
-    const { catalog, error, loading, refresh } = useRuntimeCatalog(true)
+    const { catalog, error, loading, refresh, replaceProfile } = useRuntimeCatalog(true)
+    const [editing, setEditing] = useState<string | null>(null)
+    const { pending, run } = useModelSettingsRequest()
 
     return (
         <Panel
             title="런타임 프로필"
             subtitle="API 키는 공급자 탭에서 관리합니다. CLI는 실행기에 로그인한 개인 유료 구독을 사용하며 추가 크레딧이 차단되어야 합니다."
-            actions={<Button size="sm" onClick={refresh} disabled={loading}>상태 새로고침</Button>}
+            actions={<Button size="sm" onClick={refresh} disabled={loading || pending}>상태 새로고침</Button>}
         >
             {loading && <p role="status">런타임 상태를 확인하는 중입니다.</p>}
             {error && <AlertBanner tone="danger">{error}</AlertBanner>}
@@ -30,6 +36,33 @@ export function RuntimeSettingsPanel() {
                                     </Badge>
                                 </div>
                                 {resetAt && <span>한도 갱신 예정 {resetAt}</span>}
+                                {profile.runtime === 'antigravity_cli' && (
+                                    <>
+                                        <div className="runtime-profile-actions">
+                                            <span>{profile.antigravity
+                                                ? antigravityModelLabel(profile.antigravity.model_id) + ' · ' + antigravityEffortLabel(profile.antigravity.effort)
+                                                : '모델 미설정'}</span>
+                                            <Button
+                                                size="sm"
+                                                type="button"
+                                                variant="ghost"
+                                                aria-expanded={editing === profile.profile_id}
+                                                disabled={pending}
+                                                onClick={() => setEditing(editing === profile.profile_id ? null : profile.profile_id)}
+                                            >
+                                                {editing === profile.profile_id ? '모델 설정 닫기' : '모델 설정 편집'}
+                                            </Button>
+                                        </div>
+                                        {editing === profile.profile_id && (
+                                            <AntigravityProfileForm
+                                                profile={profile}
+                                                saving={pending}
+                                                runRequest={run}
+                                                onSaved={replaceProfile}
+                                            />
+                                        )}
+                                    </>
+                                )}
                             </li>
                         )
                     })}

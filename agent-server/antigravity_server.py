@@ -1,4 +1,4 @@
-"""Antigravity PoC 단건 준비·실행·취소를 제공하는 인증된 루프백 Agent Server"""
+"""Antigravity PoC 모델 조회와 단건 제어를 제공하는 인증된 루프백 Agent Server"""
 
 import argparse
 import re
@@ -17,6 +17,7 @@ from server import FIXTURE_FILE, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler
 
 
 READINESS_PATH = "/internal/runtime/readiness"
+MODELS_PATH = "/internal/runtime/models"
 EXECUTE_PATH = "/internal/runtime/execute"
 CANCEL_PATH = "/internal/runtime/cancel"
 TOKEN_FILE = Path("/run/secrets/agent_server_runtime_token")
@@ -96,6 +97,18 @@ class AntigravityRunner(ThreadingHTTPServer):
                 self.disabled = True
                 return {"ready": False, "error_code": "configuration"}
 
+    def models(self) -> dict[str, object]:
+        """활성 실행과 충돌하지 않는 범위에서 계정의 모델 목록 조회"""
+        with self.lock:
+            if self.stopping.is_set() or self.active is not None or self.disabled:
+                return {"models": [], "error_code": "configuration"}
+            try:
+                return agy.model_catalog(confirmed=self.confirmed, deadline=monotonic() + PROBE_SECONDS,
+                                         cancelled=self.stopping)
+            except agy.AgyError:
+                self.disabled = True
+                return {"models": [], "error_code": "configuration"}
+
     def execute(self, request: dict[str, object], options: agy.ModelOptions) -> dict[str, object]:
         """확정된 샘플을 한 번 읽고 동일 시도에 정규화한 결과 반환"""
         identity = _attempt(request["attempt"])
@@ -160,7 +173,7 @@ class AntigravityRequestHandler(RunnerRequestHandler):
     """공통 HTTP 인증 이후 고정 PoC 입력과 명시적 시도만 분배"""
 
     server: AntigravityRunner
-    request_paths = (READINESS_PATH, EXECUTE_PATH, CANCEL_PATH)
+    request_paths = (READINESS_PATH, MODELS_PATH, EXECUTE_PATH, CANCEL_PATH)
     max_request_bytes = 4096
 
     def _dispatch(self, request: object) -> None:
@@ -170,6 +183,10 @@ class AntigravityRequestHandler(RunnerRequestHandler):
                 result = {"stopped": self.server.cancel(_attempt(request))}
             elif self.path == READINESS_PATH:
                 result = self.server.readiness(_options(request))
+            elif self.path == MODELS_PATH:
+                if request != {}:
+                    raise ValueError
+                result = self.server.models()
             else:
                 if (
                     not isinstance(request, dict) or set(request) != {"attempt", "profile", "instruction", "permission_profile", "deadline", "workspace"}

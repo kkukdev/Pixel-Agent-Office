@@ -13,7 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from adapters import antigravity as agy
-from antigravity_server import CANCEL_PATH, EXECUTE_PATH, READINESS_PATH, AntigravityRunner
+from antigravity_server import CANCEL_PATH, EXECUTE_PATH, MODELS_PATH, READINESS_PATH, AntigravityRunner
 
 
 TOKEN = "p" * 32
@@ -111,6 +111,30 @@ class AntigravityHttpTests(unittest.TestCase):
         self.assertIn("write_file(*)", settings["permissions"]["deny"])
         self.assertEqual(self.post(EXECUTE_PATH, self.request)[1]["status"], "failed")
         self.assertEqual(sum("-p" in call.args[0] for call in self.cli.call_args_list), 1)
+
+    def test_catalog_only_lists_live_supported_combinations(self) -> None:
+        """계정이 지원하는 허용 모델·강도만 조회하고 인증이나 추론 실행 요청을 우회하지 않음"""
+        def listed(args: tuple[str, ...], deadline: float, cancelled: Event) -> tuple[int, bytes, bytes]:
+            """계정에 따라 다른 모델과 강도를 포함한 CLI 목록 구성"""
+            if args[-1] == "models":
+                return 0, (
+                    b"gemini-helium-low  Helium\ngemini-helium-medium  Helium\n"
+                    b"gemini-4-neon-xhigh  Neon\nclaude-unknown-high  Other\n"
+                ), b""
+            return self._invoke(args, deadline, cancelled)
+
+        self.cli.side_effect = listed
+        self.assertEqual(self.post(MODELS_PATH, {}, token="bad")[0], 401)
+        self.assertEqual(self.post(MODELS_PATH, {"model_id": "gemini-helium"})[0], 422)
+        self.cli.assert_not_called()
+        status, body = self.post(MODELS_PATH, {})
+        self.assertEqual((status, body), (200, {"models": [
+            {"model_id": "gemini-4-neon", "efforts": ["xhigh"]},
+            {"model_id": "gemini-helium", "efforts": ["low", "medium"]},
+        ]}))
+        self.assertFalse(any("-p" in call.args[0] or "usage" in call.args[0] for call in self.cli.call_args_list))
+        self.server.confirmed = False
+        self.assertEqual(self.post(MODELS_PATH, {})[1], {"models": [], "error_code": "authentication"})
 
     def test_profile_and_fixture_constraints(self) -> None:
         """토큰, 작업 공간 해시, 임의 지시와 지원되지 않는 강도 거절"""

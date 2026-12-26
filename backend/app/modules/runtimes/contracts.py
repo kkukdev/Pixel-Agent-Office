@@ -28,11 +28,37 @@ class RuntimeContract(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 
+AntigravityModelId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=96)]
+AntigravityEffort = Literal["low", "medium", "high", "xhigh"]
+
+
 class AntigravityOptions(RuntimeContract):
     """CLI에 고정 전달할 모델 식별자와 선택적 추론 강도"""
 
-    model_id: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=96)]
-    effort: Literal["low", "medium", "high", "xhigh"] | None = None
+    model_id: AntigravityModelId
+    effort: AntigravityEffort | None = None
+
+
+class AntigravityModel(RuntimeContract):
+    """공급자 기본값 이외에 명시적으로 선택 가능한 추론 강도"""
+
+    model_id: AntigravityModelId
+    efforts: Annotated[list[AntigravityEffort], Field(max_length=4)]
+
+
+class AntigravityModelCatalog(RuntimeContract):
+    """실행기에서 정규화한 현재 구독 계정의 모델 목록"""
+
+    models: Annotated[list[AntigravityModel], Field(max_length=100)]
+
+    @model_validator(mode="after")
+    def check_unique_models(self) -> "AntigravityModelCatalog":
+        """중복 모델이나 강도가 포함된 내부 목록 거절"""
+        if len({model.model_id for model in self.models}) != len(self.models) or any(
+            len(set(model.efforts)) != len(model.efforts) for model in self.models
+        ):
+            raise ValueError("Antigravity 모델 또는 추론 강도가 중복되었습니다.")
+        return self
 
 
 class RuntimeProfile(RuntimeContract):

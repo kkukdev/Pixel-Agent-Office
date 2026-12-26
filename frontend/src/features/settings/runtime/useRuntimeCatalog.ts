@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { getErrorMessage } from '../../../shared/api/apiClient'
-import { readRuntimeCatalog, type RuntimeCatalog } from './runtimeApi'
+import { readRuntimeCatalog, type RuntimeCatalog, type RuntimeProfileStatus } from './runtimeApi'
 
 type CatalogResult = { catalog: RuntimeCatalog; error?: never } | { catalog?: never; error: string }
 
@@ -26,10 +26,27 @@ export function useRuntimeCatalog(enabled: boolean, roleId?: string) {
     }, [enabled, key, roleId])
 
     const result = enabled && response?.key === key ? response.result : null
+
+    /** 저장한 프로필을 같은 카탈로그 조회의 현재 응답에만 반영 */
+    function replaceProfile(profile: RuntimeProfileStatus) {
+        setResponse((current) => {
+            const catalog = current?.result.catalog
+            if (!catalog || current?.key !== key) return current
+            return {
+                key,
+                result: { catalog: {
+                    ...catalog,
+                    profiles: catalog.profiles.map((item) => item.profile_id === profile.profile_id ? profile : item),
+                } },
+            }
+        })
+    }
+
     return {
         catalog: result?.catalog,
         error: result?.error,
         loading: enabled && !result,
         refresh: () => setRevision((value) => value + 1),
+        replaceProfile,
     }
 }

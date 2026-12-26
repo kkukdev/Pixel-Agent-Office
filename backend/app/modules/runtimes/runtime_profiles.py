@@ -1,5 +1,9 @@
-"""기존 역할별 API 모델과 선택적 런타임 프로필 YAML의 호환 조회"""
+"""역할별 API 모델과 런타임 프로필 조회 및 Antigravity 설정 저장"""
 
+from copy import deepcopy
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Lock
 from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError, model_validator
@@ -15,10 +19,19 @@ from app.modules.runtimes.contracts import (
 
 RUNTIME_PROFILES_PATH = PROJECT_ROOT / "config" / "runtime-profiles.yaml"
 DEFAULT_API_PROFILE = "existing-api"
+_write_lock = Lock()
 
 
 class RuntimeProfileError(ValueError):
     """런타임 프로필 설정 조회 또는 검증 실패"""
+
+
+class RuntimeProfileConflict(RuntimeProfileError):
+    """기존 선택이나 파일이 편집 중 변경된 경우"""
+
+
+class AntigravityProfileNotFound(LookupError):
+    """수정할 기존 Antigravity 프로필이 없는 경우"""
 
 
 class ApiRuntimeProfile(RuntimeProfile):
@@ -61,14 +74,77 @@ def load_runtime_profiles() -> RuntimeProfileSettings:
     """독립 프로필 YAML을 읽고 미설정이면 빈 정의를 반환"""
     try:
         with RUNTIME_PROFILES_PATH.open(encoding="utf-8") as stream:
-            settings = RuntimeProfileSettings.model_validate(YAML(typ="safe", pure=True).load(stream))
+            return _validate_runtime_profiles(YAML(typ="safe", pure=True).load(stream))
     except FileNotFoundError:
         return RuntimeProfileSettings()
     except (OSError, UnicodeError, YAMLError, ValidationError):
         raise RuntimeProfileError("config/runtime-profiles.yaml의 런타임 프로필을 확인해 주세요.") from None
+
+
+def _validate_runtime_profiles(raw: object) -> RuntimeProfileSettings:
+    """로드와 저장에 적용하는 프로필 스키마와 예약 ID 검증"""
+    settings = RuntimeProfileSettings.model_validate(raw)
     if DEFAULT_API_PROFILE in settings.profiles:
         raise RuntimeProfileError(f"{DEFAULT_API_PROFILE}은 기존 API 프로필의 예약 이름입니다.")
     return settings
+
+
+def require_antigravity_profile(settings: RuntimeProfileSettings, profile_id: str) -> RuntimeProfileDefinition:
+    """런타임 설정에서 편집 가능한 기존 Antigravity 선언 조회"""
+    profile = settings.profiles.get(profile_id)
+    if profile is None or profile.runtime != "antigravity_cli":
+        raise AntigravityProfileNotFound("설정할 Antigravity 프로필을 찾을 수 없습니다.")
+    return profile
+
+
+def save_antigravity_options(
+    profile_id: str, options: AntigravityOptions, *, expected: AntigravityOptions | None,
+) -> None:
+    """동시 편집을 검사하고 선택 프로필만 갱신한 YAML을 원자적으로 교체"""
+    with _write_lock:
+        parser = YAML(typ="rt")
+        parser.preserve_quotes = True
+        temporary_path = None
+        try:
+            try:
+                source = RUNTIME_PROFILES_PATH.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                raise AntigravityProfileNotFound("설정할 Antigravity 프로필을 찾을 수 없습니다.") from None
+            document = parser.load(source)
+            settings = _validate_runtime_profiles(document)
+            previous = require_antigravity_profile(settings, profile_id)
+            if previous.antigravity != expected:
+                raise RuntimeProfileConflict("다른 곳에서 프로필이 수정됐습니다. 상태를 새로고침해 주세요.")
+            if previous.antigravity == options:
+                return
+
+            # YAML 앵커를 공유하는 다른 프로필이나 주석을 보존하면서 이 선언만 교체
+            profile = deepcopy(document["profiles"][profile_id])
+            profile.yaml_set_anchor(None)
+            node = profile.get("antigravity")
+            if node is None:
+                profile["antigravity"] = options.model_dump(mode="json", exclude_none=True)
+            else:
+                node.yaml_set_anchor(None)
+                node["model_id"] = options.model_id
+                if "effort" in node or options.effort is not None:
+                    node["effort"] = options.effort
+            document["profiles"][profile_id] = profile
+            _validate_runtime_profiles(document)
+
+            # 워커가 중간 상태를 읽지 않도록 설정 파일과 같은 위치에 기록한 뒤 교체
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=RUNTIME_PROFILES_PATH.parent, delete=False) as temporary:
+                temporary_path = Path(temporary.name)
+                parser.dump(document, temporary)
+            temporary_path.chmod(RUNTIME_PROFILES_PATH.stat().st_mode & 0o777)
+            if RUNTIME_PROFILES_PATH.read_text(encoding="utf-8") != source:
+                raise RuntimeProfileConflict("런타임 설정 파일이 변경됐습니다. 상태를 새로고침해 주세요.")
+            temporary_path.replace(RUNTIME_PROFILES_PATH)
+        except (OSError, UnicodeError, YAMLError, ValidationError):
+            raise RuntimeProfileError("런타임 프로필을 저장할 수 없습니다.") from None
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
 
 
 def resolve_runtime_profile(

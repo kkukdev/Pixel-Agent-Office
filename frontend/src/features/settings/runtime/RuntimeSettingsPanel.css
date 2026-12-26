@@ -15,3 +15,27 @@
     border-radius: var(--radius-sm);
     overflow-wrap: anywhere;
 }
+
+.runtime-profile-form {
+    display: grid;
+    gap: var(--space-3);
+    padding-block-start: var(--space-2);
+}
+
+.runtime-profile-fields {
+    display: grid;
+    gap: var(--space-2);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+
+.runtime-profile-fields select {
+    min-width: 0;
+    width: 100%;
+}
+
+.runtime-profile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}

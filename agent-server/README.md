@@ -178,6 +178,8 @@ docker compose -f compose.antigravity.yaml run --rm --name pixel-office-antigrav
 
 같은 루프백의 백엔드 테스트 환경에서는 [런타임 프로필 예제](../config/runtime-profiles.example.yaml)의 `antigravity.model_id`와 선택적 `effort`를 사용합니다. PoC 모델은 Gemini Helium과 Gemini Neon을 지원하며, 실제 계정에서 확인된 조합의 `--model`·`--effort`만 전달합니다. 강도를 비워 두면 CLI 기본 강도를 사용합니다. 작업 상태에는 원본 JSONL·stderr 대신 샘플 일치 결과나 정규화된 오류를 반영합니다. [공식 CLI 옵션](https://antigravity.google/docs/cli/reference/#command-line-flags) · [스트리밍 응답](https://antigravity.google/docs/cli/headless/#streaming-json)
 
+백엔드는 모델 설정 화면에서 `모델 설정 편집`을 열면 토큰으로 인증한 루프백 `POST /internal/runtime/models`에 빈 JSON 객체를 보냅니다. 실행기는 같은 전용 환경에서 `agy models`를 확인하고, PoC에서 허용하는 모델과 계정이 지원하는 강도만 반환합니다. 목록 조회와 설정 저장에는 모델 호출이 없으며, 저장한 조합의 실행 준비 상태는 기존 인증·포함량 정책으로 다시 확인합니다. [런타임 설정 화면](../docs/architecture/UI_UX_ARCHITECTURE.md#45-정기-리서치-및-모델-설정-관리)
+
 ### 테스트 컨테이너 내부 읽기 요청 확인
 
 다른 터미널에서 실행합니다. 이 명령은 모델을 한 번 호출할 수 있으므로 모의 HTTP 검증을 먼저 수행하고 사용자 승인된 최대 3회 범위에서만 실행합니다.

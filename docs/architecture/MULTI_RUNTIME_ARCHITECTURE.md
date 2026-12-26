@@ -102,7 +102,9 @@ P1-03에서는 [통합 워커의 명시적 단건 모드](../../agent-server/REA
 
 스냅샷 QA는 기존 Gemini API를 재사용한다. Antigravity CLI의 개인 유료 구독 인증은 독립 런타임의 검증 범위다. [Gemini 스냅샷 QA 계약](#71-gemini-스냅샷-qa-계약)
 
-P3-03의 [Antigravity 읽기 PoC](../../agent-server/README.md#antigravity-cli-개인-구독-읽기-poc)는 공식 CLI `1.6.4`를 고정 테스트 환경에서 호출한다. 접수된 프로필의 모델과 추론 강도를 준비 상태 조회와 단일 읽기 실행에 전달한다. 워커는 접수 이후 해당 설정이 바뀌면 실행을 중단한다. 실행기는 고정 샘플의 해시·권한, 계정 및 포함량을 확인하고 취소 시 같은 프로세스 그룹을 정리한다. 설정 화면에서 모델·강도를 선택하고 저장하는 경로는 P3-04에 둔다.
+P3-03의 [Antigravity 읽기 PoC](../../agent-server/README.md#antigravity-cli-개인-구독-읽기-poc)는 공식 CLI `1.6.4`를 고정 테스트 환경에서 호출한다. 접수된 프로필의 모델과 추론 강도를 준비 상태 조회와 단일 읽기 실행에 전달한다. 워커는 접수 이후 해당 설정이 바뀌면 실행을 중단한다. 실행기는 고정 샘플의 해시·권한, 계정 및 포함량을 확인하고 취소 시 같은 프로세스 그룹을 정리한다.
+
+런타임 설정은 `GET /api/runtime/antigravity/models`로 실행기가 확인한 모델과 강도를 조회하고, `PUT /api/runtime/profiles/{profile_id}/antigravity`로 Antigravity 프로필의 선택을 저장한다. 두 요청은 GitHub 세션을 확인하고, 저장에는 `X-Office-Action: runtime-antigravity-update` 헤더가 필요하다. 저장 전에 현재 조합을 다시 검증하고, 편집을 시작한 이후 해당 프로필의 선택이 바뀌면 `409`를 반환한다. [런타임 설정 API](../../backend/app/modules/runtimes/runtime_router.py)
 
 ## 7. GPT ↔ Gemini 협업
 
