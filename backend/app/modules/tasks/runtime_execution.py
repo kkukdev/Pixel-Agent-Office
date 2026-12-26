@@ -14,13 +14,16 @@ from app.core.operational_log import log_event, trace_external_request
 from app.infrastructure.llm.llm import LLMProviderError
 from app.infrastructure.llm.llm_providers import provider_has_key
 from app.modules.agents.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
+from app.modules.orchestration.handoff_repository import read_plan_snapshot
 from app.modules.projects.repository_settings import load_allowed_repositories
 from app.modules.runtimes.contracts import (
     RuntimeAttempt, RuntimeCapability, RuntimeCommandChoice, RuntimeEvent, RuntimeProfile, RuntimeRequest, RuntimeResult,
     RuntimeRun, RuntimeSelection, RuntimeWorkspace,
 )
 from app.modules.runtimes.runner_transport import RunnerRequestError
-from app.modules.runtimes.runtime_profiles import ApiRuntimeProfile, RuntimeProfileError, select_runtime_profile
+from app.modules.runtimes.runtime_profiles import (
+    ApiRuntimeProfile, RuntimeProfileError, load_runtime_profiles, require_project_snapshot, select_runtime_profile,
+)
 from app.modules.runtimes.runtime_repository import append_runtime_event, last_subscription_limit, reserve_runtime_attempt
 from app.modules.runtimes.subscription_client import (
     SUBSCRIPTION_TIMEOUT_SECONDS, SubscriptionRunner, check_subscription_account, configured_subscription_runner,
@@ -28,7 +31,8 @@ from app.modules.runtimes.subscription_client import (
 from app.modules.scheduling.scheduler_settings import SchedulerSettings, load_scheduler_settings
 from app.modules.tasks.command_outcome import CommandExecutionStatus, persist_command_outcome, persist_runtime_terminal
 from app.modules.tasks.command_repository import (
-    SUBSCRIPTION_LEASE_PREFIX, ClaimedCommandTask, RuntimeCommandTarget, claim_next_command_task, read_runtime_command_target,
+    SUBSCRIPTION_LEASE_PREFIX, ClaimedCommandTask, RuntimeCommandTarget, claim_next_command_task,
+    read_prerequisite_results, read_runtime_command_target,
 )
 from app.modules.tasks.command_runner import ClaimedCommandExecution, execute_claimed_command_task
 from app.workers.model_execution import TaskModelRunner
@@ -47,6 +51,7 @@ class ClaimedRuntimeCommand:
     profile: RuntimeProfile
     workspace: RuntimeWorkspace | None
     configuration_changed: bool
+    prerequisites: tuple[str, ...] = ()
 
 
 def _project_id(repo_id: int | None) -> str | None:
@@ -103,6 +108,7 @@ def _finish_selected(
         status = persist_command_outcome(
             connection, task, role_id=role_id, plan=None,
             result=result.summary if error_code is None else None, error_code=error_code, retryable=False,
+            runtime_run=run,
         )
     log_event("task_outcome", worker="unified", task_id=task.task_id, role_id=role_id, operation=run.runtime,
               status=status, error_code=error_code)
@@ -181,17 +187,17 @@ def claim_next_runtime_command(role_id: str) -> ClaimedRuntimeCommand | None:
     """저장된 선택이 있는 역할 명령을 우선순위순으로 점유하고 한도 초과 후보는 건너뜀"""
     with app_database.engine.connect() as connection:
         rows = connection.execute(text("""
-            SELECT task.task_id, command.role_id, task.target_repo_id, choice.choice_json
+            SELECT task.task_id, command.role_id, task.target_repo_id, task.parent_task_id, choice.choice_json
             FROM task_runtime_choices AS choice
             JOIN tasks AS task USING (task_id)
             JOIN task_commands AS command USING (task_id)
             WHERE task.status = 'queued' AND command.role_id = :role_id
             ORDER BY task.priority DESC, task.created_at, task.task_id
         """), {"role_id": role_id}).all()
-    for task_id, role, repo_id, raw in rows:
+    for task_id, role, repo_id, parent_task_id, raw in rows:
         choice = RuntimeCommandChoice.model_validate_json(raw)
         claimed = _claim_runtime_command(
-            RuntimeCommandTarget(task_id, role, repo_id),
+            RuntimeCommandTarget(task_id, role, repo_id, parent_task_id),
             selection=choice.selection, capability=choice.profile.capability, choice=choice,
         )
         if claimed is not None:
@@ -215,8 +221,16 @@ def _claim_runtime_command(
         project_id = _project_id(target.repo_id)
         if choice is not None and project_id != choice.project_id:
             raise RuntimeProfileError("접수 이후 승인된 프로젝트 설정이 변경됐습니다.")
+        settings = load_runtime_profiles() if target.parent_task_id is not None else None
+        if target.parent_task_id is not None:
+            with engine.connect() as connection:
+                snapshot = read_plan_snapshot(connection, target.parent_task_id)
+            if snapshot is None or snapshot.project_id != project_id or (
+                require_project_snapshot(settings, snapshot.project_id) != snapshot.workspace
+            ):
+                raise RuntimeProfileError("계획에 고정된 프로젝트 스냅샷이 변경됐습니다.")
         profile, workspace = select_runtime_profile(
-            role.role_id, project_id=project_id, capability=capability, selection=selection,
+            role.role_id, project_id=project_id, capability=capability, selection=selection, settings=settings,
         )
         # 자동 선택도 접수 시 확정하므로 정책 변경으로 다른 모델이나 스냅샷으로 바뀌는 호출 방지
         if choice is not None and (
@@ -252,8 +266,12 @@ def _claim_runtime_command(
         if not reservation.created:
             raise TaskLeaseLostError("이미 예약된 런타임 실행 시도입니다.")
 
+        prerequisites = ()
+        if task.parent_task_id is not None and api is not None:
+            prerequisites = tuple(read_prerequisite_results(connection, task.task_id, snapshot_parent=task.parent_task_id))
+
     return ClaimedRuntimeCommand(task, role, tuple(agents.roles), scheduler, reservation.run, profile, workspace,
-                                 configuration_changed)
+                                 configuration_changed, prerequisites)
 
 
 def execute_claimed_runtime_command(
@@ -276,7 +294,7 @@ def execute_claimed_runtime_command(
             return _finish_selected(task, role.role_id, run, result)
         started = _start_attempt(task, run)
         model_runner = TaskModelRunner(task.task_id, task.lease_token, profile.models, claimed.scheduler)
-        command = ClaimedCommandExecution(role.role_id, role, claimed.roles, task, (), model_runner)
+        command = ClaimedCommandExecution(role.role_id, role, claimed.roles, task, claimed.prerequisites, model_runner)
         return execute_claimed_command_task(command, runtime_run=started)
 
     assert claimed.workspace is not None

@@ -15,6 +15,7 @@ from app.infrastructure.llm.llm_providers import (
     resolve_model_max_tokens,
 )
 from app.core.operational_log import log_event, trace_external_request
+from app.modules.orchestration.handoff_repository import read_plan_snapshot
 from app.modules.providers.provider_settings import ModelReference, resolve_role_models
 from app.modules.runtimes.contracts import RuntimeRun
 from app.modules.tasks.command_outcome import CommandExecutionStatus, persist_command_outcome, persist_runtime_terminal
@@ -45,13 +46,9 @@ PM_PLAN_DEFAULT_MAX_TOKENS = 4096
 DIRECT_COMMAND_DEFAULT_MAX_TOKENS = 4096
 
 _PM_PLAN_SYSTEM_PROMPT = (
-    "당신은 PM입니다. 사용자 목표를 필요한 단계만 포함하는 계획으로 나누세요. "
-    "각 단계는 문서 작성·제공 자료 분석 등 텍스트 답변으로 수행할 수 있어야 합니다. "
     "단계의 role_id는 제공된 역할 ID 중에서 고르세요. "
     "병렬로 실행 가능한 단계에는 선행 조건을 추가하지 마세요. "
     "선행 결과를 사용하는 단계에는 필요한 모든 단계의 step_key를 depends_on에 넣으세요. "
-    "JSON 객체 하나로 답하고 각 단계에는 step_key, role_id, instruction, depends_on만 넣으세요. "
-    '형식은 {"steps":[{"step_key":"outline","role_id":"planner","instruction":"개요 작성","depends_on":[]}]}입니다.'
 )
 
 
@@ -117,6 +114,7 @@ def _generate_plan(
     *,
     task_id: str,
     lease_token: str,
+    automatic_runtime: bool = False,
 ) -> TaskPlanRequest:
     """PM 모델 응답 JSON을 검증된 하위 작업 계획(`TaskPlanRequest`)으로 변환
 
@@ -137,6 +135,22 @@ def _generate_plan(
     )
     _ensure_command_lease(task_id, lease_token, timeout_seconds)
 
+    fields = "step_key, role_id, instruction, depends_on"
+    scope = "각 단계는 문서 작성·제공 자료 분석 등 텍스트 답변으로 수행할 수 있어야 합니다. "
+    example = {"step_key": "outline", "role_id": "planner", "instruction": "개요 작성", "depends_on": []}
+    if automatic_runtime:
+        fields += ", capability"
+        example["capability"] = "text"
+        scope = (
+            "제공 자료만 쓰면 capability는 text, 승인된 스냅샷 읽기가 필요한 경우에만 workspace_read입니다. "
+            "파일 생성·수정이나 명령 실행은 계획하지 마세요. "
+        )
+    system_prompt = (
+        "당신은 PM입니다. 사용자 목표를 필요한 단계만 포함하는 계획으로 나누세요. "
+        f"{scope}{_PM_PLAN_SYSTEM_PROMPT}JSON 객체 하나로 답하고 각 단계에는 {fields}만 넣으세요. "
+        f"형식은 {dumps({'steps': [example]}, ensure_ascii=False)}입니다."
+    )
+
     with trace_external_request(
         task_id,
         model.provider,
@@ -147,7 +161,7 @@ def _generate_plan(
         response = complete_model_text(
             model.provider, model.model_id,
             messages=[
-                {"role": "system", "content": _PM_PLAN_SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
                     "content": dumps({"instruction": instruction, "available_roles": available_roles}, ensure_ascii=False),
@@ -177,6 +191,7 @@ class ClaimedCommandExecution:
     task: ClaimedCommandTask
     prerequisites: tuple[str, ...]
     model_runner: TaskModelRunner
+    automatic_plan: bool = False
 
 
 def claim_next_command_execution(
@@ -214,6 +229,7 @@ def claim_next_command_execution(
             if task and task.parent_task_id
             else ()
         )
+        automatic_plan = bool(task and task.routing_mode == "orchestrated" and read_plan_snapshot(connection, task.task_id))
 
     if task is None:
         return None
@@ -226,6 +242,7 @@ def claim_next_command_execution(
         task=task,
         prerequisites=prerequisites,
         model_runner=model_runner,
+        automatic_plan=automatic_plan,
     )
 
 
@@ -259,7 +276,7 @@ def execute_claimed_command_task(
         if task.routing_mode == "orchestrated":
             plan = claimed.model_runner.run(lambda selected: _generate_plan(
                 task.instruction, claimed.roles, selected,
-                task_id=task.task_id, lease_token=task.lease_token,
+                task_id=task.task_id, lease_token=task.lease_token, automatic_runtime=claimed.automatic_plan,
             ))
         else:
             search_outcome = run_web_search_pipeline(
@@ -330,6 +347,7 @@ def execute_claimed_command_task(
             error_code=error_code,
             retryable=retryable,
             search_trace_json=search_trace_json,
+            runtime_run=runtime_run,
         )
     if plan is not None and status == "waiting_children":
         log_event(
@@ -341,6 +359,8 @@ def execute_claimed_command_task(
             model_id=claimed.model_runner.model.model_id,
             status="waiting_children",
         )
+    if plan is not None and status == "failed":
+        error_code = "invalid_plan"
     log_event(
         "task_outcome",
         worker=worker,

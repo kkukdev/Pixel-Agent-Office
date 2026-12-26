@@ -9,6 +9,7 @@ from sqlalchemy.engine import Connection
 from app.core.database import engine
 from app.modules.research.search_settings import WebSearchMode
 from app.modules.runtimes.contracts import RuntimeCommandChoice
+from app.modules.orchestration.handoff_repository import PlanSnapshot, insert_plan_snapshot
 from app.modules.reviews.review_task_repository import (
     REVIEW_LEASE_SECONDS,
     ClaimedReviewTask,
@@ -149,6 +150,7 @@ def create_command_task(
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
     web_search_mode: WebSearchMode | None = None,
     runtime_choice: RuntimeCommandChoice | None = None,
+    plan_snapshot: PlanSnapshot | None = None,
 ) -> str:
     """역할 명령·대기 작업·최초 상태 이력을 단일 트랜잭션으로 저장"""
     with engine.begin() as connection:
@@ -160,12 +162,10 @@ def create_command_task(
             target_repo_id=target_repo_id,
             permission_mode=permission_mode,
             web_search_mode=web_search_mode,
+            runtime_choice=runtime_choice,
         )
-        # 선택 프로필이 기록되기 전에 기존 워커가 명령을 점유하지 않도록 같은 트랜잭션 사용
-        if runtime_choice is not None:
-            connection.execute(text("""
-                INSERT INTO task_runtime_choices (task_id, choice_json) VALUES (:task_id, :choice)
-            """), {"task_id": task_id, "choice": runtime_choice.model_dump_json()})
+        if plan_snapshot is not None:
+            insert_plan_snapshot(connection, task_id, plan_snapshot)
         return task_id
 
 
@@ -180,6 +180,7 @@ def insert_command_task(
     web_search_mode: WebSearchMode | None = None,
     parent_task_id: str | None = None,
     status: InitialTaskStatus = "queued",
+    runtime_choice: RuntimeCommandChoice | None = None,
 ) -> str:
     """호출자 트랜잭션에 독립 역할 명령 또는 PM 계획 하위 작업 행 삽입"""
     task_id = _insert_task(
@@ -202,6 +203,11 @@ def insert_command_task(
             "instruction": instruction,
         },
     )
+    # 선택을 기록하기 전에 기존 API 레인이 해당 명령을 점유하지 않도록 함께 저장
+    if runtime_choice is not None:
+        connection.execute(text("""
+            INSERT INTO task_runtime_choices (task_id, choice_json) VALUES (:task_id, :choice)
+        """), {"task_id": task_id, "choice": runtime_choice.model_dump_json()})
     return task_id
 
 

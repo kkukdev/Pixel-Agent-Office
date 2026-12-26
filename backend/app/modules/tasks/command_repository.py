@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.modules.agents.agent_settings import AgentRole
+from app.modules.orchestration.handoff_repository import read_step_handoffs
 from app.modules.research.search_settings import WebSearchMode
 from app.modules.tasks.task_history import record_task_status_change
 from app.workers.task_leases import AVAILABLE_LEASE_SEAT, RUN_SLOT_AVAILABLE, TASK_LEASE_SECONDS, seat_candidates
@@ -25,6 +26,7 @@ class RuntimeCommandTarget:
     task_id: str
     role_id: str
     repo_id: int | None
+    parent_task_id: str | None = None
 
 
 def read_runtime_command_target(connection: Connection, task_id: str) -> RuntimeCommandTarget | None:
@@ -70,7 +72,12 @@ def claim_next_command_task(
     # 선택 저장과 일반 명령 점유의 경쟁에도 지정된 실행기를 건너뛰지 않도록 SQL에서 차단
     runtime_filter = """
         AND candidate.task_id = :runtime_task_id AND candidate.target_repo_id IS :runtime_repo_id
-        AND candidate.status = 'queued' AND command.routing_mode = 'direct' AND candidate.parent_task_id IS NULL
+        AND candidate.status = 'queued' AND command.routing_mode = 'direct'
+        AND (candidate.parent_task_id IS NULL OR EXISTS (
+            SELECT 1 FROM pm_plan_snapshots AS plan
+            JOIN task_runtime_choices AS choice ON choice.task_id = candidate.task_id
+            WHERE plan.parent_task_id = candidate.parent_task_id
+        ))
         AND command.instruction != :fixture_instruction AND research_run.task_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM runtime_runs WHERE task_id = candidate.task_id)
     """ if runtime_target is not None else """
@@ -107,7 +114,12 @@ def claim_next_command_task(
                         SELECT 1
                         FROM task_dependencies AS dependency
                         JOIN tasks AS prerequisite ON prerequisite.task_id = dependency.prerequisite_task_id
-                        WHERE dependency.task_id = candidate.task_id AND prerequisite.status != 'completed'
+                        LEFT JOIN pm_plan_snapshots AS plan ON plan.parent_task_id = candidate.parent_task_id
+                        LEFT JOIN pm_task_handoffs AS handoff ON handoff.parent_task_id = plan.parent_task_id
+                            AND handoff.to_task_id = dependency.task_id AND handoff.from_task_id = dependency.prerequisite_task_id
+                        WHERE dependency.task_id = candidate.task_id AND (
+                            prerequisite.status != 'completed' OR (plan.parent_task_id IS NOT NULL AND handoff.message_id IS NULL)
+                        )
                     )
                 ORDER BY candidate.priority DESC, candidate.created_at, candidate.task_id
                 LIMIT 1
@@ -204,8 +216,10 @@ def requeue_expired_command_tasks(
         recovered_task_ids.extend(task_ids)
 
 
-def read_prerequisite_results(connection: Connection, task_id: str) -> list[str]:
-    """완료된 선행 단계들의 결과 마크다운을 등록 순서(`rowid`)대로 조회"""
+def read_prerequisite_results(connection: Connection, task_id: str, *, snapshot_parent: str | None = None) -> list[str]:
+    """고정 계획은 인계 산출물, 기존 계획은 선행 결과를 등록 순서대로 조회"""
+    if snapshot_parent is not None:
+        return [handoff.summary for handoff in read_step_handoffs(connection, snapshot_parent, task_id)]
     return list(connection.execute(
         text("""
             SELECT prerequisite.result_markdown

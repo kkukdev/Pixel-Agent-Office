@@ -13,7 +13,8 @@ from ruamel.yaml.error import YAMLError
 from app.core.paths import PROJECT_ROOT
 from app.modules.providers.provider_settings import RoleModels, resolve_role_models
 from app.modules.runtimes.contracts import (
-    AntigravityOptions, ProfileId, RuntimeCapability, RuntimeContract, RuntimeProfile, RuntimeSelection, RuntimeWorkspace,
+    AntigravityOptions, ProfileId, RuntimeCapability, RuntimeCommandChoice, RuntimeContract, RuntimeProfile,
+    RuntimeSelection, RuntimeWorkspace,
 )
 
 
@@ -168,6 +169,7 @@ def resolve_runtime_profile(
 
 def select_runtime_profile(
     role_id: str, *, project_id: str | None, capability: RuntimeCapability, selection: RuntimeSelection,
+    settings: RuntimeProfileSettings | None = None,
 ) -> tuple[RuntimeProfile, RuntimeWorkspace | None]:
     """명시적 지정이나 프로젝트 규칙을 적용하고 허용된 기능과 스냅샷만 전달"""
     if selection.mode == "legacy" or (project_id is None and selection.profile_id == DEFAULT_API_PROFILE):
@@ -175,7 +177,7 @@ def select_runtime_profile(
             raise RuntimeProfileError("기존 API 프로필은 텍스트 작업에만 사용할 수 있습니다.")
         return resolve_runtime_profile(role_id), None
 
-    settings = load_runtime_profiles()
+    settings = settings if settings is not None else load_runtime_profiles()
     rules = settings.projects.get(project_id) if project_id is not None else None
     if rules is None:
         raise RuntimeProfileError("프로젝트에 승인된 런타임 규칙을 찾을 수 없습니다.")
@@ -188,3 +190,27 @@ def select_runtime_profile(
     if capability == "workspace_read" and rules.workspace is None:
         raise RuntimeProfileError("프로젝트에 승인된 읽기 전용 스냅샷을 지정해 주세요.")
     return profile, rules.workspace if capability == "workspace_read" else None
+
+
+def require_project_snapshot(settings: RuntimeProfileSettings, project_id: str) -> RuntimeWorkspace:
+    """프로젝트 정책에서 승인된 읽기 전용 스냅샷 참조 조회"""
+    rules = settings.projects.get(project_id)
+    if rules is None or rules.workspace is None:
+        raise RuntimeProfileError("프로젝트에 승인된 읽기 전용 스냅샷을 지정해 주세요.")
+    return rules.workspace
+
+
+def pin_runtime_choice(
+    role_id: str, *, project_id: str | None, capability: RuntimeCapability, selection: RuntimeSelection,
+    settings: RuntimeProfileSettings | None = None,
+) -> RuntimeCommandChoice:
+    """정책으로 해석한 실행 선택을 재검증용 내부 계약으로 고정"""
+    profile, workspace = select_runtime_profile(
+        role_id, project_id=project_id, capability=capability, selection=selection, settings=settings,
+    )
+    return RuntimeCommandChoice(
+        selection=selection, profile=RuntimeProfile(
+            profile_id=profile.profile_id, runtime=profile.runtime, antigravity=profile.antigravity,
+        ),
+        project_id=project_id, workspace=workspace,
+    )

@@ -108,13 +108,17 @@ P3-03의 [Antigravity 읽기 PoC](../../agent-server/README.md#antigravity-cli-�
 
 ## 7. GPT ↔ Gemini 협업
 
-기존 PM DAG와 plan_repository의 attach_task_plan / advance_task_plan 호출 지점을 활용한다. 별도 A2A/MCP는 MVP 필수 아님. PM 계획의 하위 작업에 runtime profile, input artifact IDs, expected output schema, snapshot SHA를 연결한다. 작업 A 결과를 DB에 저장하고 의존 작업 B에 필요한 부분만 전달한다. 예: Gemini Planner(API) → Codex Developer(CLI) → Gemini QA(API, diff + test report) → Codex 수정 → 사용자 승인. 수정 반복은 기본 최대 2회 제안; DAG 자체는 순환 금지, 재작업은 새로운 단계로 추가. 서로의 CLI나 인증정보를 직접 호출/공유하지 않는다.
+P4-01은 [PM 계획 등록·진행 경로](../../backend/app/modules/orchestration/plan_repository.py)에 승인된 스냅샷과 선행 단계 인계를 연결한다. `POST /api/tasks/commands`에서 `role_id: pm`, `routing_mode: orchestrated`, 접근 가능한 `project_id`, `runtime: {"mode":"automatic","capability":"text"}`로 요청한다. 명령 등록 헤더는 기존 `X-Office-Action: task-command-create`를 사용한다. 요청한 프로젝트에 읽기 스냅샷이 있어야 한다. 자동 런타임 PM 요청은 현재 API에서 사용하며 기존 웹 PM 명령은 기존 계획 경로를 사용한다.
 
-메시지 계약 제안: message_id, parent_task_id, from_task_id, to_task_id, kind(handoff/review/rework), snapshot_sha, artifact_ids, summary, schema_version. DB 트랜잭션으로 완료 상태와 전달 레코드를 기록하고 중복 방지. 공급자 출력은 신뢰하지 않는 데이터로 처리하며 권한 변경이나 추가 비용 승인은 백엔드 정책으로 결정한다.
+PM은 기존 API 모델로 계획을 작성한다. 각 단계의 `capability`는 `text`(기본값) 또는 `workspace_read`다. 서버는 프로젝트의 `automatic` 규칙과 허용 목록으로 단계 프로필을 확정한다. 계획 모델은 프로필이나 스냅샷을 지정할 수 없다. 단계를 점유할 때 프로젝트·스냅샷·프로필이 여전히 일치하는지 검사한다. 실행은 기존 API 키 또는 구독 인증·비용·읽기 전용 검증을 거친다. [단계 런타임 점유](../../backend/app/modules/tasks/runtime_execution.py)
+
+성공 단계의 산출물은 완료한 작업·실행·시도와 연결된 결과 텍스트(최대 12,000자)다. [내부 인계](../../backend/app/modules/orchestration/handoff_repository.py)는 `message_id`, 부모·출발·도착 작업 ID, 완료 실행·시도 ID, 프로젝트·스냅샷, 산출물 ID와 요약을 연결한다. 완료 상태·종료 이벤트·산출물·인계와 다음 단계의 대기열 전환은 동일 트랜잭션에 저장한다. 모든 직접 선행 작업의 완료와 인계를 확인한 뒤 다음 단계가 실행된다. DAG 간선마다 인계는 한 번 저장된다. API 단계는 인계 요약을 참고 자료로 받고, 구독 CLI 단계는 기존 읽기 전용 요청으로 동일한 스냅샷 참조를 받는다.
+
+구조화된 QA, 재작업 노드 추가와 반복 상한은 P4-02 범위다. QA 자료로 사용할 diff와 테스트 보고서는 출처 및 전송 승인 확인이 필요하다. 공급자 출력은 신뢰하지 않는 자료로 취급하고 권한과 비용은 백엔드 정책으로 판단한다.
 
 ### 7.1. Gemini 스냅샷 QA 계약
 
-P3-01의 [스냅샷 QA 호출](../../backend/app/modules/runtimes/gemini_qa.py)은 내부 호출자가 승인과 출처를 확인한 [자료 계약](../../backend/app/modules/runtimes/qa_contracts.py)을 사용한다. 스냅샷 식별자는 40자리 또는 64자리 소문자 16진수이고, 변경 자료와 테스트 보고서의 식별자가 평가 대상과 일치해야 한다. P4-01에서 승인된 작업 산출물의 조회와 PM 인계를 연결한다.
+P3-01의 [스냅샷 QA 호출](../../backend/app/modules/runtimes/gemini_qa.py)은 내부 호출자가 승인과 출처를 확인한 [자료 계약](../../backend/app/modules/runtimes/qa_contracts.py)을 사용한다. 스냅샷 식별자는 40자리 또는 64자리 소문자 16진수이고, 변경 자료와 테스트 보고서의 식별자가 평가 대상과 일치해야 한다. P4-01의 일반 단계 요약은 PM 인계에 사용한다. 고정 diff·테스트 보고서를 QA에 넘기고 판정을 처리하는 흐름은 P4-02에서 다룬다.
 
 | 자료 | 공급자에 전달하는 내용 |
 | --- | --- |
@@ -148,7 +152,7 @@ P2-01 [리비전 `0021`](../../backend/migrations/versions/0021_create_runtime_r
 
 이벤트에는 종류·실행/시도 ID·정규화 오류 코드만 기록한다. 원본 Lease 대신 결합 값을 워커 DB에 저장하고 모델 원시 응답과 인증정보는 기록하지 않는다. 단건 샘플 워커는 작업 점유와 런타임 예약을 한 트랜잭션에서 확정하고, 종료 이벤트와 기존 작업 결과·SSE 이력도 같은 트랜잭션으로 반영한다. Agent Server와 기존 API 모델 실행은 워커 DB의 런타임 테이블에 직접 쓰지 않는다. 이전 실행의 종료가 불확실할 때 재실행 판단과 복구는 후속 단계에서 다룬다.
 
-Workspace 스냅샷, 작업 인계, Preview, Artifact 테이블과 이벤트 배치·보관 기한은 후속 변경 후보이다. 기존 A/B/C 모드는 정책 입력이며 실제 sandbox와 실행 전 승인 조건은 별도 검증한다.
+P4-01 [리비전 `0023`](../../backend/migrations/versions/0023_create_pm_handoffs.py)은 `pm_plan_snapshots`, `pm_step_artifacts`, `pm_task_handoffs`를 추가한다. 기존 계획과 작업 테이블은 그대로 사용한다. 실제 Workspace 생성·격리, Preview 및 파일 산출물 보관은 후속 단계에서 다룬다. 기존 A/B/C 모드는 정책 입력이며 실제 sandbox와 실행 전 승인 조건은 별도 검증한다.
 
 ## 11. 단계별 체크리스트 및 완료 기준
 

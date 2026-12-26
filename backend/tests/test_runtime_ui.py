@@ -1,28 +1,33 @@
 """런타임 선택·준비 상태 API에서 통합 워커와 작업 상세까지의 회귀 검증"""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from time import time
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from httpx2 import Response
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 from app.core import database
 from app.main import app
 from app.modules.agents.agent_settings import AgentRole, AgentSeat, AgentSettings
 from app.modules.auth.github_auth import GitHubSession, require_github_session
+from app.modules.orchestration import plan_repository
+from app.modules.orchestration.handoff_repository import publish_step_handoffs, read_plan_snapshot, read_step_handoffs
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.providers.provider_settings import ModelReference, RoleModels
 from app.modules.runtimes import runtime_profiles, runtime_router
 from app.modules.runtimes.contracts import RuntimeProfile, RuntimeResult, SubscriptionReadiness
+from app.modules.runtimes.runtime_repository import get_runtime_run
 from app.modules.runtimes.subscription_client import SubscriptionRunner
 from app.modules.scheduling.scheduler_settings import SchedulerSettings
-from app.modules.tasks import command_runner, runtime_execution, service, task_repository, tasks_router
+from app.modules.tasks import command_outcome, command_runner, runtime_execution, service, task_repository, tasks_router
 from app.workers import task_leases, unified_dispatch
 
 
@@ -31,6 +36,13 @@ RESET_AT = 1_900_000_000
 PROJECT_ID = "demo"
 PROJECT = AllowedRepository(project_id=PROJECT_ID, repo_id=7, installation_id=1)
 COMMAND_HEADERS = {"X-Office-Action": "task-command-create"}
+PLAN_HEADERS = {"X-Office-Action": "task-plan-create"}
+AUTOMATIC_PLAN = {"mode": "automatic", "capability": "text"}
+PLAN_STEPS = [
+    {"step_key": "read", "role_id": "developer", "instruction": "승인 샘플 읽기", "capability": "workspace_read"},
+    {"step_key": "notes", "role_id": "developer", "instruction": "요약 작성", "depends_on": ["read"]},
+    {"step_key": "final", "role_id": "developer", "instruction": "최종 정리", "depends_on": ["read", "notes"]},
+]
 
 
 class RuntimeScreenTests(unittest.TestCase):
@@ -45,7 +57,8 @@ class RuntimeScreenTests(unittest.TestCase):
         command.upgrade(config, "head")
         self.engine = create_engine(url, connect_args={"autocommit": False})
         self.addCleanup(self.engine.dispose)
-        for module in (database, task_repository, command_runner, runtime_execution, task_leases):
+        event.listen(self.engine, "connect", database.enable_foreign_keys)
+        for module in (database, plan_repository, task_repository, command_runner, runtime_execution, task_leases):
             self.enterContext(patch.object(module, "engine", self.engine))
 
         agents = AgentSettings(roles=[
@@ -56,11 +69,12 @@ class RuntimeScreenTests(unittest.TestCase):
                 seat_id="office-upper-row-1-left", appearance=0,
             )]),
         ])
-        for module in (unified_dispatch, command_runner, runtime_execution, runtime_router, service):
+        for module in (unified_dispatch, command_runner, runtime_execution, runtime_router, service, tasks_router):
             self.enterContext(patch.object(module, "load_agent_settings", return_value=agents))
         for module in (command_runner, runtime_execution):
             self.enterContext(patch.object(module, "load_scheduler_settings", return_value=SchedulerSettings()))
-        self.enterContext(patch.object(runtime_execution, "load_allowed_repositories", return_value={PROJECT_ID: PROJECT}))
+        for module in (runtime_execution, plan_repository):
+            self.enterContext(patch.object(module, "load_allowed_repositories", return_value={PROJECT_ID: PROJECT}))
         self.settings = runtime_profiles.RuntimeProfileSettings.model_validate({
             "profiles": {
                 "codex-read": {"runtime": "codex_cli"},
@@ -77,8 +91,9 @@ class RuntimeScreenTests(unittest.TestCase):
                 "private": {"allowed_profiles": ["existing-api"], "automatic": {"text": "existing-api"}},
             },
         })
-        self.rules = self.enterContext(patch.object(runtime_profiles, "load_runtime_profiles", return_value=self.settings))
-        self.enterContext(patch.object(runtime_router, "load_runtime_profiles", return_value=self.settings))
+        self.rules = Mock(return_value=self.settings)
+        for module in (runtime_profiles, runtime_router, service, plan_repository, runtime_execution):
+            self.enterContext(patch.object(module, "load_runtime_profiles", self.rules))
         models = RoleModels(primary=ModelReference(provider="nvidia", model_id="test-model", max_tokens=256))
         for module in (command_runner, runtime_profiles, runtime_router):
             self.enterContext(patch.object(module, "resolve_role_models", return_value=models))
@@ -94,7 +109,9 @@ class RuntimeScreenTests(unittest.TestCase):
         self.catalog_permissions = self.enterContext(
             patch.object(runtime_router, "get_reviewable_repositories", return_value={PROJECT_ID: PROJECT}),
         )
-        self.enterContext(patch.object(tasks_router, "get_reviewable_repositories", return_value={PROJECT_ID: PROJECT}))
+        self.command_permissions = self.enterContext(
+            patch.object(tasks_router, "get_reviewable_repositories", return_value={PROJECT_ID: PROJECT}),
+        )
         self.enterContext(patch.object(app, "dependency_overrides", {require_github_session: self._session}))
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
@@ -128,6 +145,104 @@ class RuntimeScreenTests(unittest.TestCase):
         assert claimed is not None
         self.assertEqual((claimed.kind, claimed.task_id), ("runtime", expected_task_id))
         return unified_dispatch.execute_claimed_unified_task(claimed)
+
+    def _enqueue_pm(self) -> str:
+        """자동 모드로 테스트 프로젝트의 고정 스냅샷 PM 작업 접수"""
+        return self._enqueue(
+            role_id="pm", routing_mode="orchestrated", project_id=PROJECT_ID, runtime=AUTOMATIC_PLAN, web_search_mode="off",
+        )
+
+    def _attach_pm(self, parent: str, steps: list[dict] = PLAN_STEPS) -> list[str]:
+        """계획 API를 사용해 실행 순서대로 하위 작업 ID 조회"""
+        response = self.client.post(f"/api/tasks/{parent}/plan", headers=PLAN_HEADERS, json={"steps": steps})
+        self.assertEqual(response.status_code, 201, response.text)
+        return [step["task_id"] for step in response.json()]
+
+    def test_pm_automatic_handoffs_preserve_snapshot_and_freeze_results(self) -> None:
+        """자동 PM 계획, CLI·API 분기, 여러 선행 인계와 완료 산출물 불변성 검증"""
+        parent = self._enqueue_pm()
+        with patch.object(command_runner, "complete_model_text", return_value=json.dumps({"steps": PLAN_STEPS})) as planner:
+            self.assertEqual(command_runner.run_next_command_task(role_id="pm"), (parent, "waiting_children"))
+            self.assertIn("capability", planner.call_args.kwargs["messages"][0]["content"])
+        plan = self.client.get(f"/api/tasks/{parent}/plan").json()
+        read, notes, final = [step["task_id"] for step in plan]
+        self.assertEqual([step["status"] for step in plan], ["queued", "waiting_dependencies", "waiting_dependencies"])
+        self.assertEqual(self.client.get(f"/api/tasks/{read}").json()["runtime"]["profile_id"], "codex-read")
+        self.assertEqual(self.client.get(f"/api/tasks/{notes}").json()["runtime"]["profile_id"], "existing-api")
+        self.assertIsNone(command_runner.claim_next_command_execution(role_id="developer"))
+        self.assertEqual(self._run(read), (read, "completed"))
+        cli = self.runner.execute.call_args.args[0]
+        self.assertEqual((cli.workspace.snapshot_sha, cli.permission_profile), ("a" * 40, "read-only"))
+        with self.engine.begin() as connection:
+            received, = read_step_handoffs(connection, parent, notes)
+            self.assertEqual(received.attempt_id, cli.attempt.attempt_id)
+            self.assertEqual(received.snapshot.workspace, cli.workspace)
+            self.assertEqual((received.from_task_id, received.to_task_id, received.schema_version), (read, notes, 1))
+            completed = get_runtime_run(connection, received.run_id)
+            assert completed is not None
+            publish_step_handoffs(connection, parent, completed, "중복 인계 내용")
+            self.assertEqual(read_step_handoffs(connection, parent, notes), (received,))
+            with self.assertRaisesRegex(ValueError, "완료 시도"):
+                publish_step_handoffs(connection, parent, completed.model_copy(update={"attempt_id": str(uuid4())}), "다른 시도")
+            plan_repository.advance_task_plan(connection, parent)
+            connection.execute(text("UPDATE tasks SET result_markdown = '변경된 작업 표시' WHERE task_id = :task_id"), {"task_id": read})
+        self.assertEqual(self.client.get(f"/api/tasks/{final}").json()["status"], "waiting_dependencies")
+        with patch.object(command_runner, "complete_model_text", side_effect=["불변 메모", "최종 결과"]) as api:
+            self.assertEqual(self._run(notes), (notes, "completed"))
+            self.assertEqual(self._run(final), (final, "completed"))
+        inputs = json.loads(api.call_args.args[2][-1]["content"])
+        self.assertEqual(inputs["prerequisite_results"], ["승인 자료 요약", "불변 메모"])
+        with self.engine.begin() as connection:
+            plan_repository.advance_task_plan(connection, parent)
+            self.assertEqual(len(read_step_handoffs(connection, parent, final)), 2)
+            self.assertEqual(connection.execute(text("SELECT count(*) FROM pm_task_handoffs")).scalar(), 3)
+        self.assertEqual(self.client.get(f"/api/tasks/{parent}").json()["status"], "completed")
+        self.runner.execute.assert_called_once()
+
+    def test_pm_completion_and_handoffs_rollback_together(self) -> None:
+        """인계 이후 실패 시 런타임·산출물·후속 대기가 함께 복구되고 다른 시도는 거절"""
+        parent = self._enqueue_pm()
+        source, successor = self._attach_pm(parent, PLAN_STEPS[:2])
+        claimed = runtime_execution.claim_next_runtime_command("developer")
+        assert claimed is not None
+        self.assertEqual(claimed.task.task_id, source)
+        with patch.object(command_outcome, "advance_task_plan", side_effect=RuntimeError("인계 후 시험 실패")):
+            with self.assertRaisesRegex(RuntimeError, "시험 실패"):
+                runtime_execution.execute_claimed_runtime_command(claimed)
+        with self.engine.begin() as connection:
+            self.assertEqual(connection.execute(text("SELECT count(*) FROM pm_step_artifacts")).scalar(), 0)
+            self.assertEqual(read_step_handoffs(connection, parent, successor), ())
+            with self.assertRaisesRegex(ValueError, "완료 시도"):
+                publish_step_handoffs(connection, parent, claimed.run.model_copy(update={"attempt_id": str(uuid4())}), "다른 시도")
+            plan_repository.advance_task_plan(connection, parent)
+        self.assertEqual(self.client.get(f"/api/tasks/{source}").json()["runtime"]["status"], "running")
+        self.assertEqual(self.client.get(f"/api/tasks/{successor}").json()["status"], "waiting_dependencies")
+        self.assertIsNone(runtime_execution.claim_next_runtime_command("developer"))
+
+    def test_pm_snapshot_or_project_change_blocks_automatic_execution(self) -> None:
+        """프로젝트 접근과 고정 스냅샷이 변경되면 등록 및 후속 실행 차단"""
+        self.assertEqual(self._request(role_id="pm", routing_mode="orchestrated", runtime=AUTOMATIC_PLAN).status_code, 422)
+        parent = self._enqueue_pm()
+        self.command_permissions.return_value = {}
+        response = self.client.post(f"/api/tasks/{parent}/plan", headers=PLAN_HEADERS, json={"steps": PLAN_STEPS})
+        self.assertEqual(response.status_code, 403)
+        self.command_permissions.return_value = {PROJECT_ID: PROJECT}
+        changed = self.settings.model_copy(deep=True)
+        rules = changed.projects[PROJECT_ID]
+        changed.projects[PROJECT_ID] = rules.model_copy(update={"workspace": rules.workspace.model_copy(update={"snapshot_sha": "b" * 40})})
+        self.rules.return_value = changed
+        response = self.client.post(f"/api/tasks/{parent}/plan", headers=PLAN_HEADERS, json={"steps": PLAN_STEPS})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get(f"/api/tasks/{parent}").json()["status"], "queued")
+        self.rules.return_value = self.settings
+        read, notes = self._attach_pm(parent, PLAN_STEPS[:2])
+        self.rules.return_value = changed
+        self.assertEqual(self._run(read), (read, "failed"))
+        self.assertEqual(self.client.get(f"/api/tasks/{notes}").json()["status"], "blocked")
+        with self.engine.connect() as connection:
+            self.assertEqual(read_plan_snapshot(connection, parent).snapshot_sha, "a" * 40)
+            self.assertEqual(read_step_handoffs(connection, parent, notes), ())
+        self.runner.execute.assert_not_called()
 
     def test_openapi_session_and_project_filter(self) -> None:
         """로그인, 역할 유효성, 승인 프로젝트 반환 및 기존 요청 선택 필드 호환"""

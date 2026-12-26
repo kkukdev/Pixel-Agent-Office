@@ -5,9 +5,10 @@ from uuid import UUID
 
 from app.core.operational_log import log_event
 from app.modules.agents.agent_settings import load_agent_settings
+from app.modules.orchestration.handoff_repository import PlanSnapshot
 from app.modules.projects.repository_settings import AllowedRepository
-from app.modules.runtimes.contracts import RuntimeCommandChoice, RuntimeProfile, RuntimeSelection
-from app.modules.runtimes.runtime_profiles import select_runtime_profile
+from app.modules.runtimes.contracts import RuntimeCommandChoice, RuntimeSelection
+from app.modules.runtimes.runtime_profiles import load_runtime_profiles, pin_runtime_choice, require_project_snapshot
 from app.modules.tasks.command_repository import FIXTURE_COMMAND_INSTRUCTION
 from app.modules.tasks.task_query_repository import get_task, list_tasks
 from app.modules.tasks.task_repository import create_command_task, update_queued_task_priority
@@ -163,10 +164,15 @@ def enqueue_command(
 
     if all(role.role_id != role_id for role in agents.roles):
         raise InvalidCommandError("오피스에 설정된 에이전트 역할을 지정해 주세요.")
-    if request.runtime is not None and (
-        routing_mode != "direct" or role_id == "pm" or instruction == FIXTURE_COMMAND_INSTRUCTION
+    automatic_plan = routing_mode == "orchestrated" and request.runtime is not None
+    if automatic_plan and (
+        request.runtime.mode != "automatic" or request.runtime.capability != "text" or request.project_id is None
     ):
-        raise InvalidCommandError("런타임 선택은 일반 역할의 직접 명령에서만 사용할 수 있습니다.")
+        raise InvalidCommandError("PM 자동 런타임 계획에는 프로젝트와 자동 텍스트 모드를 지정해 주세요.")
+    if request.runtime is not None and not automatic_plan and (
+        role_id == "pm" or instruction == FIXTURE_COMMAND_INSTRUCTION
+    ):
+        raise InvalidCommandError("이 명령에는 런타임 선택을 적용할 수 없습니다.")
 
     target_repo_id = None
     # 명령·역할 검증을 마친 프로젝트 지정 요청에만 저장소 접근 범위 조회
@@ -177,20 +183,19 @@ def enqueue_command(
         target_repo_id = repository.repo_id
 
     runtime_choice = None
+    plan_snapshot = None
     if request.runtime is not None:
-        selection = RuntimeSelection(mode=request.runtime.mode, profile_id=request.runtime.profile_id)
         try:
-            profile, workspace = select_runtime_profile(
-                role_id, project_id=request.project_id, capability=request.runtime.capability, selection=selection,
-            )
+            if automatic_plan and request.project_id is not None:
+                workspace = require_project_snapshot(load_runtime_profiles(), request.project_id)
+                plan_snapshot = PlanSnapshot(project_id=request.project_id, **workspace.model_dump())
+            else:
+                runtime_choice = pin_runtime_choice(
+                    role_id, project_id=request.project_id, capability=request.runtime.capability,
+                    selection=RuntimeSelection(mode=request.runtime.mode, profile_id=request.runtime.profile_id),
+                )
         except (OSError, ValueError):
             raise InvalidCommandError("선택한 런타임과 프로젝트 설정을 확인해 주세요.") from None
-        runtime_choice = RuntimeCommandChoice(
-            selection=selection, profile=RuntimeProfile(
-                profile_id=profile.profile_id, runtime=profile.runtime, antigravity=profile.antigravity,
-            ),
-            project_id=request.project_id, workspace=workspace,
-        )
 
     task_id = create_command_task(
         role_id=role_id,
@@ -200,6 +205,7 @@ def enqueue_command(
         permission_mode=request.permission_mode,
         web_search_mode=request.web_search_mode,
         runtime_choice=runtime_choice,
+        plan_snapshot=plan_snapshot,
     )
     log_event(
         "command_task_created",

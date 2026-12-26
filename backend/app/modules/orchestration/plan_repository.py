@@ -1,15 +1,24 @@
 """PM 하위 작업 계획 DAG 검증·등록·선행 의존성 전파 및 부모 완료 집계 저장소 모듈"""
 
+from collections.abc import Callable
 from graphlib import CycleError, TopologicalSorter
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from ruamel.yaml.error import YAMLError
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.core.database import engine
 from app.core.operational_log import log_event
+from app.modules.orchestration.handoff_repository import read_plan_snapshot
 from app.modules.permissions.permission_repository import expire_task_grants
+from app.modules.projects.repository_settings import load_allowed_repositories
+from app.modules.runtimes.contracts import RuntimeCapability, RuntimeCommandChoice, RuntimeSelection
+from app.modules.runtimes.runtime_profiles import (
+    RuntimeProfileError, load_runtime_profiles, pin_runtime_choice, require_project_snapshot,
+)
+from app.modules.tasks.command_repository import FIXTURE_COMMAND_INSTRUCTION
 from app.modules.tasks.task_history import record_task_status_change
 from app.modules.tasks.task_repository import insert_command_task
 
@@ -23,6 +32,7 @@ class TaskPlanStep(BaseModel):
     role_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     instruction: str = Field(min_length=1)
     depends_on: list[str] = Field(default_factory=list, description="먼저 완료할 단계의 step_key 목록")
+    capability: RuntimeCapability = "text"
 
 
 class TaskPlanRequest(BaseModel):
@@ -62,6 +72,10 @@ class PlannedTask(BaseModel):
     instruction: str
     status: str
     depends_on: list[UUID] = Field(default_factory=list)
+
+
+class PlanProjectAccessError(LookupError):
+    """수동 계획 등록 세션이 부모의 고정 프로젝트에 접근할 수 없는 경우"""
 
 
 def _read_plan(connection: Connection, parent_task_id: str) -> list[PlannedTask]:
@@ -110,12 +124,49 @@ def read_task_plan(parent_task_id: str) -> list[PlannedTask] | None:
         return _read_plan(connection, parent_task_id)
 
 
-def save_task_plan(parent_task_id: str, plan: TaskPlanRequest) -> list[PlannedTask] | None:
+def save_task_plan(
+    parent_task_id: str, plan: TaskPlanRequest, *, authorize_project: Callable[[str], bool] | None = None,
+) -> list[PlannedTask] | None:
     """대기 중인 PM 작업에 수동 계획을 1회 등록하고 생성된 하위 작업 목록 반환"""
+    if authorize_project is not None:
+        with engine.connect() as connection:
+            snapshot = read_plan_snapshot(connection, parent_task_id)
+        if snapshot is not None and not authorize_project(snapshot.project_id):
+            raise PlanProjectAccessError("계획의 프로젝트에 접근할 수 없습니다.")
     with engine.begin() as connection:
         if not attach_task_plan(connection, parent_task_id, plan):
             return None
         return _read_plan(connection, parent_task_id)
+
+
+def _resolve_step_choices(
+    connection: Connection, parent_task_id: str, repo_id: int | None, plan: TaskPlanRequest,
+) -> dict[str, RuntimeCommandChoice]:
+    """접수 시 스냅샷을 유지하면서 프로젝트 자동 규칙으로 모든 하위 실행 선택 확정"""
+    snapshot = read_plan_snapshot(connection, parent_task_id)
+    if snapshot is None:
+        if any(step.capability != "text" for step in plan.steps):
+            raise RuntimeProfileError("읽기 단계에는 스냅샷을 고정한 PM 자동 런타임 계획이 필요합니다.")
+        return {}
+
+    try:
+        if any(step.role_id == "pm" or step.instruction == FIXTURE_COMMAND_INSTRUCTION for step in plan.steps):
+            raise RuntimeProfileError("자동 런타임 계획에 사용할 수 없는 하위 단계입니다.")
+        settings = load_runtime_profiles()
+        repository = load_allowed_repositories().get(snapshot.project_id)
+        if repository is None or repository.repo_id != repo_id or (
+            require_project_snapshot(settings, snapshot.project_id) != snapshot.workspace
+        ):
+            raise RuntimeProfileError("접수 이후 허용 프로젝트 또는 스냅샷이 변경됐습니다.")
+        return {
+            step.step_key: pin_runtime_choice(
+                step.role_id, project_id=snapshot.project_id, capability=step.capability,
+                selection=RuntimeSelection(mode="automatic"), settings=settings,
+            )
+            for step in plan.steps
+        }
+    except (OSError, ValueError, YAMLError):
+        raise RuntimeProfileError("PM 계획의 승인된 스냅샷과 역할별 런타임 규칙을 확인해 주세요.") from None
 
 
 def attach_task_plan(
@@ -157,6 +208,7 @@ def attach_task_plan(
     if parent is None:
         return False
 
+    choices = _resolve_step_choices(connection, parent_task_id, parent["target_repo_id"], plan)
     record_task_status_change(connection, parent_task_id, previous_status, "waiting_children")
     task_ids: dict[str, str] = {}
     for step in plan.steps:
@@ -170,6 +222,7 @@ def attach_task_plan(
             web_search_mode=parent["web_search_mode"],
             parent_task_id=parent_task_id,
             status="waiting_dependencies" if step.depends_on else "queued",
+            runtime_choice=choices.get(step.step_key),
         )
 
     edges = [
@@ -217,7 +270,7 @@ def _block_failed_dependents(connection: Connection, parent_task_id: str) -> Non
 
 
 def _enqueue_ready_steps(connection: Connection, parent_task_id: str) -> None:
-    """모든 선행 단계가 완료(`completed`)된 의존 대기 하위 작업을 실행 대기열(`queued`)로 전환"""
+    """모든 선행 단계가 완료되고 고정 계획의 인계도 저장된 작업만 대기열로 전환"""
     ready_ids = connection.execute(
         text("""
             UPDATE tasks
@@ -227,7 +280,12 @@ def _enqueue_ready_steps(connection: Connection, parent_task_id: str) -> None:
                     SELECT 1
                     FROM task_dependencies AS dependency
                     JOIN tasks AS prerequisite ON prerequisite.task_id = dependency.prerequisite_task_id
-                    WHERE dependency.task_id = tasks.task_id AND prerequisite.status != 'completed'
+                    LEFT JOIN pm_plan_snapshots AS plan ON plan.parent_task_id = tasks.parent_task_id
+                    LEFT JOIN pm_task_handoffs AS handoff ON handoff.parent_task_id = plan.parent_task_id
+                        AND handoff.to_task_id = dependency.task_id AND handoff.from_task_id = dependency.prerequisite_task_id
+                    WHERE dependency.task_id = tasks.task_id AND (
+                        prerequisite.status != 'completed' OR (plan.parent_task_id IS NOT NULL AND handoff.message_id IS NULL)
+                    )
                 )
             RETURNING task_id
         """),
