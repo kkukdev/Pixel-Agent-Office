@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ProfileId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=64)]
 ExecutionId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")]
+SnapshotSha = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
 RuntimeKind = Literal["api", "codex_cli", "antigravity_cli", "fixture"]
 RuntimeCapability = Literal["text", "workspace_read"]
 SelectionMode = Literal["legacy", "manual", "automatic"]
@@ -95,7 +96,7 @@ class RuntimeWorkspace(RuntimeContract):
     """실행기에서 검토할 논리 작업 공간과 고정 스냅샷 참조"""
 
     workspace_id: Annotated[str, Field(min_length=1, max_length=128)]
-    snapshot_sha: Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
+    snapshot_sha: SnapshotSha
 
 
 class RuntimeCommandChoice(RuntimeContract):

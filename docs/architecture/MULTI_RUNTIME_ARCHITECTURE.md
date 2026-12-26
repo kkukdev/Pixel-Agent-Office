@@ -100,13 +100,27 @@ P1-02는 [별도 실행 구성](../../agent-server/compose.codex.yaml)에서 Cod
 
 P1-03에서는 [통합 워커의 명시적 단건 모드](../../agent-server/README.md#통합-워커-샘플-검증)로 대기 중인 읽기 샘플 UUID 한 건을 점유하고 루프백 Agent Server로 호출한다. 작업 UUID와 Lease는 워커에서 보유하고, 응답을 기존 결과·이력 트랜잭션에 저장해 작업 상세와 SSE로 전달한다. 기본 레인과 공급자 모델 선택은 기존 흐름을 따른다. 실제 저장소·공급자 계정 연동은 이 샘플 경로에서 제외한다.
 
-Gemini: 현행 Gemini API를 우선 재사용한다. Gemini CLI 또는 Antigravity headless/구독 인증은 현재 계정과 공식 지원 여부를 검증한 뒤 별도 adapter로 추가한다. CLI 지원이 확인되지 않으면 API 경로 유지. Gemini API가 파일을 직접 읽는다고 가정하지 말고 승인된 diff/snapshot 자료를 전달한다. 이전 v1.1의 공급자 전환 정책은 이번 소스 검토에서 재검증하지 않았다.
+스냅샷 QA는 기존 Gemini API를 재사용한다. Antigravity CLI의 개인 유료 구독 인증은 독립 런타임의 검증 범위다. [Gemini 스냅샷 QA 계약](#71-gemini-스냅샷-qa-계약)
 
 ## 7. GPT ↔ Gemini 협업
 
 기존 PM DAG와 plan_repository의 attach_task_plan / advance_task_plan 호출 지점을 활용한다. 별도 A2A/MCP는 MVP 필수 아님. PM 계획의 하위 작업에 runtime profile, input artifact IDs, expected output schema, snapshot SHA를 연결한다. 작업 A 결과를 DB에 저장하고 의존 작업 B에 필요한 부분만 전달한다. 예: Gemini Planner(API) → Codex Developer(CLI) → Gemini QA(API, diff + test report) → Codex 수정 → 사용자 승인. 수정 반복은 기본 최대 2회 제안; DAG 자체는 순환 금지, 재작업은 새로운 단계로 추가. 서로의 CLI나 인증정보를 직접 호출/공유하지 않는다.
 
 메시지 계약 제안: message_id, parent_task_id, from_task_id, to_task_id, kind(handoff/review/rework), snapshot_sha, artifact_ids, summary, schema_version. DB 트랜잭션으로 완료 상태와 전달 레코드를 기록하고 중복 방지. 공급자 출력은 신뢰하지 않는 데이터로 처리하며 권한 변경이나 추가 비용 승인은 백엔드 정책으로 결정한다.
+
+### 7.1. Gemini 스냅샷 QA 계약
+
+P3-01의 [스냅샷 QA 호출](../../backend/app/modules/runtimes/gemini_qa.py)은 내부 호출자가 승인과 출처를 확인한 [자료 계약](../../backend/app/modules/runtimes/qa_contracts.py)을 사용한다. 스냅샷 식별자는 40자리 또는 64자리 소문자 16진수이고, 변경 자료와 테스트 보고서의 식별자가 평가 대상과 일치해야 한다. P4-01에서 승인된 작업 산출물의 조회와 PM 인계를 연결한다.
+
+| 자료 | 공급자에 전달하는 내용 |
+| --- | --- |
+| 스냅샷 | `snapshot_sha`와 제외된 변경 파일·테스트 검사 수 |
+| 변경 내용 | 저장소 상대 경로로 만든 `diff:<경로>` 참조와 파일별 unified diff 헝크 |
+| 테스트 보고서 | `test:<검사명>` 참조와 `passed`, `failed`, `skipped` 건수 |
+
+QA 호출은 입력으로 받은 값만 사용한다. 로그 원문, 첨부 파일과 작업 경로 조회 권한은 호출 계약에 포함되지 않는다. 비밀 경로와 인식 가능한 자격 증명 형식이 포함된 자료는 항목 단위로 제외한다. 호출자는 전송 승인 전에 원문을 검토한다. 정규화 JSON이 64 KiB를 넘으면 전송을 중단한다.
+
+`qa` 역할의 주 모델을 Gemini로 설정한 경우 기존 API 키, `generateContent`와 역할 출력 한도로 한 번 호출한다. [Gemini 생성 API](https://aistudio.google.com/api-reference/generate-content)의 JSON 응답을 받아 `snapshot_sha`, `verdict`, `summary`, `findings`를 로컬에서 검증한다. 문제의 근거 참조는 이번 요청으로 전달한 자료에 있어야 한다. `pass`는 누락 없는 변경과 테스트 성공 자료가 있고 문제 목록이 비었을 때 유효하다. `fail`에는 근거가 있는 문제가 필요하며, 검증 자료가 부족하면 `insufficient_evidence`를 사용한다. 이 판정은 QA 참고 결과이며 승인과 재작업 연결은 P4-02에서 다룬다.
 
 ## 8. Workspace / Git
 
@@ -153,8 +167,8 @@ Workspace 스냅샷, 작업 인계, Preview, Artifact 테이블과 이벤트 배
 - 완료: 기존 4개 API 공급자 회귀 테스트 통과 및 CLI 선택 가능.
 
 ### Phase 3 — Gemini
-- [ ] 현행 Gemini API 재사용, CLI/Antigravity 공식 지원 확인 후 선택적 PoC
-- 완료: API 기반 Gemini QA 가능; CLI 미지원이면 명시적으로 비활성화.
+- [x] 기존 Gemini API에 승인된 변경·테스트 자료의 구조화 QA 내부 호출 연결
+- [ ] Antigravity CLI의 유료 개인 계정·공식 실행 조건 확인 및 읽기 PoC
 
 ### Phase 4 — 협업
 - [ ] 기존 PM DAG에 handoff 및 snapshot ref 추가, 구조화 QA, 재작업 상한
