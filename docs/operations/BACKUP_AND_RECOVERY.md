@@ -5,7 +5,7 @@ Linux 배포 서버에서 SQLite 작업 기록과 운영 설정을 같은 시점
 | 백업 대상 | 내용 |
 | --- | --- |
 | `data/pixel-agent-office.sqlite` | 작업·상태 이력·승인·예약·리뷰 게시 기록 |
-| `config/` | 저장소, 역할·좌석, 스케줄러, 공급자와 모델 설정 |
+| `config/` | 저장소, 역할·좌석, 스케줄러, 공급자와 모델 설정, 선택적 런타임 프로필 |
 | `.env`, `secrets/` | 배포 환경 변수, GitHub App 개인 키, 모델 API 키 |
 | `git-revision` | 복원할 소스 커밋 SHA |
 
@@ -71,6 +71,8 @@ PY
 Compose를 중지해 API와 워커의 DB·설정 쓰기를 함께 멈춥니다. 애플리케이션은 SQLite WAL 모드를 사용하므로 커밋된 데이터가 `-wal`에 남을 수 있습니다. SQLite 백업 API가 WAL에 남은 커밋까지 읽어 일관된 복사본을 만듭니다. 백업본은 저널을 정리해 `snapshot.tar.gz` 안에 단일 DB 파일로 저장합니다. 운영용 연결은 기동 시 WAL을 설정합니다. [DB 연결 설정](../../backend/app/core/database.py) · [SQLite 백업 API](https://docs.python.org/3/library/sqlite3.html#sqlite3.Connection.backup) · [SQLite WAL](https://www.sqlite.org/wal.html)
 
 백업에 성공하면 출력 경로에 `snapshot.tar.gz`와 `SHA256SUMS`가 생성됩니다. 평상시 백업을 마친 뒤에는 `docker compose up -d web`으로 웹과 API를 기동하고, 이전에 워커가 실행 중이었다면 `docker compose up -d worker`로 재개합니다. 백업이 중지 단계 이후 실패해도 `docker compose ps -a`로 상태를 확인한 뒤 필요한 서비스를 재기동합니다. 업데이트나 운영 전환을 바로 이어가면 기존 서비스 재기동을 보류합니다.
+
+Alembic `0021`의 런타임 실행과 이벤트는 동일한 SQLite 파일에 보관되므로 같은 백업에 포함됩니다. 실행 이력이 있는 데이터베이스는 이력 손실을 막기 위해 `0021` 다운그레이드를 중단합니다. 이전 소스와 스키마로 돌아갈 때는 해당 시점의 백업과 작업 기록 범위를 먼저 확인합니다. [런타임 마이그레이션](../../backend/migrations/versions/0021_create_runtime_runs_and_events.py)
 
 ## 별도 디렉터리에서 시험 복원
 

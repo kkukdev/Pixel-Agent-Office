@@ -76,6 +76,8 @@ LLM과 웹 검색은 [공용 공급자 키 저장소](../../backend/app/infrastr
 
 역할별 주·예비 모델은 `config/providers.yaml`, 검색 공급자 순서와 역할별 검색 정책은 `config/search.yaml`에 저장합니다. 모델 설정 화면에서 조정하는 역할별 실행 한도는 `config/agents.yaml`, 전역·모델별 한도는 `config/scheduler.yaml`에 저장합니다. [공급자 설정 모듈](../../backend/app/modules/providers/) · [검색 설정 모듈](../../backend/app/modules/research/)
 
+선택적 `config/runtime-profiles.yaml`은 명명된 실행 프로필을 선언합니다. 기본 `existing-api` 프로필은 기존 `config/providers.yaml`을 사용합니다. 런타임 프로필 선언과 저장 계약은 P2-01 범위이며 일반 작업에 대한 선택·준비 상태 검사는 후속 단계에서 연동합니다. [런타임 프로필 예제](../../config/runtime-profiles.example.yaml)
+
 모델 설정 화면에서 새 API 키를 등록하면 공급자 인증이 성공한 뒤 공용 키 파일을 갱신합니다. 키 등록·삭제와 모델 응답 확인의 운영 이벤트에는 공급자, 결과 또는 오류 코드가 기록됩니다. [공급자 설정 서비스](../../backend/app/modules/providers/service.py)
 
 웹 검색 키는 Tavily 또는 Brave 테스트 검색으로 확인한 뒤 같은 키 파일에 저장합니다. 역할별 검색 모드는 `config/agents.yaml`에 정의된 역할을 기준으로 검증합니다. 본문 추출의 총 문자 예산은 URL 하나의 상한 이상이어야 하며, 총 검색 쿼리 상한은 최대 검색 회전 수 이상이어야 합니다. [검색 설정 서비스](../../backend/app/modules/research/service.py)

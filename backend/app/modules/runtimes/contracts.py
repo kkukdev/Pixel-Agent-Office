@@ -1,0 +1,155 @@
+"""런타임 프로필·권한 및 실행 시도와 이벤트의 내부 계약"""
+
+from collections.abc import Iterable
+from typing import Annotated, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+ProfileId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=64)]
+ExecutionId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")]
+RuntimeKind = Literal["api", "codex_cli", "antigravity_cli", "fixture"]
+RuntimeCapability = Literal["text", "workspace_read"]
+SelectionMode = Literal["legacy", "manual", "automatic"]
+TerminalStatus = Literal["completed", "failed", "cancelled", "timed_out"]
+RuntimeStatus = Literal["reserved", "running", "completed", "failed", "cancelled", "timed_out"]
+EventKind = Literal["reserved", "started", "progress", "completed", "failed", "cancelled", "timed_out"]
+RuntimeErrorCode = Literal[
+    "authentication", "configuration", "connection", "execution_failed", "invalid_request", "invalid_response",
+    "permission_denied", "rate_limit", "subscription_limit", "timeout", "upstream",
+]
+
+
+class RuntimeContract(BaseModel):
+    """런타임 데이터의 예상하지 못한 필드와 암묵적 타입 변환 방지"""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class RuntimeProfile(RuntimeContract):
+    """실행기에 연결할 프로필 이름과 런타임 종류"""
+
+    profile_id: ProfileId
+    runtime: RuntimeKind
+
+    @property
+    def capability(self) -> RuntimeCapability:
+        """API 텍스트 생성과 CLI·샘플의 읽기 전용 작업 공간 접근 구분"""
+        return "text" if self.runtime == "api" else "workspace_read"
+
+
+class RuntimeSelection(RuntimeContract):
+    """기존 명령·사용자 직접 지정·프로젝트 규칙에 의한 선택 구분"""
+
+    mode: SelectionMode = "legacy"
+    profile_id: ProfileId | None = None
+
+    @model_validator(mode="after")
+    def check_manual_profile(self) -> "RuntimeSelection":
+        """직접 선택에서만 사용자가 지정한 프로필 ID 허용"""
+        if (self.mode == "manual") != (self.profile_id is not None):
+            raise ValueError("직접 선택 모드에서만 프로필 ID를 지정해 주세요.")
+        return self
+
+
+class RuntimeAttempt(RuntimeContract):
+    """작업·논리 실행·개별 시도의 식별자, 활성 Lease 토큰은 호출자 내부에 유지"""
+
+    task_id: ExecutionId
+    run_id: ExecutionId
+    attempt_id: ExecutionId
+
+
+class RuntimeRun(RuntimeAttempt):
+    """논리 실행의 현재 시도·선택 프로필·상태 및 이벤트 커서 스냅샷"""
+
+    attempt_number: Annotated[int, Field(ge=1)]
+    profile_id: ProfileId
+    runtime: RuntimeKind
+    selection_mode: SelectionMode
+    status: RuntimeStatus
+    last_seq: Annotated[int, Field(ge=1)]
+    error_code: RuntimeErrorCode | None = None
+
+
+class RuntimeEvent(RuntimeContract):
+    """논리 실행의 단조 증가 순번과 원문을 제외한 상태 이벤트"""
+
+    run_id: ExecutionId
+    attempt_id: ExecutionId
+    seq: Annotated[int, Field(ge=1)]
+    kind: EventKind
+    error_code: RuntimeErrorCode | None = None
+
+    @model_validator(mode="after")
+    def check_failure_code(self) -> "RuntimeEvent":
+        """실패·시간 초과 이벤트에만 정규화된 오류 코드 요구"""
+        if (self.kind in ("failed", "timed_out")) != (self.error_code is not None):
+            raise ValueError("실패 또는 시간 초과에만 오류 코드를 지정해 주세요.")
+        return self
+
+
+class RuntimeWorkspace(RuntimeContract):
+    """실행기에서 검토할 논리 작업 공간과 고정 스냅샷 참조"""
+
+    workspace_id: Annotated[str, Field(min_length=1, max_length=128)]
+    snapshot_sha: Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
+
+
+class RuntimeRequest(RuntimeContract):
+    """실행기에 전달할 시도·권한 및 마감 시각, Lease와 인증정보는 포함하지 않음"""
+
+    attempt: RuntimeAttempt
+    profile: RuntimeProfile
+    instruction: Annotated[str, Field(min_length=1)]
+    permission_profile: Literal["text-only", "read-only"]
+    deadline: Annotated[int, Field(gt=0)]  # Unix epoch 초
+    workspace: RuntimeWorkspace | None = None
+
+    @model_validator(mode="after")
+    def check_workspace(self) -> "RuntimeRequest":
+        """읽기 전용 실행기에만 승인된 작업 공간 스냅샷 요구"""
+        reads_workspace = self.profile.capability == "workspace_read"
+        if reads_workspace != (self.workspace is not None) or reads_workspace != (self.permission_profile == "read-only"):
+            raise ValueError("작업 공간을 읽는 프로필에만 읽기 전용 권한과 스냅샷을 함께 지정해 주세요.")
+        return self
+
+
+class RuntimeResult(RuntimeContract):
+    """실행기가 반환하는 시도별 종료 상태, 요약 및 분류된 실패 사유"""
+
+    attempt: RuntimeAttempt
+    status: TerminalStatus
+    summary: str | None = None
+    error_code: RuntimeErrorCode | None = None
+
+
+class RuntimeReadiness(RuntimeContract):
+    """실행 준비 여부와 정규화된 불가 사유, 인증정보 원문 제외"""
+
+    ready: bool
+    error_code: RuntimeErrorCode | None = None
+
+
+class AgentRuntime(Protocol):
+    """런타임 어댑터가 구현할 실행·취소·상태·이벤트 동기 계약"""
+
+    def execute(self, request: RuntimeRequest) -> RuntimeResult:
+        """현재 시도의 선택된 프로필로 단건 실행"""
+        ...
+
+    def cancel(self, attempt: RuntimeAttempt) -> bool:
+        """지정한 시도의 실행 종료 요청"""
+        ...
+
+    def status(self, attempt: RuntimeAttempt) -> RuntimeStatus | None:
+        """재전송 전 기존 시도 상태 확인"""
+        ...
+
+    def readiness(self, profile: RuntimeProfile) -> RuntimeReadiness:
+        """프로필의 실행 준비 여부 조회"""
+        ...
+
+    def events(self, run_id: str, *, after_seq: int = 0) -> Iterable[RuntimeEvent]:
+        """논리 실행에서 마지막 수신 순번 이후의 정규화 이벤트 조회"""
+        ...

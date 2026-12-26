@@ -24,6 +24,7 @@ from app.modules.agents.agent_settings import AgentRole, AgentSeat, AgentSetting
 from app.modules.auth.github_auth import require_github_session
 from app.modules.office import office_router
 from app.modules.runtimes.fixture_client import FixtureRunnerClient
+from app.modules.runtimes.runtime_repository import get_runtime_run, list_runtime_events
 from app.modules.scheduling.scheduler_settings import SchedulerSettings
 from app.modules.tasks import fixture_execution, task_repository
 from app.modules.tasks.command_repository import FIXTURE_COMMAND_INSTRUCTION
@@ -116,6 +117,14 @@ class FixtureWorkerTests(unittest.TestCase):
         self.assertEqual(detail["result_markdown"], self.fixture_text)
         self.assertEqual(self._read_detail(other_task)["status"], "queued")
         self.assertIsNone(fixture_execution.run_fixture_command_task(task_id, self.runner))
+        with self.engine.connect() as connection:
+            run_id = connection.execute(text("SELECT run_id FROM runtime_runs WHERE task_id = :task_id"),
+                                        {"task_id": str(task_id)}).scalar_one()
+            run = get_runtime_run(connection, run_id)
+            assert run is not None
+            self.assertEqual((run.status, run.profile_id, run.last_seq), ("completed", "fixture-read", 3))
+            self.assertEqual([entry.kind for entry in list_runtime_events(connection, run_id)],
+                             ["reserved", "started", "completed"])
 
         async def collect_sse() -> list[tuple[str | None, object]]:
             """기존 재연결 커서 뒤의 상태 변경 2건만 수신 후 스트림 닫기"""
@@ -145,6 +154,25 @@ class FixtureWorkerTests(unittest.TestCase):
         self.assertEqual(detail["error_code"], "authentication")
         self.assertIsNone(detail["result_markdown"])
 
+    def test_task_save_failure_rolls_back_terminal_runtime_event(self) -> None:
+        """작업 결과 저장 예외에서 같은 트랜잭션의 런타임 종료 이벤트도 롤백"""
+        task_id = self._queue()
+        with (
+            patch.object(fixture_execution, "persist_command_outcome", side_effect=RuntimeError("저장 실패")),
+            self.assertRaisesRegex(RuntimeError, "저장 실패"),
+        ):
+            fixture_execution.run_fixture_command_task(task_id, self.runner)
+
+        with self.engine.begin() as connection:
+            run_id = connection.execute(text("SELECT run_id FROM runtime_runs WHERE task_id = :task_id"),
+                                        {"task_id": str(task_id)}).scalar_one()
+            run = get_runtime_run(connection, run_id)
+            assert run is not None
+            self.assertEqual((run.status, run.last_seq), ("running", 2))
+            self.assertEqual([item.kind for item in list_runtime_events(connection, run_id)], ["reserved", "started"])
+            connection.execute(text("UPDATE tasks SET lease_expires_at = 0 WHERE task_id = :task_id"),
+                               {"task_id": str(task_id)})
+
     def test_stale_response_cannot_overwrite_replaced_lease(self) -> None:
         """Runner 응답 전 임대가 교체되면 이전 응답과 완료 상태를 저장하지 않음"""
         task_id = self._queue()
@@ -167,5 +195,7 @@ class FixtureWorkerTests(unittest.TestCase):
         self.assertEqual(detail["status"], "running")
         self.assertIsNone(detail["result_markdown"])
         with self.engine.begin() as connection:
+            self.assertEqual(connection.execute(text("SELECT status FROM runtime_runs WHERE task_id = :task_id"),
+                                                {"task_id": str(task_id)}).scalar_one(), "running")
             connection.execute(text("UPDATE tasks SET lease_expires_at = 0 WHERE task_id = :task_id"),
                                {"task_id": str(task_id)})

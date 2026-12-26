@@ -1,0 +1,7 @@
+# 런타임 프로필 선언 예제. 기본 existing-api는 기존 providers.yaml의 역할별 주·예비 모델을 참조
+# CLI 인증은 공급자별 공식 로그인에서 관리하고 이 파일에는 저장하지 않음
+profiles:
+  codex-read:
+    runtime: codex_cli
+  antigravity-read:
+    runtime: antigravity_cli

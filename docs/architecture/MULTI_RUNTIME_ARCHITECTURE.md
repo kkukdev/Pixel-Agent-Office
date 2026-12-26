@@ -71,23 +71,18 @@ API와 worker는 DB 상태의 소유자이며 runner는 DB에 직접 쓰지 않�
 
 ## 5. Runtime 계약과 설정
 
-텍스트 생성과 코드 실행은 서로 다른 capability다. 기존 LLMProvider는 그대로 유지하고 신규 AgentRuntime은 execute, cancel, status, readiness, events를 제공한다. 요청: run_id, task_id, attempt_id, lease generation, runtime profile, workspace_id, snapshot SHA, prompt, permission profile, deadline. 결과: status, summary, session_id, changed paths, exit code, usage(optional), artifact refs. 이벤트: seq, run_id, type, sanitized payload. 재연결 시 seq 이후 재생, 중복 제거. lease 만료 후 기존 runner를 취소/격리하고 새 attempt만 결과를 확정한다. 비정상 종료 시 무조건 재실행하지 말고 status를 조회한다.
+P2-01 [내부 런타임 계약](../../backend/app/modules/runtimes/contracts.py)은 `execute`, `cancel`, `status`, `readiness`, `events`를 정의한다. 요청은 작업·실행·시도 ID, 실행 프로필, 지시, 권한, 실행 마감 시각을 전달한다. 작업 공간을 읽는 프로필에는 `workspace_id`와 고정 `snapshot_sha`가 필요하다. 원본 Lease와 공급자 자격 증명은 실행 요청에 포함하지 않는다. 결과는 종료 상태, 요약 및 분류된 오류 코드로 구성한다.
 
 ```yaml
-# 신규 자체 설정 예시 (공식 공급자 설정 아님)
+# config/runtime-profiles.yaml 계약 예시
 profiles:
-  codex-dev:
+  codex-read:
     runtime: codex_cli
-    auth: chatgpt
-    capability: workspace_write
-    reasoning_effort: medium
-  gemini-qa:
-    runtime: existing_api
-    provider: gemini
-    capability: text
+  antigravity-read:
+    runtime: antigravity_cli
 ```
 
-기존 primary/fallback 설정을 마이그레이션 없이 읽을 수 있도록 기본값은 API. Phase 2에서 사용자가 직접 지정하거나 프로젝트 규칙으로 자동 선택하도록 확장한다. 명시적 선택을 우선하며 워커가 필요 기능·권한·계정 상태·한도를 확인한다. 모델 카탈로그/키 검증 UI는 API와 CLI 로그인 상태를 구분한다. 기존 max_tokens는 CLI 지원 여부에 맞춰 표시한다. 구독 한도 소진 시 해당 런타임을 중단하고 사용자에게 알린다. 추가 크레딧 사용과 다른 런타임으로의 자동 전환은 금지한다.
+기본 `existing-api` 프로필은 런타임 YAML 없이 기존 `config/providers.yaml`의 역할별 주·예비 모델, 출력 한도와 모델 오버라이드를 읽는다. [독립 프로필 예제](../../config/runtime-profiles.example.yaml)는 CLI의 읽기 전용 실행기를 선언한다. 직접 지정은 프로필 ID를 포함하고 자동 선택은 규칙 해석을 워커에 위임한다. 일반 작업에 대한 프로필 선택·준비 상태 검사·한도 연동은 P2-02 범위이며 설정 화면은 P2-03에서 구현한다. 구독 한도 소진 시 해당 런타임을 중단하고 사용자에게 알린다. 추가 크레딧 사용과 다른 런타임으로의 자동 전환은 금지한다.
 
 ## 6. Docker 및 인증
 
@@ -123,7 +118,11 @@ Artifact: diff, build log, test report, static dist, zip 등의 메타데이터�
 
 SQLite WAL, SQLAlchemy, Alembic을 유지한다. 대량 CLI/빌드 로그와 결과물은 파일시스템에 저장하고 DB에는 상태 및 메타데이터를 기록한다. PostgreSQL 전환은 측정된 쓰기 경합 또는 분산 운영 요구에 따른 별도 결정이다.
 
-기존 task/lease/plan 스키마 전문 확인 후 Alembic으로 additive migration. 신규 후보: runtime_runs, runtime_events, workspace_snapshots, task_handoffs, preview_runs, artifacts. 실제 기존 테이블과 중복되면 재사용. SQLite 단일 쓰기 경합을 줄이기 위해 이벤트 batch, 짧은 transaction, bounded retention. runner는 직접 DB 접근 금지. 기존 task 상태와 세부 runtime 상태를 분리해 기존 SSE 소비자 호환. 기존 A/B/C 모드는 정책 입력이며 실제 sandbox/approval 강제와 동일하지 않다. 비대화형 CLI에서 중간 승인 지원 불가 시 실행 전 승인 또는 App Server로 전환; worker slot 장기 점유 방지 설계 필요.
+P2-01 [리비전 `0021`](../../backend/migrations/versions/0021_create_runtime_runs_and_events.py)은 `runtime_runs`와 `runtime_events`를 추가한다. 작업 하나에 논리 `run_id` 하나를 배정하고 새 Lease의 시도가 예약될 때 `attempt_id`와 시도 번호를 갱신한다. 같은 Lease에서 들어온 예약은 기존 시도를 반환한다. [저장소](../../backend/app/modules/runtimes/runtime_repository.py)는 활성 Lease와 현재 시도를 확인하고, 기존 실행의 다음 순번만 허용한다. 공개 작업 SSE의 커서는 기존 작업 이력 ID를 그대로 사용한다. 런타임 이벤트는 별도의 `(run_id, seq)` 커서로 이전 시도를 포함해 재생할 수 있다.
+
+이벤트에는 종류·실행/시도 ID·정규화 오류 코드만 기록한다. 원본 Lease 대신 결합 값을 워커 DB에 저장하고 모델 원시 응답과 인증정보는 기록하지 않는다. 단건 샘플 워커는 작업 점유와 런타임 예약을 한 트랜잭션에서 확정하고, 종료 이벤트와 기존 작업 결과·SSE 이력도 같은 트랜잭션으로 반영한다. Agent Server와 기존 API 모델 실행은 워커 DB의 런타임 테이블에 직접 쓰지 않는다. 이전 실행의 종료가 불확실할 때 재실행 판단과 복구는 후속 단계에서 다룬다.
+
+Workspace 스냅샷, 작업 인계, Preview, Artifact 테이블과 이벤트 배치·보관 기한은 후속 변경 후보이다. 기존 A/B/C 모드는 정책 입력이며 실제 sandbox와 실행 전 승인 조건은 별도 검증한다.
 
 ## 11. 단계별 체크리스트 및 완료 기준
 
@@ -203,7 +202,7 @@ SQLite WAL, SQLAlchemy, Alembic을 유지한다. 대량 CLI/빌드 로그와 결
 
 | 모듈 | 현행 책임 | 확장 계획 |
 | --- | --- | --- |
-| [`backend/app/modules/runtimes/`](../../backend/app/modules/runtimes/fixture_client.py) | P1-03 샘플 클라이언트 구현 | 고정 샘플 루프백 호출. 실행 계약·프로필·readiness는 후속 단계 |
+| [`backend/app/modules/runtimes/`](../../backend/app/modules/runtimes/contracts.py) | P2-01 실행 계약·저장소 구현 | 프로필 해석, 내부 시도·이벤트 재생, 고정 샘플 루프백 호출. 일반 작업의 dispatch와 readiness 연동은 후속 단계 |
 | `backend/app/modules/workspaces/` | 미구현 | 프로젝트 권한, snapshot, tree/file/diff |
 | `backend/app/modules/previews/` | 미구현 | 빌드 요청 및 실행 상태 |
 | `backend/app/modules/artifacts/` | 미구현 | 산출물 메타데이터 및 다운로드 |

@@ -125,7 +125,7 @@ docker compose -f compose.codex.yaml run --rm --name pixel-office-codex-read cod
 uv run --no-sync python -B -m unittest discover -s tests -p test_fixture_worker.py -v
 ```
 
-수동 단건 실행은 임시 테스트 DB를 사용하는 백엔드와 샘플 Agent Server가 같은 루프백을 공유하는 테스트 환경에서 진행합니다. 일반 워커를 실행하기 전에 테스트 앱에서 프로젝트 없이 Developer 직접 명령 `poc:fixture-read`를 등록하고, 생성된 UUID를 `FIXTURE_TASK_ID`에 지정합니다. `AGENT_SERVER_POC_TOKEN`은 샘플 서버에 설정한 내부 테스트 토큰과 일치해야 합니다.
+수동 단건 실행은 Alembic `0021`이 적용된 임시 테스트 DB를 사용하는 백엔드와 샘플 Agent Server가 같은 루프백을 공유하는 테스트 환경에서 진행합니다. 일반 워커를 실행하기 전에 테스트 앱에서 프로젝트 없이 Developer 직접 명령 `poc:fixture-read`를 등록하고, 생성된 UUID를 `FIXTURE_TASK_ID`에 지정합니다. `AGENT_SERVER_POC_TOKEN`은 샘플 서버에 설정한 내부 테스트 토큰과 일치해야 합니다.
 
 ```bash
 uv run --no-sync python -B -m app.tasks.unified_worker \
