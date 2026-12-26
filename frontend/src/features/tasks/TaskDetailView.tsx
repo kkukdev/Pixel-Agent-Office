@@ -1,6 +1,7 @@
 import { AlertBanner, Button } from '../../shared/ui'
 import { TaskPlanDetails } from './TaskPlanDetails'
 import { TaskResultViewer } from './TaskResultViewer'
+import { TaskRuntimeCard } from './TaskRuntimeCard'
 import { ReviewChangePanel } from '../reviews/ReviewChangePanel'
 import { ReviewPermissionPanel } from '../reviews/ReviewPermissionPanel'
 import { ReviewPublicationCard } from '../reviews/ReviewPublicationCard'
@@ -106,7 +107,9 @@ export function TaskDetailView({
                         </div>
                     )}
 
-                    {task.error_code && task.error_code !== task.review_publication?.error_code && (
+                    {task.runtime && <TaskRuntimeCard runtime={task.runtime} />}
+                    {task.error_code && task.error_code !== task.runtime?.error_code
+                        && task.error_code !== task.review_publication?.error_code && (
                         <AlertBanner tone="danger" title="작업 실행 오류">
                             실패 코드: <code>{task.error_code}</code>
                         </AlertBanner>

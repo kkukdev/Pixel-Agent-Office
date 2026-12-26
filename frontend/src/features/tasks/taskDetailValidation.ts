@@ -2,6 +2,7 @@
  * 작업 상세·웹 검색 조사 과정·PR 리뷰 게시 응답 타입 및 런타임 형식 검증 유틸리티
  */
 
+import { isTaskRuntimeStatus, type TaskRuntimeStatus } from '../settings/runtime/runtimeApi'
 import type { TaskKind } from './taskSummary'
 import type { WebSearchMode } from './webSearchMode'
 
@@ -75,6 +76,7 @@ export type TaskDetail = {
     permission_mode: string
     web_search_mode?: WebSearchMode | null
     search_trace?: TaskSearchTrace | null
+    runtime?: TaskRuntimeStatus | null
     task_kind?: TaskKind | null
     role_id?: string | null
     summary?: string | null
@@ -263,6 +265,7 @@ export function isValidTaskDetail(value: unknown, expectedTaskId: string): value
         || !Number.isSafeInteger(task.priority)
         || !VALID_PERMISSION_MODES.has(task.permission_mode)
         || (task.web_search_mode != null && !VALID_WEB_SEARCH_MODES.has(task.web_search_mode))
+        || (task.runtime != null && !isTaskRuntimeStatus(task.runtime))
         || (task.task_kind != null && !VALID_TASK_KINDS.has(task.task_kind))
         || (task.role_id != null && typeof task.role_id !== 'string')
         || (task.summary != null && typeof task.summary !== 'string')

@@ -6,6 +6,9 @@ from uuid import UUID
 from app.core.operational_log import log_event
 from app.modules.agents.agent_settings import load_agent_settings
 from app.modules.projects.repository_settings import AllowedRepository
+from app.modules.runtimes.contracts import RuntimeCommandChoice, RuntimeProfile, RuntimeSelection
+from app.modules.runtimes.runtime_profiles import select_runtime_profile
+from app.modules.tasks.command_repository import FIXTURE_COMMAND_INSTRUCTION
 from app.modules.tasks.task_query_repository import get_task, list_tasks
 from app.modules.tasks.task_repository import create_command_task, update_queued_task_priority
 from app.modules.tasks.task_schemas import (
@@ -15,6 +18,7 @@ from app.modules.tasks.task_schemas import (
     ReviewPublication,
     TaskCommand,
     TaskDetail,
+    TaskRuntimeDetail,
     TaskSummary,
     _extract_task_summary_fields,
     _task_summary_from_row,
@@ -56,6 +60,18 @@ def get_task_detail(task_id: str) -> TaskDetail:
 
     detail = TaskDetail.model_validate({**task, **_extract_task_summary_fields(task)})
     detail.search_trace = parse_task_search_trace(task["search_trace_json"])
+    if task["runtime_status"] is not None:
+        detail.runtime = TaskRuntimeDetail(
+            mode=task["runtime_mode"], profile_id=task["runtime_profile_id"], runtime=task["runtime_kind"],
+            status=task["runtime_status"], error_code=task["runtime_error_code"],
+            quota_reset_at=task["runtime_quota_reset_at"],
+        )
+    elif task["runtime_choice"] is not None:
+        choice = RuntimeCommandChoice.model_validate_json(task["runtime_choice"])
+        detail.runtime = TaskRuntimeDetail(
+            mode=choice.selection.mode, profile_id=choice.profile.profile_id,
+            runtime=choice.profile.runtime, status="queued",
+        )
     if task["review_publish_mode"] is not None:
         detail.review_publication = ReviewPublication(
             mode=task["review_publish_mode"],
@@ -147,6 +163,10 @@ def enqueue_command(
 
     if all(role.role_id != role_id for role in agents.roles):
         raise InvalidCommandError("오피스에 설정된 에이전트 역할을 지정해 주세요.")
+    if request.runtime is not None and (
+        routing_mode != "direct" or role_id == "pm" or instruction == FIXTURE_COMMAND_INSTRUCTION
+    ):
+        raise InvalidCommandError("런타임 선택은 일반 역할의 직접 명령에서만 사용할 수 있습니다.")
 
     target_repo_id = None
     # 명령·역할 검증을 마친 프로젝트 지정 요청에만 저장소 접근 범위 조회
@@ -156,6 +176,20 @@ def enqueue_command(
             raise CommandProjectNotFoundError("접근 가능한 프로젝트를 찾을 수 없습니다.")
         target_repo_id = repository.repo_id
 
+    runtime_choice = None
+    if request.runtime is not None:
+        selection = RuntimeSelection(mode=request.runtime.mode, profile_id=request.runtime.profile_id)
+        try:
+            profile, workspace = select_runtime_profile(
+                role_id, project_id=request.project_id, capability=request.runtime.capability, selection=selection,
+            )
+        except (OSError, ValueError):
+            raise InvalidCommandError("선택한 런타임과 프로젝트 설정을 확인해 주세요.") from None
+        runtime_choice = RuntimeCommandChoice(
+            selection=selection, profile=RuntimeProfile(profile_id=profile.profile_id, runtime=profile.runtime),
+            project_id=request.project_id, workspace=workspace,
+        )
+
     task_id = create_command_task(
         role_id=role_id,
         routing_mode=routing_mode,
@@ -163,6 +197,7 @@ def enqueue_command(
         target_repo_id=target_repo_id,
         permission_mode=request.permission_mode,
         web_search_mode=request.web_search_mode,
+        runtime_choice=runtime_choice,
     )
     log_event(
         "command_task_created",

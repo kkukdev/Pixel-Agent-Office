@@ -22,7 +22,7 @@ from app.modules.agents.agent_settings import AgentRole, AgentSeat, AgentSetting
 from app.infrastructure.llm.exaone import K_EXAONE_MODEL_ID
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.providers.provider_settings import ModelReference, RoleModels
-from app.modules.runtimes import runtime_profiles
+from app.modules.runtimes import runtime_profiles, subscription_client
 from app.modules.runtimes.contracts import RuntimeResult, RuntimeSelection, RuntimeWorkspace, SubscriptionReadiness
 from app.modules.runtimes.subscription_client import SubscriptionRunner
 from app.modules.scheduling.scheduler_settings import SchedulerSettings
@@ -183,7 +183,7 @@ class RuntimeDispatchTests(unittest.TestCase):
         self.runner.readiness.side_effect = None
         self.runner.readiness.return_value = self._ready("codex_cli").model_copy(update={"checked_at": int(time()) - 20})
         next_task = self._queue()
-        with patch.object(runtime_execution, "time", return_value=self.runner.readiness.return_value.checked_at):
+        with patch.object(subscription_client, "time", return_value=self.runner.readiness.return_value.checked_at):
             self.assertEqual(self._execute(next_task), (str(next_task), "failed"))
         self.assertEqual(self._state(next_task)["error_code"], "subscription_limit")
         self.runner.execute.assert_called_once()

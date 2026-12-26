@@ -134,7 +134,7 @@ class RuntimeStorageTests(unittest.TestCase):
             before_tables = set(inspector.get_table_names())
             before_task_schema = connection.execute(text("SELECT sql FROM sqlite_master WHERE name = 'tasks'")).scalar_one()
 
-        command.upgrade(self.config, "head")
+        command.upgrade(self.config, "0021")
         self.assertEqual(set(inspect(self.engine).get_table_names()) - before_tables, {"runtime_runs", "runtime_events"})
         command.downgrade(self.config, "0020")
         with self.engine.connect() as connection:

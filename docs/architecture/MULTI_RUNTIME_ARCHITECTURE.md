@@ -82,9 +82,15 @@ profiles:
     runtime: antigravity_cli
 ```
 
-기본 `existing-api` 프로필은 런타임 YAML 없이 기존 `config/providers.yaml`의 역할별 주·예비 모델, 출력 한도와 모델 오버라이드를 읽는다. P2-02의 [프로젝트 정책](../../config/runtime-profiles.example.yaml)은 저장소 허용 목록의 `project_id`별로 허용 프로필과 기능별 자동 규칙을 정의한다. 내부 단건 워커는 직접 지정이 있으면 그 프로필을 검증하고, 자동 선택이면 요구 기능에 맞는 규칙 하나를 적용한다. 읽기 전용 실행에는 프로젝트 설정에 고정한 스냅샷을 전달한다. 공개 선택 화면은 P2-03 범위다.
+기본 `existing-api` 프로필은 런타임 YAML 없이 기존 `config/providers.yaml`의 역할별 주·예비 모델, 출력 한도와 모델 오버라이드를 읽는다. [프로젝트 정책](../../config/runtime-profiles.example.yaml)은 저장소 허용 목록의 `project_id`별로 허용 프로필과 기능별 자동 규칙을 정의한다. 직접 선택에서는 해당 프로필을 검증하고, 자동 선택에서는 요구 기능에 맞는 규칙 하나를 적용한다. 읽기 전용 실행에는 프로젝트 설정에 고정한 스냅샷을 전달한다.
 
 [P2-02 실행 경계](../../backend/app/modules/tasks/runtime_execution.py)는 기존 큐의 지정한 독립 직접 명령을 원자적으로 점유한다. API는 설정한 주 모델의 키를 확인한 뒤 기존 명령 실행기·모델 한도를 재사용한다. CLI는 승인된 내부 실행기의 ChatGPT 또는 Google 로그인, 유료 계정, 추가 크레딧 사용 차단, 현재 확인한 포함량을 검증한다. 구독 실행 전체에 동시 1개 한도를 적용한다. 한도 소진이나 시간 초과 시 같은 시도의 종료를 요청하고 실패를 저장한다. 이전 포함량 확인값, 같은 작업의 재호출 및 만료된 CLI 작업의 기존 API 레인 자동 복구는 차단한다. [런타임 단건 검증과 내부 연결 계약](../../agent-server/README.md#런타임-선택과-구독-준비-상태-검증)
+
+P2-03의 [런타임 조회 API](../../backend/app/modules/runtimes/runtime_router.py)는 로그인 후 `GET /api/runtime/profiles`로 프로필과 준비 상태를 제공한다. 명령 화면의 `role_id` 조회에는 GitHub 접근 권한을 확인한 프로젝트의 선택 규칙과 역할 API 키 설정 여부를 포함한다. 설정 화면의 CLI 상태는 내부 실행기가 보고한 구독 조건에서 확인한다.
+
+직접 명령 등록의 선택적 `runtime` 필드에는 `mode`(`automatic` 또는 `manual`), `capability`(`text` 또는 `workspace_read`)를 담고, 직접 선택에는 `profile_id`를 함께 보낸다. 접수 시 프로젝트·프로필·스냅샷을 확정하고 [0022 마이그레이션](../../backend/migrations/versions/0022_add_runtime_command_choices.py)의 선택 테이블에 작업 등록과 함께 저장한다. 통합 워커는 기존 좌석·모델 한도를 적용하고 접수 이후 확정된 프로젝트나 프로필·스냅샷이 달라졌으면 실행을 중단한다. 실행을 확인하지 못한 만료 Lease는 기본 API 큐에서 제외한다. 중단 이후의 안전한 재처리는 별도 검증이 필요하다.
+
+작업 상세의 `runtime`에는 선택 방식, 프로필, 진행 상태와 분류된 오류를 담는다. 구독 소진 응답에 갱신 시각이 있으면 `quota_reset_at`(Unix 초)을 저장한다. 작업 상세 화면은 기존 상태 SSE를 받은 뒤 최신 상세를 다시 조회한다. [작업 상세 UI](../../frontend/src/features/tasks/TaskRuntimeCard.tsx)
 
 ## 6. Docker 및 인증
 

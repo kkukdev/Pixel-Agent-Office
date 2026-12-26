@@ -31,6 +31,13 @@ def get_task(task_id: str) -> RowMapping | None:
                        command.role_id AS command_role_id,
                        command.routing_mode AS command_routing_mode,
                        command.instruction AS command_instruction,
+                       choice.choice_json AS runtime_choice,
+                       run.profile_id AS runtime_profile_id,
+                       run.runtime AS runtime_kind,
+                       run.selection_mode AS runtime_mode,
+                       run.status AS runtime_status,
+                       run.error_code AS runtime_error_code,
+                       run.quota_reset_at AS runtime_quota_reset_at,
                        pending.request_id AS permission_request_id,
                        pending.tool_action AS permission_tool_action,
                        pending.resource_repo_id AS permission_resource_repo_id,
@@ -48,6 +55,8 @@ def get_task(task_id: str) -> RowMapping | None:
                 LEFT JOIN research_schedule_runs AS schedule_run ON schedule_run.task_id = t.task_id
                 LEFT JOIN github_review_publications AS publication ON publication.task_id = t.task_id
                 LEFT JOIN task_commands AS command ON command.task_id = t.task_id
+                LEFT JOIN task_runtime_choices AS choice ON choice.task_id = t.task_id
+                LEFT JOIN runtime_runs AS run ON run.task_id = t.task_id
                 LEFT JOIN permission_requests AS pending
                     ON t.status = 'waiting_approval'
                     AND pending.request_id = (

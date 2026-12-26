@@ -11,7 +11,10 @@ from app.modules.runtimes.contracts import RuntimeEvent, RuntimeKind, RuntimePro
 from app.workers.task_leases import TaskLeaseLostError
 
 
-RUN_COLUMNS = "run_id, task_id, attempt_id, attempt_number, profile_id, runtime, selection_mode, status, last_seq, error_code"
+RUN_COLUMNS = (
+    "run_id, task_id, attempt_id, attempt_number, profile_id, runtime, selection_mode, "
+    "status, last_seq, error_code, quota_reset_at"
+)
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,7 @@ def reserve_runtime_attempt(
             status = 'reserved',
             last_seq = runtime_runs.last_seq + 1,
             error_code = NULL,
+            quota_reset_at = NULL,
             updated_at = unixepoch()
         WHERE runtime_runs.lease_binding != excluded.lease_binding
         RETURNING {RUN_COLUMNS}
@@ -95,7 +99,9 @@ def reserve_runtime_attempt(
     return RuntimeReservation(RuntimeRun.model_validate(dict(previous)), created=False)
 
 
-def append_runtime_event(connection: Connection, event: RuntimeEvent, *, lease_token: str) -> bool:
+def append_runtime_event(
+    connection: Connection, event: RuntimeEvent, *, lease_token: str, quota_reset_at: int | None = None,
+) -> bool:
     """유효한 현재 시도의 다음 이벤트만 반영하고 중복·순서 역전·종료 후 변경을 거절"""
     if event.kind == "reserved":
         raise ValueError("예약 이벤트는 실행 시도를 예약할 때만 저장할 수 있습니다.")
@@ -103,7 +109,8 @@ def append_runtime_event(connection: Connection, event: RuntimeEvent, *, lease_t
     # 이벤트 저장과 런타임 상태 갱신을 같은 트랜잭션에 두고 기존 작업 상태는 변경하지 않음
     row = connection.execute(text("""
         UPDATE runtime_runs
-        SET status = :next_status, last_seq = :seq, error_code = :error_code, updated_at = unixepoch()
+        SET status = :next_status, last_seq = :seq, error_code = :error_code,
+            quota_reset_at = :quota_reset_at, updated_at = unixepoch()
         WHERE run_id = :run_id AND attempt_id = :attempt_id
             AND lease_binding = :lease_binding AND last_seq = :seq - 1
             AND (status = :previous_status OR (:allow_reserved AND status = 'reserved'))
@@ -118,6 +125,7 @@ def append_runtime_event(connection: Connection, event: RuntimeEvent, *, lease_t
         "attempt_id": event.attempt_id,
         "seq": event.seq,
         "error_code": event.error_code,
+        "quota_reset_at": quota_reset_at if event.error_code == "subscription_limit" else None,
         "next_status": "running" if event.kind in ("started", "progress") else event.kind,
         "previous_status": "reserved" if event.kind == "started" else "running",
         "allow_reserved": event.kind in ("failed", "cancelled", "timed_out"),

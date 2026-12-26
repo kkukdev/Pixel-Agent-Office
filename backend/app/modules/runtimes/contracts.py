@@ -14,6 +14,7 @@ SelectionMode = Literal["legacy", "manual", "automatic"]
 TerminalStatus = Literal["completed", "failed", "cancelled", "timed_out"]
 RuntimeStatus = Literal["reserved", "running", "completed", "failed", "cancelled", "timed_out"]
 EventKind = Literal["reserved", "started", "progress", "completed", "failed", "cancelled", "timed_out"]
+QuotaResetAt = Annotated[int, Field(gt=0, le=253402300799, description="공급자가 알려준 구독 한도 갱신 시각(Unix 초)")]
 RuntimeErrorCode = Literal[
     "authentication", "configuration", "connection", "execution_failed", "invalid_request", "invalid_response",
     "permission_denied", "rate_limit", "subscription_limit", "timeout", "upstream", "credits_not_blocked",
@@ -70,6 +71,7 @@ class RuntimeRun(RuntimeAttempt):
     status: RuntimeStatus
     last_seq: Annotated[int, Field(ge=1)]
     error_code: RuntimeErrorCode | None = None
+    quota_reset_at: QuotaResetAt | None = None
 
 
 class RuntimeEvent(RuntimeContract):
@@ -94,6 +96,22 @@ class RuntimeWorkspace(RuntimeContract):
 
     workspace_id: Annotated[str, Field(min_length=1, max_length=128)]
     snapshot_sha: Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
+
+
+class RuntimeCommandChoice(RuntimeContract):
+    """명령 등록에서 고정한 선택 결과와 승인된 읽기 스냅샷"""
+
+    selection: RuntimeSelection
+    profile: RuntimeProfile
+    project_id: ProfileId | None = None
+    workspace: RuntimeWorkspace | None = None
+
+
+class RuntimeCommandInput(RuntimeSelection):
+    """브라우저가 명령과 함께 지정하는 실행 선택 방식과 필요 기능"""
+
+    mode: Literal["manual", "automatic"]
+    capability: RuntimeCapability
 
 
 class RuntimeRequest(RuntimeContract):
@@ -122,6 +140,7 @@ class RuntimeResult(RuntimeContract):
     status: TerminalStatus
     summary: str | None = None
     error_code: RuntimeErrorCode | None = None
+    quota_reset_at: QuotaResetAt | None = None
 
 
 class RuntimeReadiness(RuntimeContract):
@@ -139,6 +158,7 @@ class SubscriptionReadiness(RuntimeReadiness):
     credits_blocked: bool = False
     included_quota_available: bool | None = None
     checked_at: Annotated[int, Field(gt=0)] | None = None
+    quota_reset_at: QuotaResetAt | None = None
 
 
 class AgentRuntime(Protocol):

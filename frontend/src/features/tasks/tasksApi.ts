@@ -1,6 +1,7 @@
 /** 작업 목록·요약·PM 계획 조회 및 역할 명령 등록 API 계약 모듈 */
 
 import { requestJson, requestVoid } from '../../shared/api/apiClient'
+import type { RuntimeCommandInput } from '../settings/runtime/runtimeApi'
 import type { PermissionMode } from './PermissionModeSelector'
 import { isValidTaskDetail, type TaskDetail } from './taskDetailValidation'
 import type { TaskSummary } from './taskSummary'
@@ -13,11 +14,17 @@ export const TASK_SUMMARY_LIMIT = 100
 
 export type TaskCommandRoutingMode = 'orchestrated' | 'direct'
 
+export interface CommandRuntimeChoice {
+    projectId?: string
+    runtime: RuntimeCommandInput
+}
+
 export interface CreateTaskCommandInput {
     instruction: string
     roleId: string
     permissionMode: PermissionMode
     webSearchMode?: WebSearchMode
+    runtimeChoice?: CommandRuntimeChoice
 }
 
 export interface CreateTaskCommandPayload {
@@ -26,6 +33,8 @@ export interface CreateTaskCommandPayload {
     routing_mode: TaskCommandRoutingMode
     permission_mode: PermissionMode
     web_search_mode?: WebSearchMode
+    project_id?: string
+    runtime?: RuntimeCommandInput
 }
 
 export interface PlannedTask {
@@ -65,6 +74,8 @@ export function buildTaskCommandPayload(input: CreateTaskCommandInput): CreateTa
         routing_mode: resolveCommandRoutingMode(input.roleId),
         permission_mode: input.permissionMode,
         ...(input.webSearchMode ? { web_search_mode: input.webSearchMode } : {}),
+        ...(input.runtimeChoice?.projectId ? { project_id: input.runtimeChoice.projectId } : {}),
+        ...(input.runtimeChoice ? { runtime: input.runtimeChoice.runtime } : {}),
     }
 }
 

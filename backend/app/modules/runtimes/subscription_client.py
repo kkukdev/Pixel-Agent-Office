@@ -68,3 +68,21 @@ def configured_subscription_runner() -> SubscriptionRunnerClient | None:
     if not port or not port.isascii() or not port.isdecimal() or len(port) > 5 or not token:
         raise ValueError("AGENT_SERVER_RUNTIME_PORT와 AGENT_SERVER_RUNTIME_TOKEN을 확인해 주세요.")
     return SubscriptionRunnerClient(port=int(port), token=token)
+
+
+def check_subscription_account(runner: SubscriptionRunner, profile: RuntimeProfile) -> SubscriptionReadiness:
+    """준비 상태 조회 결과가 승인된 유료 로그인, 비용 차단, 신선한 구독량인지 확인"""
+    started_at = int(time())
+    readiness = runner.readiness(profile)
+    required_auth = "chatgpt" if profile.runtime == "codex_cli" else "google"
+    if readiness.auth_mode != required_auth or not readiness.paid_subscription:
+        raise RunnerRequestError("authentication")
+    if not readiness.credits_blocked:
+        raise RunnerRequestError("credits_not_blocked")
+    if readiness.included_quota_available is False or readiness.error_code == "subscription_limit":
+        raise RunnerRequestError("subscription_limit", quota_reset_at=readiness.quota_reset_at)
+    if not readiness.ready or readiness.error_code is not None:
+        raise RunnerRequestError(readiness.error_code or "configuration")
+    if readiness.included_quota_available is not True or not started_at <= (readiness.checked_at or 0) <= int(time()):
+        raise RunnerRequestError("configuration")
+    return readiness

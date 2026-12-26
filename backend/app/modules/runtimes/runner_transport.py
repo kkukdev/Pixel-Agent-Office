@@ -22,10 +22,11 @@ RESPONSE_ERRORS: dict[int, RuntimeErrorCode] = {
 class RunnerRequestError(RuntimeError):
     """Runner의 요청 실패를 원문 없는 작업 오류 코드로 제공"""
 
-    def __init__(self, code: RuntimeErrorCode) -> None:
+    def __init__(self, code: RuntimeErrorCode, *, quota_reset_at: int | None = None) -> None:
         """내부 토큰, 요청 본문 및 응답 원문을 제외한 오류 코드 보관"""
         super().__init__(code)
         self.code = code
+        self.quota_reset_at = quota_reset_at
 
 
 @dataclass(frozen=True)

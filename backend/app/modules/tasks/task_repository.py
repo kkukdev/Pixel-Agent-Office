@@ -8,6 +8,7 @@ from sqlalchemy.engine import Connection
 
 from app.core.database import engine
 from app.modules.research.search_settings import WebSearchMode
+from app.modules.runtimes.contracts import RuntimeCommandChoice
 from app.modules.reviews.review_task_repository import (
     REVIEW_LEASE_SECONDS,
     ClaimedReviewTask,
@@ -147,10 +148,11 @@ def create_command_task(
     target_repo_id: int | None,
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
     web_search_mode: WebSearchMode | None = None,
+    runtime_choice: RuntimeCommandChoice | None = None,
 ) -> str:
     """역할 명령·대기 작업·최초 상태 이력을 단일 트랜잭션으로 저장"""
     with engine.begin() as connection:
-        return insert_command_task(
+        task_id = insert_command_task(
             connection,
             role_id=role_id,
             routing_mode=routing_mode,
@@ -159,6 +161,12 @@ def create_command_task(
             permission_mode=permission_mode,
             web_search_mode=web_search_mode,
         )
+        # 선택 프로필이 기록되기 전에 기존 워커가 명령을 점유하지 않도록 같은 트랜잭션 사용
+        if runtime_choice is not None:
+            connection.execute(text("""
+                INSERT INTO task_runtime_choices (task_id, choice_json) VALUES (:task_id, :choice)
+            """), {"task_id": task_id, "choice": runtime_choice.model_dump_json()})
+        return task_id
 
 
 def insert_command_task(

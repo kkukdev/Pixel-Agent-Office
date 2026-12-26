@@ -17,6 +17,7 @@ CommandExecutionStatus = Literal["completed", "failed", "waiting_children", "wai
 
 def persist_runtime_terminal(
     connection: Connection, task: ClaimedCommandTask, run: RuntimeRun, *, status: TerminalStatus, error_code: str | None,
+    quota_reset_at: int | None = None,
 ) -> None:
     """기존 작업 결과를 확정할 연결에 정규화한 런타임 종료 이벤트 반영"""
     event_error = None
@@ -25,7 +26,7 @@ def persist_runtime_terminal(
     event = RuntimeEvent(
         run_id=run.run_id, attempt_id=run.attempt_id, seq=run.last_seq + 1, kind=status, error_code=event_error,
     )
-    if not append_runtime_event(connection, event, lease_token=task.lease_token):
+    if not append_runtime_event(connection, event, lease_token=task.lease_token, quota_reset_at=quota_reset_at):
         raise TaskLeaseLostError("런타임 실행 임대를 잃어 결과를 저장하지 못했습니다.")
 
 

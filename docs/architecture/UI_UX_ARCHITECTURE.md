@@ -89,6 +89,8 @@ Pixel Agent Office의 현재 정보 구조, 화면 배치와 작업 흐름을 �
 3. 지시문, 권한 모드(`A 승인형`, `B 반자율형` 기본, `C 자율형`)와 웹 검색 모드를 선택해 제출합니다. 요청은 `POST /api/tasks/commands`에 `role_id`와 라우팅 모드를 보냅니다. `pm`은 `orchestrated`로 하위 작업을 계획하고, 다른 역할은 `direct`로 실행합니다. PM에게 검색 모드를 따로 지정하지 않으면 하위 작업이 각 역할의 기본 정책을 사용합니다. [작업 API](../../frontend/src/features/tasks/tasksApi.ts) · [명령 폼 훅](../../frontend/src/features/tasks/useTaskCommandForm.ts)
 4. 워커가 역할의 가용 좌석과 실행 한도에 맞춰 작업을 점유합니다. 접수가 성공하면 입력을 비우고 작업 목록을 갱신한 뒤 작업 상세 모달을 엽니다.
 
+- **런타임 선택**: 직접 명령에는 `기본 API`, `프로젝트 규칙으로 자동 선택`, `프로필 직접 선택`이 있습니다. 자동 선택에서 작업에 필요한 기능을 고르면 적용할 프로필이 표시됩니다. 직접 선택에서는 접근 가능한 프로젝트에 허용된 프로필을 고릅니다. 선택한 CLI는 프로젝트에서 승인한 작업 공간을 읽기 전용으로 사용합니다. PM의 하위 작업 런타임 선택은 별도 단계에서 다룹니다. [명령 런타임 선택기](../../frontend/src/features/tasks/TaskRuntimeSelector.tsx)
+
 - **오피스 좌석 동기화**: [워크스페이스 훅](../../frontend/src/app/useOfficeWorkspaceSync.ts)이 SSE 리비전과 작업 상태를 조합합니다. [좌석 조회 훅](../../frontend/src/features/office/useOfficeSeatSettings.ts)은 관리자 연결과 장면 준비 후 조회를 시작하고, 리비전·장면 변경, 재시도 및 연결 해제 시 이전 요청을 중단합니다. 실패 시 마지막 좌석 배치를 유지하고 재시도를 제공합니다.
 - **Pixi 장면 연결**: [장면 연결 훅](../../frontend/src/features/office/useOfficeSceneBridge.ts)은 좌석 ID별 배정·임대 외형, 역할별 시각 상태와 선택 좌석을 [Pixi 제어 계약](../../frontend/src/engine/world/createOfficeLayout.ts)에 전달합니다. [캔버스 마운트](../../frontend/src/features/office/mountOfficeCanvas.ts)는 렌더러·장면 생성과 해제를 담당합니다.
 - **좌석 상태와 이동**: [좌석 상태 계산](../../frontend/src/engine/world/officeSeatState.ts)은 실제 임대를 우선 표시하고 역할의 보조 상태는 첫 미실행 좌석에 반영합니다. [좌석 렌더링](../../frontend/src/engine/world/officeSeatVisuals.ts)은 계산된 상태를 캐릭터·모니터·말풍선에 적용합니다.
@@ -109,6 +111,8 @@ Pixel Agent Office의 현재 정보 구조, 화면 배치와 작업 흐름을 �
 
 ### 4.4. 작업 결과 읽기 모드와 원문 보기
 
+프로필을 지정한 작업의 상세에는 실행 런타임, 선택 이유, 진행 상태, 실패 사유가 표시됩니다. 공급자가 구독 한도 갱신 시각을 알려주면 브라우저 현지 시각으로 표시합니다. [실행 런타임 카드](../../frontend/src/features/tasks/TaskRuntimeCard.tsx)
+
 1. 결과가 있는 작업 상세는 [작업 결과 뷰어](../../frontend/src/features/tasks/TaskResultViewer.tsx)를 사용합니다. `읽기 모드`는 제목·표·목록·코드와 분리된 참고 출처를 표시합니다. 마크다운 렌더러는 링크 URL을 필터링하고 HTTPS 이미지에만 이미지 렌더링을 적용합니다.
 2. `원문 보기`로 마크다운 원본을 확인하고 `원문 복사`로 복사할 수 있습니다. PM 계획은 브레드크럼과 단계별 타임라인을 통해 같은 모달에서 부모·하위 작업으로 이동합니다.
 3. `search_trace.status`가 `searched`이면 결과 헤더에 검색 회전 수를 표시하고 본문 추출과 출처가 있을 때 각각의 건수를 덧붙입니다. 회전 기록이 있으면 조사 과정에 종료 사유와 회전별 쿼리·본문 추출 건수를 표시합니다. 원문 보기에서도 조사 과정이 보입니다. 검색 요약 배지가 없고 마크다운에 출처가 있으면 출처 건수를 표시합니다. [검색 이력 타입과 검증](../../frontend/src/features/tasks/taskDetailValidation.ts)
@@ -118,6 +122,7 @@ Pixel Agent Office의 현재 정보 구조, 화면 배치와 작업 흐름을 �
 - **정기 리서치**: 상단/하단 내비게이션에서 `정기 리서치`로 이동해 예약 등록(`지정 시각 시작` vs `지정 시각까지 전달 목표`)과 등록 예약의 일시 중지·재개·삭제(공통 확인 다이얼로그)·회차별 정시/지연 전달 이력을 관리합니다. [정기 리서치 기능](../../frontend/src/features/research/)에서 [예약 API](../../frontend/src/features/research/researchScheduleApi.ts)를 공유하며, [등록 폼 훅](../../frontend/src/features/research/useResearchScheduleForm.ts)·[예약 목록 훅](../../frontend/src/features/research/useResearchScheduleList.ts)·[회차 타임라인 훅](../../frontend/src/features/research/useResearchRunTimeline.ts)으로 비동기 요청 취소와 SSE·주기 재조회 상태를 분리합니다.
 - **모델 설정**: `모델 설정` 화면에서 공급자별 API 키 상태(설정됨/미설정, 키 교체·삭제, 모델 목록 조회)와 역할별 주/예비 모델·응답 테스트·적용 동시 실행 한도를 분리된 영역에서 관리합니다. 화면 조합과 키 카드·모델 입력은 [모델 설정 기능](../../frontend/src/features/settings/model/)이 담당하며, 실행 한도와 웹 검색 패널은 모델 설정의 기존 하위 탭으로 연결됩니다.
   - [모델 설정 API](../../frontend/src/features/settings/model/modelSettingsApi.ts)는 공급자 키·카탈로그·응답 확인·역할 저장 요청을 구성합니다. 공급자별 카탈로그는 [조회 훅](../../frontend/src/features/settings/model/useModelSettings.ts)이 최신 요청을 추적하고, [역할 폼 훅](../../frontend/src/features/settings/model/useRoleModelForm.ts)은 슬롯 초안과 검증·테스트 결과를 관리합니다. 폼을 떠나면 테스트를 취소하며, 저장 중인 변경은 결과를 원래 역할에 반영합니다.
+  - **런타임 탭**에서 등록된 CLI 프로필의 개인 계정 로그인과 유료 구독 실행 준비 상태를 확인합니다. API 키 설정은 `공급자 & API 키` 탭에서 확인합니다. [런타임 상태 패널](../../frontend/src/features/settings/runtime/RuntimeSettingsPanel.tsx)
   - [실행 한도 기능](../../frontend/src/features/settings/scheduler/)은 전역·모델별 한도 패널과 역할별 한도 카드를 조합합니다. 전역은 1 이상, 모델별은 0 이상, 역할별은 0부터 배정 좌석 수까지 입력할 수 있습니다. 역할이나 모델의 한도가 0이면 해당 범위에서 새 작업 점유를 중지합니다.
   - [웹 검색 설정 기능](../../frontend/src/features/settings/web-search/)은 Tavily·Brave API 키 관리·테스트 검색 카드와 기본 검색·본문 추출·다회전 루프·역할별 기본 모드 폼을 분리합니다. 정책 초안의 범위와 교차 예산(전체 본문 총량 ≥ URL당 최대 길이, 총 쿼리 상한 ≥ 최대 회전 수)을 검증하며, 작업·리뷰·정기 리서치의 역할 기본값 조회([webSearchMode.ts](../../frontend/src/features/tasks/webSearchMode.ts))는 같은 검색 설정 API를 공유합니다.
 

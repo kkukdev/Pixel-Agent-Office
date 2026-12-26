@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { getErrorMessage } from '../../shared/api/apiClient'
 import { classifyClientError, logClientEvent } from '../../shared/log/clientLog'
 import type { PermissionMode } from './PermissionModeSelector'
-import { resolveCommandRoutingMode, submitTaskCommand } from './tasksApi'
+import { resolveCommandRoutingMode, submitTaskCommand, type CommandRuntimeChoice } from './tasksApi'
 import { useWebSearchDefaults, type WebSearchMode } from './webSearchMode'
 
 
@@ -12,11 +12,13 @@ import { useWebSearchDefaults, type WebSearchMode } from './webSearchMode'
  *
  * @param roleId 선택된 담당 역할 ID
  * @param onCommandRegistered 명령 접수 성공 시 생성된 작업 ID를 전달할 콜백
+ * @param runtimeChoice 프로필 선택 데이터, 미완료 선택은 null로 전송 차단
  * @returns 폼 상태, 입력 변경 핸들러 및 명령 제출 함수
  */
 export function useTaskCommandForm(
     roleId: string | null | undefined,
     onCommandRegistered: (taskId: string) => void,
+    runtimeChoice?: CommandRuntimeChoice | null,
 ) {
     const [instruction, setInstruction] = useState('')
     const [permissionMode, setPermissionMode] = useState<PermissionMode>('B')
@@ -50,7 +52,7 @@ export function useTaskCommandForm(
     /** 중복 제출을 차단하고 선택 역할·권한·검색 모드로 명령 접수 요청 실행 */
     async function submitCommand() {
         const message = instruction.trim()
-        if (!message || !roleId || pendingRequest.current) return
+        if (!message || !roleId || pendingRequest.current || runtimeChoice === null) return
 
         const controller = new AbortController()
         const routingMode = resolveCommandRoutingMode(roleId)
@@ -62,14 +64,16 @@ export function useTaskCommandForm(
             const explicitPmMode = webSearchOverride && webSearchOverride.roleId === 'pm'
                 ? webSearchOverride.mode
                 : undefined
-            const requestedWebSearchMode = roleId === 'pm' ? explicitPmMode : webSearchMode
+            const readsWorkspace = runtimeChoice?.runtime.capability === 'workspace_read'
+            const requestedWebSearchMode = readsWorkspace ? 'off' : roleId === 'pm' ? explicitPmMode : webSearchMode
 
             const taskId = await submitTaskCommand(
                 {
                     instruction: message,
                     roleId,
-                    permissionMode,
+                    permissionMode: readsWorkspace ? 'B' : permissionMode,
                     webSearchMode: requestedWebSearchMode,
+                    runtimeChoice,
                 },
                 controller.signal,
             )

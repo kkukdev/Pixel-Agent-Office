@@ -67,13 +67,15 @@ def claim_next_command_task(
 ) -> ClaimedCommandTask | None:
     """빈 좌석과 실행 한도 내에서 일반 또는 명시적으로 지정한 명령 한 건 점유"""
     lease_token = str(uuid4())
-    # 새 저장소 참조는 명시적 Runtime dispatch에만 적용해 기존 워커의 쿼리 계약 유지
+    # 선택 저장과 일반 명령 점유의 경쟁에도 지정된 실행기를 건너뛰지 않도록 SQL에서 차단
     runtime_filter = """
         AND candidate.task_id = :runtime_task_id AND candidate.target_repo_id IS :runtime_repo_id
         AND candidate.status = 'queued' AND command.routing_mode = 'direct' AND candidate.parent_task_id IS NULL
         AND command.instruction != :fixture_instruction AND research_run.task_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM runtime_runs WHERE task_id = candidate.task_id)
-    """ if runtime_target is not None else ""
+    """ if runtime_target is not None else """
+        AND NOT EXISTS (SELECT 1 FROM task_runtime_choices WHERE task_id = candidate.task_id)
+    """
     # MATERIALIZED CTE로 빈 좌석과 실행 가능 1순위 후보(선행 완료·재시도 시각 도래)를 고정해 단일 UPDATE로 원자적 점유
     row = connection.execute(
         text(f"""
@@ -187,6 +189,7 @@ def requeue_expired_command_tasks(
             WHERE status = 'running'
                 AND lease_expires_at <= unixepoch()
                 AND (lease_model IS NULL OR lease_model NOT LIKE :subscription_model)
+                AND NOT EXISTS (SELECT 1 FROM task_runtime_choices WHERE task_id = tasks.task_id)
                 AND EXISTS (
                     SELECT 1 FROM task_commands
                     WHERE task_id = tasks.task_id AND role_id = :role_id

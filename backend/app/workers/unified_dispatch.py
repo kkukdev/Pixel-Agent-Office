@@ -11,6 +11,9 @@ from app.modules.tasks.command_runner import (
     claim_next_command_execution,
     execute_claimed_command_task,
 )
+from app.modules.tasks.runtime_execution import (
+    ClaimedRuntimeCommand, claim_next_runtime_command, execute_claimed_runtime_command,
+)
 from app.modules.reviews.review_runner import (
     ClaimedReviewExecution,
     claim_next_review_execution,
@@ -18,7 +21,7 @@ from app.modules.reviews.review_runner import (
 )
 
 
-UnifiedLaneKind = Literal["review", "command"]
+UnifiedLaneKind = Literal["review", "command", "runtime"]
 
 
 @dataclass(frozen=True)
@@ -36,12 +39,15 @@ class ClaimedUnifiedExecution:
     kind: UnifiedLaneKind
     review: ClaimedReviewExecution | None = None
     command: ClaimedCommandExecution | None = None
+    runtime: ClaimedRuntimeCommand | None = None
 
     @property
     def task_id(self) -> str:
         """점유된 내부 리뷰 또는 명령 작업 ID 반환"""
         if self.review is not None:
             return self.review.task.task_id
+        if self.runtime is not None:
+            return self.runtime.task.task_id
         assert self.command is not None
         return self.command.task.task_id
 
@@ -85,6 +91,7 @@ class UnifiedTaskClaimer:
         if self._include_reviews:
             lanes.append(UnifiedLane(kind="review"))
         lanes.extend(UnifiedLane(kind="command", role_id=role_id) for role_id in role_ids)
+        lanes.extend(UnifiedLane(kind="runtime", role_id=role_id) for role_id in role_ids)
         return lanes
 
     def _claim_lane(self, lane: UnifiedLane) -> ClaimedUnifiedExecution | None:
@@ -110,6 +117,9 @@ class UnifiedTaskClaimer:
             return ClaimedUnifiedExecution(kind="review", review=claimed_review)
 
         assert lane.role_id is not None
+        if lane.kind == "runtime":
+            claimed_runtime = claim_next_runtime_command(lane.role_id)
+            return ClaimedUnifiedExecution(kind="runtime", runtime=claimed_runtime) if claimed_runtime else None
         claimed_command = claim_next_command_execution(role_id=lane.role_id, model=self._model)
         if claimed_command is None:
             return None
@@ -140,5 +150,8 @@ def execute_claimed_unified_task(claimed: ClaimedUnifiedExecution) -> tuple[str,
     if claimed.kind == "review":
         assert claimed.review is not None
         return execute_claimed_review_task(claimed.review)
+    if claimed.kind == "runtime":
+        assert claimed.runtime is not None
+        return execute_claimed_runtime_command(claimed.runtime)
     assert claimed.command is not None
     return execute_claimed_command_task(claimed.command)
