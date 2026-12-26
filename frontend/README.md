@@ -12,7 +12,9 @@ pnpm install --frozen-lockfile
 pnpm run dev
 ```
 
-터미널에 표시된 `Local` 주소를 브라우저에서 엽니다. 기본 주소는 `http://localhost:5173`입니다. 포트를 변경했다면 `.env`의 `GITHUB_AUTH_REDIRECT_URI`와 GitHub App의 Callback URL에도 같은 포트를 지정합니다. [Vite 설정](vite.config.ts)은 `/api` 요청을 `http://127.0.0.1:8000`으로 프록시합니다. 로그인과 실제 작업 처리를 확인하려면 [백엔드 API와 통합 워커](../README.md#2-백엔드-api-및-워커-실행-backend-디렉토리)를 함께 실행합니다.
+로컬 GitHub 로그인은 브라우저에서 `http://localhost:5173`으로 접속합니다. `.env`의 `GITHUB_AUTH_REDIRECT_URI`와 GitHub App의 Callback URL은 `http://localhost:5173/api/auth/github/callback`으로 고정합니다. Vite가 다른 포트에서 시작했다면 `5173` 포트를 비운 뒤 개발 서버를 다시 실행합니다.
+
+[Vite 설정](vite.config.ts)은 `/api` 요청을 `http://127.0.0.1:8000`으로 프록시합니다. 로그인과 실제 작업 처리를 확인하려면 [백엔드 API와 통합 워커](../README.md#2-백엔드-api-및-워커-실행-backend-디렉토리)를 함께 실행합니다.
 
 ## 모델 설정 화면
 
