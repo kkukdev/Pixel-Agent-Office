@@ -1,0 +1,32 @@
+name: pixel-agent-office-agent-server-poc
+
+services:
+  agent-server:
+    build: .
+    image: pixel-agent-office-agent-server-poc:local
+    pull_policy: never
+    init: true
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    mem_limit: 128m
+    cpus: 0.5
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid,nodev"]
+    # 더미 실행 중 컨테이너 외부 네트워크 접근 차단
+    network_mode: none
+    # 운영 작업 공간 대신 저장소에 포함한 테스트 자료만 연결
+    volumes:
+      - type: bind
+        source: ./fixtures
+        target: /workspace
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets: [agent_server_poc_token]
+
+secrets:
+  agent_server_poc_token:
+    environment: AGENT_SERVER_POC_TOKEN
+

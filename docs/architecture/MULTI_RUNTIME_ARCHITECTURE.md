@@ -62,7 +62,7 @@ backend/app/
   modules/runtimes/           # contracts, dispatcher, runner_client, readiness
   modules/workspaces/         # repo authorization, snapshot metadata, read router
   modules/previews/           # build request, lifecycle metadata, router
-agent-runner/         # internal service, adapters/codex, adapters/google
+agent-server/         # internal service, adapters/codex, adapters/google
 preview-manager/      # restricted build controller (later phase)
 config/runtime-profiles.example.yaml
 ```
@@ -87,35 +87,13 @@ profiles:
     capability: text
 ```
 
-기존 primary/fallback 설정을 마이그레이션 없이 읽을 수 있도록 기본값은 API. 모델 카탈로그/키 검증 UI는 API와 CLI 로그인 상태를 구분. CLI에 API 키가 없다는 이유로 실행 불가 판정하지 않는다. 기존 max_tokens는 CLI에서 지원 여부를 확인하고 미지원이면 숨긴다. CLI 한도 도달 시 유료 API 자동 전환 금지(명시적 정책이 있는 경우만 허용). 동시 CLI 1~2개는 추가 상한으로 제안하며 기존 전역/역할/모델 제한과 함께 적용한다.
+기존 primary/fallback 설정을 마이그레이션 없이 읽을 수 있도록 기본값은 API. Phase 2에서 사용자가 직접 지정하거나 프로젝트 규칙으로 자동 선택하도록 확장한다. 명시적 선택을 우선하며 워커가 필요 기능·권한·계정 상태·한도를 확인한다. 모델 카탈로그/키 검증 UI는 API와 CLI 로그인 상태를 구분한다. 기존 max_tokens는 CLI 지원 여부에 맞춰 표시한다. 구독 한도 소진 시 해당 런타임을 중단하고 사용자에게 알린다. 추가 크레딧 사용과 다른 런타임으로의 자동 전환은 금지한다.
 
 ## 6. Docker 및 인증
 
-기존 compose.yaml에 추가하는 개념적 fragment (runner 이미지와 서버 구현 필요):
+P1-01은 [별도 Compose 프로젝트](../../agent-server/compose.yaml)로 샘플만 읽는 더미 Runner를 기동한다. 통신은 컨테이너 루프백의 인증된 `POST /internal/runs`로 제한한다. non-root, 읽기 전용 rootfs와 샘플 마운트, 제한된 임시 쓰기 공간, capability 제거와 자원 한도를 적용한다. 내부 인증 토큰 하나를 시크릿 파일로 연결한다. 실행 및 검증 명령은 [Agent Server PoC 안내](../../agent-server/README.md)를 따른다.
 
-```yaml
-services:
-  worker:
-    # 기존 설정 유지, runner 전용 환경변수와 network 추가
-    environment:
-      AGENT_RUNNER_URL: http://agent-runner:8080
-    networks: [default, runner-net]
-  agent-runner:
-    build: ./agent-runner
-    user: "${OFFICE_UID:-1000}:${OFFICE_GID:-1000}"
-    init: true
-    volumes:
-      - ./workspaces:/workspaces
-      - codex-home:/home/agent/.codex
-    networks: [runner-net]
-    restart: unless-stopped
-volumes:
-  codex-home:
-networks:
-  runner-net: {}
-```
-
-기존 worker environment의 GITHUB_APP_ID를 덮어쓰지 말고 병합한다. workspace 디렉터리 사전 생성 및 UID/GID 확인. runner-net은 공급자 통신을 위한 egress가 필요하다. 호스트 포트 미공개. 별도 내부 인증 시크릿을 최소 범위로 제공. runner에 기존 data/config/secrets 전체를 마운트하지 않는다. 인증 홈은 별도 보호하고 백업/로그에서 제외한다. 위 단일 runner는 PoC용이며 강한 격리는 작업별 컨테이너와 프로젝트별 mount가 필요하다.
+후속 단계에서는 공급자 통신이 가능한 별도 실행 환경과 워커의 내부 인증 연결을 검증한다. Runner의 호스트 포트는 비공개로 유지하고, 운영 DB·Docker Socket을 전달하지 않는다. 공급자별 인증 홈은 공식 CLI가 관리하며 접근 권한을 제한하고 백업·로그에서 제외한다. 작업별 컨테이너와 프로젝트별 마운트는 실제 저장소 접근을 도입할 때 검토한다.
 
 Codex: 공식 CLI 설치 버전 고정, device login 지원 확인, codex login status, codex exec --json --sandbox read-only --cd /workspaces/... 로 읽기 PoC. 이후 workspace-write, JSONL parsing, process group cancel, timeout, App Server 기반 승인/세션을 검증한다. 구독 사용량은 공유되며 무제한 아님. 계정 자격과 공식 자동화 허용 범위 확인. API 키를 우발적으로 상속하지 않도록 환경변수 allowlist 사용.
 
@@ -233,7 +211,7 @@ SQLite WAL, SQLAlchemy, Alembic을 유지한다. 대량 CLI/빌드 로그와 결
 | [공급자 설정](../../backend/app/modules/providers/) | API 모델 설정 | Runtime 프로필 참조 검토 |
 | [워커](../../backend/app/workers/) | 점유·임대·레인 분배 및 실행 위임 | Runtime 준비 상태와 실행 분배 연결 |
 | [LLM 인프라](../../backend/app/infrastructure/llm/) | API 어댑터 | 기존 API 실행 경로 재사용 |
-| `agent-runner/` | 미구현 | 별도 서비스, CLI 어댑터 및 실행 격리 |
+| [agent-server/](../../agent-server/README.md) | P1-01 구현 | 독립 테스트 서비스, 내부 인증과 고정 샘플 읽기. 실 CLI 어댑터와 워커 연결은 후속 단계 |
 | `preview-manager/` | 미구현 | 제한된 빌드·실행 컨트롤러 |
 | `frontend/src/features/` 하위 `workspace/`, `preview/`, `console/`, `artifacts/` | 미구현 | 신규 화면 및 기능 |
 | `frontend/src/features/settings/runtime/` | 미구현 | Runtime 설정 화면 |
