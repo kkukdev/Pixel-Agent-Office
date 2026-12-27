@@ -1,18 +1,22 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 
 import { AlertBanner, Badge, Button, Panel } from '../../../shared/ui'
 import { useModelSettingsRequest } from '../model/useModelSettingsRequest'
 import { RuntimeRunnerSettings } from './RuntimeRunnerSettings'
 import { SubscriptionProfileForm } from './SubscriptionProfileForm'
-import { describeRuntimeError, formatQuotaReset, runtimeLabels, subscriptionEffortLabel, subscriptionModelLabel } from './runtimeApi'
+import { describeQuotaReset, describeRuntimeProfileStatus, runtimeLabels, subscriptionEffortLabel, subscriptionModelLabel } from './runtimeApi'
 import { useRuntimeCatalog } from './useRuntimeCatalog'
 import './RuntimeSettingsPanel.css'
 
 /** 공급자 실행기 등록 설정과 기존 CLI 프로필 상태·모델 편집 조합 */
 export function RuntimeSettingsPanel() {
-    const { catalog, error, loading, refresh, replaceProfile } = useRuntimeCatalog(true)
     const [editing, setEditing] = useState<string | null>(null)
+    const { catalog, error, loading, refresh, replaceProfile } = useRuntimeCatalog(true, undefined, editing === null)
     const { pending, run } = useModelSettingsRequest()
+    const refreshAfterAccountChange = useCallback(() => {
+        setEditing(null)
+        refresh()
+    }, [refresh])
 
     const profiles = (
         <Panel
@@ -25,7 +29,8 @@ export function RuntimeSettingsPanel() {
             {catalog && (
                 <ul className="runtime-profile-list">
                     {catalog.profiles.map((profile) => {
-                        const resetAt = formatQuotaReset(profile.error_code, profile.quota_reset_at)
+                        const reset = describeQuotaReset(profile.quota_reset_at)
+                        const subscription = profile.subscription
                         const provider = profile.runtime === 'codex_cli' ? 'codex' : profile.runtime === 'antigravity_cli' ? 'antigravity' : null
                         const options = provider ? profile[provider] : null
                         return (
@@ -34,11 +39,26 @@ export function RuntimeSettingsPanel() {
                                 <span>{runtimeLabels[profile.runtime]} · {profile.runtime === 'api' ? 'API 키' : '개인 계정 로그인'}</span>
                                 <div>
                                     <Badge tone={profile.ready === true ? 'success' : profile.ready === false ? 'warning' : 'neutral'}>
-                                        {profile.ready === null ? '공급자 & API 키 탭에서 확인' : profile.ready
-                                            ? '실행 준비 완료' : describeRuntimeError(profile.runtime, profile.error_code)}
+                                        {describeRuntimeProfileStatus(profile)}
                                     </Badge>
                                 </div>
-                                {resetAt && <span>한도 갱신 예정 {resetAt}</span>}
+                                {subscription?.connection === 'connected' && (
+                                    <dl className="runtime-subscription-checks">
+                                        <div>
+                                            <dt>개인 유료 플랜</dt>
+                                            <dd>{subscription.paid_plan_verified ? '확인' : '확인 필요'}</dd>
+                                        </div>
+                                        <div>
+                                            <dt>추가 크레딧 차단</dt>
+                                            <dd>{subscription.credits_blocked ? '확인' : '확인 필요'}</dd>
+                                        </div>
+                                        <div>
+                                            <dt>기본 포함량</dt>
+                                            <dd>{subscription.quota === 'available' ? '잔여량 확인' : subscription.quota === 'exhausted' ? '소진' : '확인 필요'}</dd>
+                                        </div>
+                                    </dl>
+                                )}
+                                {reset && <span>{reset}</span>}
                                 {provider && (
                                     <>
                                         <div className="runtime-profile-actions">
@@ -85,7 +105,7 @@ export function RuntimeSettingsPanel() {
                 saving={pending}
                 runRequest={run}
                 onAccountGuideOpened={() => setEditing(null)}
-                onChanged={() => { setEditing(null); refresh() }}
+                onChanged={refreshAfterAccountChange}
             />
             {profiles}
         </>

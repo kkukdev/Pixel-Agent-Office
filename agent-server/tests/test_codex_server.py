@@ -34,11 +34,12 @@ class CodexAccountTests(unittest.TestCase):
         self.session.completion.return_value = None
         self.start = {"type": "chatgpt", "loginId": LOGIN_ID, "authUrl": AUTH_URL}
         self.read: dict = {"account": None}
+        self.limits: dict = {}
         self.session.call.side_effect = self._respond
         self.launch = self.enterContext(patch.object(app, "AppServer", return_value=self.session))
 
     def _respond(self, method: str, params: dict, deadline: float) -> dict:
-        """허용 계정 메서드만 모사하고 실행·한도 조회 호출 검출"""
+        """허용 계정·기본 포함량 읽기만 모사하고 그 외 호출 검출"""
         if method == "account/login/start":
             self.assertEqual(params, {"type": "chatgpt", "useHostedLoginSuccessPage": True})
             return self.start
@@ -48,6 +49,9 @@ class CodexAccountTests(unittest.TestCase):
         if method == "account/login/cancel":
             self.assertEqual(params, {"loginId": LOGIN_ID})
             return {"status": "canceled"}
+        if method == "account/rateLimits/read":
+            self.assertEqual(params, {})
+            return self.limits
         self.assertEqual(method, "account/logout")
         self.read = {"account": None}
         return {}
@@ -113,6 +117,40 @@ class CodexAccountTests(unittest.TestCase):
         self.session.models.return_value = [{"model_id": "codex-example", "efforts": ["minimal"]}]
         self.assertEqual(self.account.models(), {"models": self.session.models.return_value})
         self.session.models.assert_called_once()
+
+    def test_paid_account_limit_read_never_confirms_credit_block_or_unlocks_runner(self) -> None:
+        """공식 한도 잔량·소진·갱신을 읽어도 크레딧 상태나 리셋을 조작하지 않음"""
+        self.assertEqual(self.account.readiness(), {
+            "ready": False, "account_state": "login_required", "error_code": "authentication",
+        })
+        self.read = {"account": {"type": "chatgpt", "planType": "free"}}
+        self.assertFalse(self.account.readiness()["paid_subscription"])
+        self.assertFalse(any(call.args[0] == "account/rateLimits/read" for call in self.session.call.call_args_list))
+        self.read["account"]["planType"] = "plus"
+        now = int(time())
+        first = {"usedPercent": 20, "resetsAt": now + 3600}
+        second = {"usedPercent": 40, "resetsAt": now + 86400}
+        bucket = {"limitId": "codex", "primary": first, "secondary": second, "credits": {"hasCredits": False}}
+        self.limits = {"rateLimitsByLimitId": {"codex": bucket}, "rateLimitResetCredits": {"availableCount": 2}}
+        self.session.call.reset_mock()
+        state = self.account.readiness()
+        self.assertEqual(state["account_state"], "authenticated")
+        self.assertTrue(state["paid_subscription"])
+        self.assertTrue(state["included_quota_available"])
+        self.assertFalse(state["ready"])
+        self.assertNotIn("credits_blocked", state)
+        self.assertEqual(state["error_code"], "credits_not_blocked")
+        self.assertEqual([call.args[0] for call in self.session.call.call_args_list], ["account/read", "account/rateLimits/read"])
+
+        first["usedPercent"] = second["usedPercent"] = 100
+        state = self.account.readiness()
+        self.assertFalse(state["included_quota_available"])
+        self.assertEqual(state["quota_reset_at"], second["resetsAt"])
+        first["usedPercent"] = second["usedPercent"] = 20
+        first["resetsAt"] = now - 1
+        self.assertNotIn("included_quota_available", self.account.readiness())
+        self.limits = {"rateLimitsByLimitId": {"other": bucket}}
+        self.assertNotIn("included_quota_available", self.account.readiness())
 
 
 class AppServerProtocolTests(unittest.TestCase):
@@ -189,6 +227,7 @@ class CodexRunnerTests(unittest.TestCase):
     def setUp(self) -> None:
         """읽기 모의 옵션이 활성화된 임시 샘플 서버 준비"""
         self.account = Mock(spec=app.CodexAccount)
+        self.account.readiness.return_value = {"ready": False, "error_code": "credits_not_blocked"}
         self.fixture = Path(__file__).resolve().parents[1] / "fixtures" / "workspace.txt"
         self.server = codex_server.CodexRunner(("127.0.0.1", 0), TOKEN, self.account, self.fixture, fixture_only=True)
         thread = Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01})

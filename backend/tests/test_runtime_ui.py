@@ -292,6 +292,30 @@ class RuntimeScreenTests(RuntimeScreenFixture):
         self.assertTrue(catalog["profiles"][0]["ready"])
         self.assertEqual(self.client.get("/api/runtime/profiles?role_id=other").status_code, 422)
 
+    def test_profile_displays_account_quota_and_cost_as_independent_checks(self) -> None:
+        """개인 계정의 소진 정보와 비용 차단 미확인을 함께 표시하고 API 프로필 계약 유지"""
+        def quota_exhausted(profile: RuntimeProfile) -> SubscriptionReadiness:
+            """Codex의 실제 응답과 같은 별도 비용 차단·포함량 근거 구성"""
+            return self._readiness(profile).model_copy(update={
+                "account_state": "authenticated", "ready": False, "credits_blocked": False,
+                "error_code": "credits_not_blocked", "included_quota_available": False, "quota_reset_at": RESET_AT,
+            })
+
+        self.runner.readiness.side_effect = quota_exhausted
+        response = self.client.get("/api/runtime/profiles")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        profiles = {item["profile_id"]: item for item in response.json()["profiles"]}
+        cli = profiles["codex-read"]
+        self.assertFalse(cli["ready"])
+        self.assertEqual(cli["error_code"], "credits_not_blocked")
+        self.assertEqual(cli["quota_reset_at"], RESET_AT)
+        self.assertEqual(cli["subscription"], {
+            "connection": "connected", "account": "authenticated", "paid_plan_verified": True,
+            "credits_blocked": False, "quota": "exhausted",
+        })
+        self.assertNotIn("subscription", profiles["existing-api"])
+        self.runner.execute.assert_not_called()
+
     def test_automatic_read_and_manual_override_through_unified_worker(self) -> None:
         """선택 확정, 직접 선택 우선 적용과 읽기 결과·기존 SSE 이력 검증"""
         for runtime, expected in (

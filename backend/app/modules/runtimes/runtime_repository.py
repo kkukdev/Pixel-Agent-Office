@@ -7,7 +7,9 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app.modules.runtimes.contracts import RuntimeEvent, RuntimeKind, RuntimeProfile, RuntimeRun, RuntimeSelection
+from app.modules.runtimes.contracts import (
+    RuntimeEvent, RuntimeKind, RuntimeProfile, RuntimeRun, RuntimeSelection, SubscriptionLimitObservation,
+)
 from app.workers.task_leases import TaskLeaseLostError
 
 
@@ -146,11 +148,16 @@ def get_runtime_run(connection: Connection, run_id: str) -> RuntimeRun | None:
     return RuntimeRun.model_validate(dict(row)) if row is not None else None
 
 
-def last_subscription_limit(connection: Connection, runtime: RuntimeKind) -> int | None:
-    """같은 구독 실행기의 최근 한도 소진 이후 확인된 준비 상태만 허용하기 위한 시각 조회"""
-    return connection.execute(text("""
-        SELECT max(updated_at) FROM runtime_runs WHERE runtime = :runtime AND error_code = 'subscription_limit'
-    """), {"runtime": runtime}).scalar_one()
+def last_subscription_limit(connection: Connection, runtime: RuntimeKind) -> SubscriptionLimitObservation | None:
+    """같은 구독 런타임의 최근 소진 시각과 해당 실행의 공급자 갱신 시각 조회"""
+    row = connection.execute(text("""
+        SELECT updated_at, quota_reset_at
+        FROM runtime_runs
+        WHERE runtime = :runtime AND error_code = 'subscription_limit'
+        ORDER BY updated_at DESC, quota_reset_at DESC, run_id
+        LIMIT 1
+    """), {"runtime": runtime}).one_or_none()
+    return SubscriptionLimitObservation(row.updated_at, row.quota_reset_at) if row else None
 
 
 def list_runtime_events(

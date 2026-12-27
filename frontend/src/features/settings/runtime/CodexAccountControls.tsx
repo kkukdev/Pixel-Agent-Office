@@ -7,10 +7,11 @@ import { codexAccountLabels, requestCodexAccount, type CodexAccountAction, type 
 interface CodexAccountControlsProps {
     runnerId: string
     saving: boolean
+    onAccountChanged: () => void
 }
 
 /** 등록된 실행기의 공식 로그인, 동의 대기, 취소 및 계정 연결 해제 */
-export function CodexAccountControls({ runnerId, saving }: CodexAccountControlsProps) {
+export function CodexAccountControls({ runnerId, saving, onAccountChanged }: CodexAccountControlsProps) {
     const [account, setAccount] = useState<CodexAccountState | null>(null)
     const [approvalUrl, setApprovalUrl] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -37,6 +38,7 @@ export function CodexAccountControls({ runnerId, saving }: CodexAccountControlsP
                     timer = window.setTimeout(() => { void refresh() }, 2000)
                 } else {
                     setApprovalUrl(null)
+                    if (state && state !== latest.state) onAccountChanged()
                 }
             } catch (failure) {
                 if (controller.signal.aborted) return
@@ -50,7 +52,7 @@ export function CodexAccountControls({ runnerId, saving }: CodexAccountControlsP
             window.clearTimeout(timer)
             controller.abort()
         }
-    }, [runnerId, state, working])
+    }, [runnerId, state, working, onAccountChanged])
 
     /** 사용자 클릭에서 탭을 먼저 열고 검증된 공식 동의 주소로 이동 */
     async function change(action: Exclude<CodexAccountAction, 'status'>) {
@@ -74,6 +76,7 @@ export function CodexAccountControls({ runnerId, saving }: CodexAccountControlsP
             if (controller.signal.aborted) return
             setAccount(result)
             setApprovalUrl(result.auth_url ?? null)
+            if (state !== result.state) onAccountChanged()
             if (popup && !popup.closed && result.auth_url) {
                 popup.location.replace(result.auth_url)
                 opened = true

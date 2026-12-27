@@ -193,11 +193,13 @@ ssh -N -L 127.0.0.1:1455:127.0.0.1:1455 -L 127.0.0.1:1457:127.0.0.1:1457 user@li
 
 `config/runtime-profiles.yaml`에 [예시](../config/runtime-profiles.example.yaml)와 같이 `profiles.codex-read`의 `runtime: codex_cli`와 `runners.codex-local`의 포트 8081을 선언합니다. ChatGPT 로그인 완료 후 **모델 설정 → 런타임 → 런타임 프로필 → codex-read → 모델 설정 편집**에서 모델 ID와 해당 모델의 추론 강도를 선택합니다. `모델 기본값`은 추론 강도를 따로 지정하지 않는 선택입니다. 저장한 값은 같은 프로필의 `codex.model_id`와 선택적 `codex.effort`로 유지됩니다.
 
-모델 목록은 등록된 실행기의 공식 App Server `model/list` 응답을 사용합니다. 저장 시 목록을 다시 확인해 현재 계정에서 더 이상 선택할 수 없는 조합을 거절합니다. 조회와 저장은 모델 응답 생성 없이 진행되며, 저장값은 P4-06 전까지 실행에 전달하지 않습니다. [공식 모델 목록 프로토콜](https://learn.chatgpt.com/docs/app-server#list-models-modellist)
+모델 목록은 등록된 실행기의 공식 App Server `model/list` 응답을 사용합니다. 저장 시 목록을 다시 확인해 현재 계정에서 더 이상 선택할 수 없는 조합을 거절합니다. 조회와 저장은 모델 응답 생성 없이 진행되며, 오피스 Codex 실행이 차단된 동안 저장값은 실행에 전달하지 않습니다. [공식 모델 목록 프로토콜](https://learn.chatgpt.com/docs/app-server#list-models-modellist)
 
 ### 추가 크레딧 차단 전 읽기 계약 검증
 
-로그인 후에도 공통 준비 상태는 `credits_not_blocked`입니다. 서버 기본 모드는 실행 요청에도 같은 코드로 응답합니다. `--fixture-only`로 별도 검증 서버를 시작한 경우에만 `poc:codex-read`와 `poc-fixture`, 샘플 해시, `read-only`가 일치하는 내부 요청으로 파일을 로컬에서 읽습니다. 이 옵션으로도 워커의 준비 게이트는 열리지 않습니다. 설치 없이 계정 RPC, 고정 샘플 읽기, 중복·시간 초과·취소를 검증하려면 `agent-server/`에서 `python -B -m unittest discover -s tests -p test_codex_server.py -v`를 실행합니다.
+로그인한 개인 유료 계정의 기본 포함량은 공식 App Server `account/rateLimits/read`의 Codex 기본 버킷으로 확인합니다. 지원하는 두 시간 창이 현재 유효하면 잔여량 여부를 표시하며, 소진 시 제공된 갱신 시각을 표시합니다. 공식 응답의 한도·크레딧 잔액 정보로 자동 충전 차단을 확인할 수 없어, 로그인 후에도 공통 준비 상태와 기본 모드의 실행 응답은 `credits_not_blocked`입니다. [공식 한도 프로토콜](https://learn.chatgpt.com/docs/app-server#authentication) · [ChatGPT 자동 충전 정책](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business)
+
+`--fixture-only`로 별도 검증 서버를 시작한 경우에만 `poc:codex-read`와 `poc-fixture`, 샘플 해시, `read-only`가 일치하는 내부 요청으로 파일을 로컬에서 읽습니다. 이 옵션으로도 워커의 준비 게이트는 열리지 않습니다. 설치 없이 계정 RPC, 기본 포함량 조회, 고정 샘플 읽기와 취소를 검증하려면 `agent-server/`에서 `python -B -m unittest discover -s tests -p test_codex_server.py -v`를 실행합니다.
 
 ## Antigravity CLI 개인 구독 읽기 PoC
 
@@ -240,7 +242,7 @@ docker compose -f compose.antigravity.yaml run --rm --name pixel-office-antigrav
 
 읽기 PoC를 사용하려면 상태 확인용 실행기를 중지한 뒤 같은 홈의 공식 화면에서 새 계정의 **유료 Google AI Pro·Ultra 개인 플랜**과 **Use AI Credits 꺼짐**을 확인합니다. `--confirm-subscription-only`는 본인 구독 플랜과 비용 차단에 대한 운영자 확인입니다. 확인 없이 시작한 실행기는 모델 목록과 읽기 실행을 차단합니다. 서버가 로그아웃이나 인증 조건 실패를 감지하면 이전 플랜 확인을 폐기하므로, 다시 로그인하더라도 운영자가 확인한 뒤 서버를 재시작해야 합니다.
 
-플랜 확인을 마친 사용자가 아래 명령으로 읽기 서버를 시작합니다. 서버는 버전, 로그인 상태, 명시적 크레딧 설정과 선택 모델의 두 포함량 창을 다시 검사합니다. 인식하지 못한 카탈로그나 사용량 응답은 실행 불가로 처리합니다.
+플랜 확인을 마친 사용자가 아래 명령으로 읽기 서버를 시작합니다. 서버는 버전, 로그인 상태, 명시적 크레딧 설정과 선택 모델의 두 포함량 창을 다시 검사합니다. 인식하지 못한 사용량 응답이나 갱신 시각이 지난 창의 양수 잔량으로는 실행을 허용하지 않습니다.
 
 ```bash
 docker compose -f compose.antigravity.yaml run --rm --name pixel-office-antigravity-read antigravity-read --confirm-subscription-only

@@ -2,7 +2,7 @@ import { useId } from 'react'
 
 import { AlertBanner, Button } from '../../shared/ui'
 import {
-    describeRuntimeError, formatQuotaReset, runtimeLabels, type RuntimeCapability, type RuntimeMode,
+    describeQuotaReset, describeRuntimeProfileStatus, runtimeLabels, type RuntimeCapability, type RuntimeMode,
 } from '../settings/runtime/runtimeApi'
 import type { useTaskRuntimeChoice } from './useTaskRuntimeChoice'
 import './TaskRuntimeSelector.css'
@@ -18,7 +18,7 @@ export function TaskRuntimeSelector({ selection, disabled }: {
     const { value, projects, project, profiles, profile, error, loading, refresh, update } = selection
     if (!selection.canSelect) return null
     const automatic = value.mode === 'automatic'
-    const resetAt = profile && formatQuotaReset(profile.error_code, profile.quota_reset_at)
+    const reset = profile && describeQuotaReset(profile.quota_reset_at)
 
     return (
         <fieldset className="task-runtime-selector" disabled={disabled}>
@@ -88,8 +88,8 @@ export function TaskRuntimeSelector({ selection, disabled }: {
                             {profile && (
                                 <p role="status">
                                     {profile.profile_id} · {profile.ready
-                                        ? capabilityLabels[profile.capability] : describeRuntimeError(profile.runtime, profile.error_code)}
-                                    {resetAt && <><br />한도 갱신 예정 {resetAt}</>}
+                                        ? capabilityLabels[profile.capability] : describeRuntimeProfileStatus(profile)}
+                                    {reset && <><br />{reset}</>}
                                 </p>
                             )}
                         </>

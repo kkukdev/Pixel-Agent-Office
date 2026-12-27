@@ -1,6 +1,6 @@
 import { AlertBanner, Badge, Panel } from '../../shared/ui'
 import {
-    describeRuntimeError, formatQuotaReset, runtimeLabels, type TaskRuntimeStatus,
+    describeQuotaReset, describeRuntimeError, runtimeLabels, type TaskRuntimeStatus,
 } from '../settings/runtime/runtimeApi'
 
 const modeLabels: Record<TaskRuntimeStatus['mode'], string> = {
@@ -21,7 +21,7 @@ const stateLabels: Record<TaskRuntimeStatus['status'], string> = {
 
 /** 작업에 확정된 런타임과 선택 근거, 정규화된 실행 실패 및 한도 갱신 일정 표시 */
 export function TaskRuntimeCard({ runtime }: { runtime: TaskRuntimeStatus }) {
-    const resetAt = formatQuotaReset(runtime.error_code, runtime.quota_reset_at)
+    const reset = runtime.error_code === 'subscription_limit' ? describeQuotaReset(runtime.quota_reset_at) : null
     return (
         <Panel
             title="실행 런타임"
@@ -34,7 +34,7 @@ export function TaskRuntimeCard({ runtime }: { runtime: TaskRuntimeStatus }) {
             {runtime.error_code && (
                 <AlertBanner tone="warning" compact>
                     {describeRuntimeError(runtime.runtime, runtime.error_code)}
-                    {resetAt && <><br />한도 갱신 예정 {resetAt}</>}
+                    {reset && <><br />{reset}</>}
                 </AlertBanner>
             )}
         </Panel>

@@ -7,7 +7,7 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from time import monotonic
+from time import monotonic, time
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
@@ -178,6 +178,41 @@ def _parse_model(entry: object) -> tuple[str, list[str]] | None:
     return model_id, list(efforts)
 
 
+def _included_quota(response: dict, now: int) -> tuple[bool | None, int | None]:
+    """공식 Codex 기본 버킷만 읽고 크레딧과 다른 모델 버킷은 포함량에서 제외"""
+    buckets = response.get("rateLimitsByLimitId")
+    if buckets is not None:
+        if not isinstance(buckets, dict):
+            return None, None
+        bucket = buckets.get("codex")
+    else:
+        bucket = response.get("rateLimits")
+    if not isinstance(bucket, dict) or bucket.get("limitId") != "codex":
+        return None, None
+    reason = bucket.get("rateLimitReachedType")
+    if reason not in (None, "rate_limit_reached"):
+        return None, None
+
+    windows = []
+    for key in ("primary", "secondary"):
+        window = bucket.get(key)
+        if not isinstance(window, dict):
+            continue
+        used = window.get("usedPercent")
+        reset = window.get("resetsAt")
+        if type(used) not in (int, float) or not 0 <= used <= 100:
+            continue
+        reset_at = reset if type(reset) is int and now < reset <= 253402300799 else None
+        windows.append((used, reset_at))
+    exhausted = [reset for used, reset in windows if used == 100]
+    if exhausted or reason == "rate_limit_reached":
+        reset_at = max(exhausted) if exhausted and all(reset is not None for reset in exhausted) else None
+        return False, reset_at
+    if len(windows) == 2 and all(reset is not None for _, reset in windows):
+        return True, None
+    return None, None
+
+
 class CodexAccount:
     """단일 관리자 설치의 공식 브라우저 로그인 하나와 종료 상태 관리"""
 
@@ -258,6 +293,34 @@ class CodexAccount:
             state = self._recover(error)
             code = "configuration" if state in ("unsupported_version", "unavailable") else "upstream"
             return {"models": [], "error_code": code}
+
+    def readiness(self) -> dict[str, object]:
+        """개인 구독의 공식 기본 포함량만 조회하고 비용 차단 미확인 상태 유지"""
+        state: dict[str, object] = {"ready": False}
+        deadline = monotonic() + RPC_SECONDS
+        try:
+            account_state = self._request("status", None, deadline)["state"]
+        except (AppServerError, OSError, ValueError, codex.CodexRunError) as error:
+            self._recover(error)
+            return {**state, "account_state": "unknown", "error_code": "configuration"}
+        if account_state not in ("authenticated", "plan_unconfirmed"):
+            visible = account_state if account_state in ("login_required", "pending", "expired") else "unknown"
+            return {**state, "account_state": visible, "error_code": "authentication"}
+        state.update(account_state="authenticated", auth_mode="chatgpt", paid_subscription=account_state == "authenticated")
+        if account_state != "authenticated":
+            return {**state, "error_code": "authentication"}
+
+        # 공식 한도 응답은 자동 충전 차단을 증명하지 않으므로 모델 실행과 독립 표시
+        state["error_code"] = "credits_not_blocked"
+        try:
+            response = self._session(deadline).call("account/rateLimits/read", {}, deadline)
+            checked_at = int(time())
+            available, reset_at = _included_quota(response, checked_at)
+            if available is not None:
+                state.update(included_quota_available=available, checked_at=checked_at, quota_reset_at=reset_at)
+        except (AppServerError, OSError, ValueError, codex.CodexRunError) as error:
+            self._recover(error)
+        return state
 
     def _recover(self, error: Exception) -> str:
         """RPC 실패 뒤 자식 연결을 정리하고 원문 없는 상태 반환"""

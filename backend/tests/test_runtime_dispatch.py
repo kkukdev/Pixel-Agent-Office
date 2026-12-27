@@ -108,7 +108,7 @@ class RuntimeDispatchTests(unittest.TestCase):
         with self.engine.connect() as connection:
             return connection.execute(text("""
                 SELECT tasks.status, tasks.error_code, tasks.result_markdown, run.profile_id,
-                    run.status AS runtime_status, run.attempt_number
+                    run.status AS runtime_status, run.attempt_number, run.quota_reset_at
                 FROM tasks LEFT JOIN runtime_runs AS run USING(task_id) WHERE tasks.task_id = :task_id
             """), {"task_id": str(task_id)}).mappings().one()
 
@@ -137,6 +137,8 @@ class RuntimeDispatchTests(unittest.TestCase):
         for update, code in (
             ({"credits_blocked": False}, "credits_not_blocked"),
             ({"auth_mode": "api_key"}, "authentication"),
+            ({"account_state": "expired"}, "authentication"),
+            ({"account_state": "pending"}, "authentication"),
             ({"paid_subscription": False}, "authentication"),
             ({"included_quota_available": None}, "configuration"),
             ({"included_quota_available": False}, "subscription_limit"),
@@ -177,8 +179,9 @@ class RuntimeDispatchTests(unittest.TestCase):
 
     def test_exhaustion_stops_attempt_and_rejects_stale_positive_readiness(self) -> None:
         """한도 소진 시 종료 요청 후 이전 포함량 확인으로 새 작업 실행 금지"""
+        reset_at = int(time()) + 600
         self.runner.execute.side_effect = lambda request: RuntimeResult(
-            attempt=request.attempt, status="cancelled", error_code="subscription_limit",
+            attempt=request.attempt, status="cancelled", error_code="subscription_limit", quota_reset_at=reset_at,
         )
         task_id = self._queue()
         self.assertEqual(self._execute(task_id), (str(task_id), "failed"))
@@ -191,6 +194,7 @@ class RuntimeDispatchTests(unittest.TestCase):
         with patch.object(subscription_client, "time", return_value=self.runner.readiness.return_value.checked_at):
             self.assertEqual(self._execute(next_task), (str(next_task), "failed"))
         self.assertEqual(self._state(next_task)["error_code"], "subscription_limit")
+        self.assertEqual(self._state(next_task)["quota_reset_at"], reset_at)
         self.runner.execute.assert_called_once()
         self.api_key.assert_not_called()
 

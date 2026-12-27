@@ -1,6 +1,7 @@
 """런타임 프로필·권한 및 실행 시도와 이벤트의 내부 계약"""
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -231,11 +232,20 @@ class SubscriptionReadiness(RuntimeReadiness):
     """신뢰된 CLI 실행기가 확인한 개인 구독과 포함량 상태"""
 
     auth_mode: Literal["chatgpt", "google", "api_key", "unknown"] = "unknown"
+    account_state: Literal["authenticated", "login_required", "pending", "expired", "unknown"] | None = None
     paid_subscription: bool = False
     credits_blocked: bool = False
     included_quota_available: bool | None = None
     checked_at: Annotated[int, Field(gt=0)] | None = None
     quota_reset_at: QuotaResetAt | None = None
+
+
+@dataclass(frozen=True)
+class SubscriptionLimitObservation:
+    """최근 실행의 구독 한도 소진 기록과 공급자가 알려 준 갱신 시각"""
+
+    observed_at: int
+    reset_at: int | None
 
 
 class AgentRuntime(Protocol):

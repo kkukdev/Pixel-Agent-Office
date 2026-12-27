@@ -1,6 +1,6 @@
 """오피스 사용자의 런타임 상태·선택지 조회와 구독 CLI 프로필 갱신"""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
@@ -23,11 +23,21 @@ from app.modules.runtimes.runtime_profiles import (
     SubscriptionProfileNotFound, active_runner_id, load_runtime_profiles, require_subscription_profile, save_subscription_options,
 )
 from app.modules.runtimes.runtime_repository import last_subscription_limit
-from app.modules.runtimes.subscription_client import check_subscription_account, configured_subscription_runner
+from app.modules.runtimes.subscription_client import configured_subscription_runner, probe_subscription_account
 
 
 runtime_router = APIRouter(prefix="/api/runtime")
 runtime_router.include_router(runner_settings_router)
+
+
+class ProfileSubscriptionStatus(BaseModel):
+    """계정·플랜·비용·포함량을 독립적으로 표시하기 위한 공개 확인 결과"""
+
+    connection: Literal["unregistered", "connected", "connection_error"]
+    account: Literal["authenticated", "login_required", "pending", "expired", "unknown"] = "unknown"
+    paid_plan_verified: bool = False
+    credits_blocked: bool = False
+    quota: Literal["available", "exhausted", "unknown"] = "unknown"
 
 
 class RuntimeProfileStatus(BaseModel):
@@ -41,6 +51,7 @@ class RuntimeProfileStatus(BaseModel):
     quota_reset_at: int | None = None
     antigravity: AntigravityOptions | None = None
     codex: CodexOptions | None = Field(default=None, exclude_if=lambda value: value is None)
+    subscription: ProfileSubscriptionStatus | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AntigravityProfileUpdate(RuntimeContract):
@@ -72,46 +83,76 @@ class RuntimeCatalog(BaseModel):
     projects: list[RuntimeProjectOptions] = Field(default_factory=list)
 
 
-def _readiness(
-    profile: RuntimeProfile, role_id: str | None, settings: RuntimeProfileSettings | None,
-) -> tuple[bool | None, RuntimeErrorCode | None, int | None]:
-    """역할 API 키 또는 신뢰된 CLI 실행기의 유료 구독 정책 상태 확인"""
+def _api_readiness(role_id: str | None) -> tuple[bool | None, RuntimeErrorCode | None]:
+    """역할을 지정한 API 프로필에서만 기존 공급자 키 확인"""
+    if role_id is None:
+        return None, None
     try:
-        if profile.runtime == "api":
-            if role_id is None:
-                return None, None, None
-            models = resolve_role_models(role_id)
-            if provider_has_key(models.primary.provider):
-                return True, None, None
-            return False, "authentication", None
+        models = resolve_role_models(role_id)
+        if provider_has_key(models.primary.provider):
+            return True, None
+    except (ValueError, LLMProviderError):
+        return False, "configuration"
+    return False, "authentication"
 
-        if profile.runtime not in ("codex_cli", "antigravity_cli"):
-            return False, "configuration", None
+
+def _subscription_status(
+    profile: RuntimeProfile, settings: RuntimeProfileSettings | None,
+) -> tuple[ProfileSubscriptionStatus, RuntimeErrorCode | None, int | None]:
+    """실행 전과 같은 검증 결과를 화면의 독립적인 조건과 차단 사유로 변환"""
+    try:
         runner = configured_subscription_runner(profile.runtime, settings=settings)
         if runner is None:
-            return False, "configuration", None
-        readiness = check_subscription_account(runner, profile)
-        with app_database.engine.connect() as connection:
-            blocked_at = last_subscription_limit(connection, profile.runtime)
-        if blocked_at is not None and (readiness.checked_at or 0) <= blocked_at:
-            return False, "subscription_limit", readiness.quota_reset_at
+            return ProfileSubscriptionStatus(connection="unregistered"), "configuration", None
+        probe = probe_subscription_account(runner, profile)
     except RunnerRequestError as error:
-        return False, error.code, error.quota_reset_at
-    except (ValueError, LLMProviderError):
-        return False, "configuration", None
-    return True, None, None
+        return ProfileSubscriptionStatus(connection="connection_error"), error.code, error.quota_reset_at
+    except ValueError:
+        return ProfileSubscriptionStatus(connection="connection_error"), "configuration", None
+
+    readiness = probe.readiness
+    paid_plan = probe.expected_login and readiness.paid_subscription
+    last_limit = None
+    if paid_plan and readiness.included_quota_available is True:
+        with app_database.engine.connect() as connection:
+            last_limit = last_subscription_limit(connection, profile.runtime)
+    error = probe.blocking_error(last_limit)
+    account = readiness.account_state or ("authenticated" if probe.expected_login else "unknown")
+    quota = "unknown"
+    reset_at = None
+    if paid_plan and (readiness.included_quota_available is False or readiness.error_code == "subscription_limit"):
+        quota = "exhausted"
+        reset_at = readiness.quota_reset_at
+    elif last_limit is not None and probe.has_unresolved_limit(last_limit):
+        quota = "exhausted"
+        reset_at = last_limit.reset_at
+    elif paid_plan and readiness.included_quota_available is True and probe.quota_is_fresh:
+        quota = "available"
+    return ProfileSubscriptionStatus(
+        connection="connected", account=account, quota=quota,
+        paid_plan_verified=paid_plan,
+        credits_blocked=probe.expected_login and readiness.credits_blocked,
+    ), error.code if error else None, reset_at
 
 
 def _profile_status(
     profile: RuntimeProfile, role_id: str | None = None, *, settings: RuntimeProfileSettings | None = None,
 ) -> RuntimeProfileStatus:
     """준비 상태와 현재 저장된 옵션을 공개 설정 형식으로 변환"""
-    ready, error_code, quota_reset_at = _readiness(profile, role_id, settings)
+    subscription = None
+    quota_reset_at = None
+    if profile.runtime == "api":
+        ready, error_code = _api_readiness(role_id)
+    elif profile.runtime in ("codex_cli", "antigravity_cli"):
+        subscription, error_code, quota_reset_at = _subscription_status(profile, settings)
+        ready = error_code is None
+    else:
+        ready, error_code = False, "configuration"
     definition = settings.profiles.get(profile.profile_id) if settings and profile.runtime == "codex_cli" else None
     return RuntimeProfileStatus(
         profile_id=profile.profile_id, runtime=profile.runtime, capability=profile.capability,
         ready=ready, error_code=error_code, quota_reset_at=quota_reset_at, antigravity=profile.antigravity,
-        codex=definition.codex if definition else None,
+        codex=definition.codex if definition else None, subscription=subscription,
     )
 
 
@@ -230,6 +271,7 @@ def update_antigravity_profile(
 
 @runtime_router.get("/profiles", summary="런타임 프로필과 준비 상태 조회")
 def read_runtime_catalog(
+    response: Response,
     session: Annotated[GitHubSession, Depends(require_github_session)],
     role_id: Annotated[str | None, Query(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=64)] = None,
 ) -> RuntimeCatalog:
@@ -267,6 +309,7 @@ def read_runtime_catalog(
     elif role_id is not None:
         profiles = {DEFAULT_API_PROFILE: profiles[DEFAULT_API_PROFILE]}
 
+    response.headers["Cache-Control"] = "no-store"
     return RuntimeCatalog(
         profiles=[_profile_status(profile, role_id, settings=settings) for profile in profiles.values()], projects=projects,
     )

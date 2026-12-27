@@ -110,9 +110,11 @@ P4-03의 실행기 설정은 `GET /api/runtime/runners`에서 공급자별 허�
 
 P4-04의 `POST /api/runtime/runners/codex/account`는 관리 세션과 `X-Office-Action: runtime-codex-account` 헤더, 요청의 실행기 ID가 현재 Codex 등록과 일치하는지 확인한다. 계정 상태·시작·취소·로그아웃을 인증된 루프백 실행기에 전달하고, 브라우저에 노출되는 공식 승인 URL은 로그인 시작 응답에만 포함한다. 고정 버전 App Server가 브라우저 동의와 전용 홈의 자격 증명을 관리한다. 공통 준비 상태는 P4-06 추가 크레딧 차단 확인 전까지 `credits_not_blocked`이며, 무과금 샘플 모드는 고정 입력의 로컬 읽기 및 취소만 검증한다. [Codex 계정 연결 및 검증](../../agent-server/README.md#codex-공식-chatgpt-계정-연결)
 
-`GET /api/runtime/codex/models`는 등록된 실행기가 ChatGPT 로그인 상태에서 공식 `model/list`로 조회한 모델 ID와 모델별 지원 강도를 제공한다. `PUT /api/runtime/profiles/{profile_id}/codex`는 관리 세션·변경 헤더와 현재 계정 목록을 다시 확인하고 실행기 또는 편집 대상이 바뀌었으면 저장을 거절한다. 저장된 `codex.model_id`와 선택적 `codex.effort`는 프로필 설정과 표시에서 사용하며 P4-06 전에는 워커 실행 입력에 전달하지 않는다. [Codex 모델 설정](../../agent-server/README.md#codex-모델-및-추론-강도-설정)
+`GET /api/runtime/codex/models`는 등록된 실행기가 ChatGPT 로그인 상태에서 공식 `model/list`로 조회한 모델 ID와 모델별 지원 강도를 제공한다. `PUT /api/runtime/profiles/{profile_id}/codex`는 관리 세션·변경 헤더와 현재 계정 목록을 다시 확인하고 실행기 또는 편집 대상이 바뀌었으면 저장을 거절한다. 저장된 `codex.model_id`와 선택적 `codex.effort`는 프로필 설정과 표시에서 사용하며, Codex 실행이 차단된 동안 워커 실행 입력에 전달하지 않는다. [Codex 모델 설정](../../agent-server/README.md#codex-모델-및-추론-강도-설정)
 
 P4-05의 `GET /api/runtime/runners/antigravity/account`는 관리 세션과 현재 등록 ID를 확인하고 기존 루프백 상태 계약으로 공식 CLI의 로그인 여부를 조회한다. 사용자는 전용 홈의 `agy login --no-browser` 또는 `agy logout`을 터미널에서 실행한다. 로그인 성공은 유료 플랜의 증명이 아니며, 기존 운영자 확인·크레딧·포함량 검사를 적용한다. 실행기가 인증 실패를 관측하면 이전 플랜 확인을 폐기한다. [Antigravity 계정 연결 및 변경](../../agent-server/README.md#오피스의-google-로그인-확인과-계정-변경)
+
+P4-06의 프로필 조회는 `subscription`에서 실행기 연결·계정·개인 유료 플랜·추가 크레딧 차단·기본 포함량을 구분한다. 화면과 워커는 같은 준비 판정으로 최신 포함량과 비용 차단을 검증한다. 최근 실행의 소진 시각 이전 확인값은 갱신 시각이 지나도 실행 승인에 사용할 수 없다. Codex App Server는 공식 기본 한도를 조회하지만 자동 충전 차단을 확인할 수 없어 실제 실행을 계속 차단한다. [Codex 포함량 및 비용 차단](../../agent-server/README.md#추가-크레딧-차단-전-읽기-계약-검증)
 
 ## 7. GPT ↔ Gemini 협업
 

@@ -84,6 +84,15 @@ class CodexRunner(ThreadingHTTPServer):
         finally:
             self.account_lock.release()
 
+    def readiness(self) -> dict[str, object]:
+        """계정 변경과 직렬화하여 검증된 세션에서만 공식 한도 조회"""
+        if self.stopping.is_set() or not self.account_lock.acquire(timeout=0.25):
+            return {"ready": False, "error_code": "configuration"}
+        try:
+            return self.account.readiness()
+        finally:
+            self.account_lock.release()
+
     def execute(self, request: object) -> dict[str, object]:
         """모의 검증을 명시한 서버에서만 확정된 샘플을 읽고 동일 시도에 결과 반환"""
         if (
@@ -165,7 +174,7 @@ class CodexRequestHandler(RunnerRequestHandler):
                 result = {"runtime": RUNTIME, "account_status": account_status}
             elif path == "readiness":
                 validate_profile(request)
-                result = {"ready": False, "error_code": "credits_not_blocked"}
+                result = self.server.readiness()
             elif path == "cancel":
                 result = {"stopped": self.server.cancel(parse_attempt(request))}
             else:

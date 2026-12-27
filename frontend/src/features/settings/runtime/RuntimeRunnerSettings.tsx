@@ -63,7 +63,7 @@ function RunnerBindingForm({ settings, saving, onSave, onAccountGuideOpened, onA
             </div>
             {hasCurrentChoice && settings.runner_id && (
                 settings.runtime === 'codex_cli'
-                    ? <CodexAccountControls key={settings.runner_id} runnerId={settings.runner_id} saving={saving} />
+                    ? <CodexAccountControls key={settings.runner_id} runnerId={settings.runner_id} saving={saving} onAccountChanged={onAccountChecked} />
                     : <AntigravityAccountControls key={settings.runner_id} runnerId={settings.runner_id} initialStatus={settings.status}
                         saving={saving} onAccountGuideOpened={onAccountGuideOpened} onAccountChecked={onAccountChecked} />
             )}

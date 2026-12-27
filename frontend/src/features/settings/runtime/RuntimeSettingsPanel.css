@@ -33,6 +33,24 @@
     width: 100%;
 }
 
+.runtime-subscription-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    margin: var(--space-1) 0;
+}
+
+.runtime-subscription-checks div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+}
+
+.runtime-subscription-checks dd {
+    margin: 0;
+    font-weight: 600;
+}
+
 .runtime-profile-actions {
     display: flex;
     flex-wrap: wrap;

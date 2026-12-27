@@ -197,17 +197,27 @@ def _quota(payload: bytes) -> tuple[bool, int | None]:
             raise ValueError
     except (KeyError, TypeError, ValueError, RecursionError):
         raise AgyError("configuration") from None
+    now = time()
     exhausted = [row for row in windows.values() if row["remaining_fraction"] == 0]
-    if not exhausted:
-        return True, None
+    if exhausted:
+        resets = [_future_reset(row, now) for row in exhausted]
+        return False, max(resets) if all(reset is not None for reset in resets) else None
+    # 지난 창의 양수 잔여량은 현재 포함량을 증명하지 않음
+    if any(_future_reset(row, now) is None for row in windows.values()):
+        raise AgyError("configuration")
+    return True, None
+
+
+def _future_reset(bucket: dict, now: float) -> int | None:
+    """CLI의 시간대 포함 갱신 시각을 유효한 미래 Unix 초로 변환"""
     try:
-        resets = [datetime.fromisoformat(row["reset_time"]) for row in exhausted]
-        if any(reset.utcoffset() is None for reset in resets):
-            return False, None
-        reset_at = int(max(resets).timestamp())
-        return False, reset_at if time() < reset_at <= 253402300799 else None
+        reset = datetime.fromisoformat(bucket["reset_time"])
+        if reset.utcoffset() is not None:
+            reset_at = int(reset.timestamp())
+            return reset_at if now < reset_at <= 253402300799 else None
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
-        return False, None
+        pass
+    return None
 
 
 def login_status(deadline: float, cancelled: Event) -> int:
@@ -262,8 +272,16 @@ def readiness(options: ModelOptions, *, confirmed: bool, deadline: float, cancel
     """계정 소유자의 플랜 확인에 더해 CLI 로그인·모델·비용·포함량을 새로 점검"""
     state: dict[str, object] = {"ready": False}
     try:
-        _check_account(confirmed=confirmed, deadline=deadline, cancelled=cancelled)
-        state.update(auth_mode="google", paid_subscription=True, credits_blocked=True)
+        login = login_status(deadline, cancelled)
+        if login != 0:
+            state["account_state"] = "login_required" if login == 1 else "unknown"
+            raise AgyError("authentication" if login == 1 else "configuration")
+        state.update(account_state="authenticated", auth_mode="google")
+        if not confirmed:
+            raise AgyError("authentication")
+        state["paid_subscription"] = True
+        _check_local_settings()
+        state["credits_blocked"] = True
         efforts = _listed_models(deadline, cancelled).get(options.model_id)
         if efforts is None or (options.effort is not None and options.effort not in efforts):
             raise AgyError("configuration")
@@ -277,6 +295,8 @@ def readiness(options: ModelOptions, *, confirmed: bool, deadline: float, cancel
     except AgyError as error:
         if error.code == "cleanup_failed":
             raise
+        if error.code == "authentication":
+            state["paid_subscription"] = False
         state["error_code"] = "connection" if error.code == "cancelled" else error.code
     except (OSError, ValueError, subprocess.SubprocessError, RecursionError):
         state["error_code"] = "configuration"

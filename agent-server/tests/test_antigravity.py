@@ -154,10 +154,12 @@ class AntigravityHttpTests(unittest.TestCase):
         self.server.confirmed = False
         self.assertEqual(self.post(STATUS_PATH, {})[1]["account_status"], "authenticated")
         self.cli.reset_mock()
-        self.assertEqual(self.post(READINESS_PATH, PROFILE)[1], {"ready": False, "error_code": "authentication"})
+        unconfirmed = self.post(READINESS_PATH, PROFILE)[1]
+        self.assertEqual(unconfirmed["account_state"], "authenticated")
+        self.assertEqual((unconfirmed["ready"], unconfirmed["error_code"]), (False, "authentication"))
         self.assertEqual(self.post(MODELS_PATH, {})[1], {"models": [], "error_code": "authentication"})
         self.assertEqual(self.post(EXECUTE_PATH, self.request)[1]["error_code"], "authentication")
-        self.cli.assert_not_called()
+        self.assertTrue(all(call.args[0][-1] in ("--version", "--status") for call in self.cli.call_args_list))
 
         def logged_out(args: tuple[str, ...], deadline: float, cancelled: Event) -> tuple[int, bytes, bytes]:
             """플랜 확인이 있었던 사용자가 공식 CLI에서 로그아웃한 상태 모사"""
@@ -184,8 +186,26 @@ class AntigravityHttpTests(unittest.TestCase):
                 self.assertEqual(self.post(STATUS_PATH, {})[1]["account_status"], "authenticated")
                 self.cli.reset_mock()
                 self.assertEqual(self.post(MODELS_PATH, {})[1], {"models": [], "error_code": "authentication"})
-                self.assertEqual(self.post(READINESS_PATH, PROFILE)[1], {"ready": False, "error_code": "authentication"})
                 self.cli.assert_not_called()
+                self.assertEqual(self.post(READINESS_PATH, PROFILE)[1]["error_code"], "authentication")
+                self.assertEqual([call.args[0][-1] for call in self.cli.call_args_list], ["--version", "--status"])
+
+    def test_stale_positive_quota_never_reaches_model_execution(self) -> None:
+        """두 창 중 하나라도 갱신 시각이 지났으면 양수 잔량으로 실행 금지"""
+        def stale(args: tuple[str, ...], deadline: float, cancelled: Event) -> tuple[int, bytes, bytes]:
+            """확인 시각 이전에 종료된 주간 창의 양수 잔량 구성"""
+            if args[-2:] == ("usage", "--json"):
+                return 0, usage().replace(b"2031-01-05", b"2020-01-05"), b""
+            return self._invoke(args, deadline, cancelled)
+
+        self.cli.side_effect = stale
+        state = self.post(READINESS_PATH, PROFILE)[1]
+        self.assertEqual((state["account_state"], state["paid_subscription"], state["credits_blocked"]),
+                         ("authenticated", True, True))
+        self.assertFalse(state["ready"])
+        self.assertNotIn("included_quota_available", state)
+        self.assertEqual(self.post(EXECUTE_PATH, self.request)[1]["error_code"], "configuration")
+        self.assertFalse(any("-p" in call.args[0] for call in self.cli.call_args_list))
 
     def test_profile_and_fixture_constraints(self) -> None:
         """토큰, 작업 공간 해시, 임의 지시와 지원되지 않는 강도 거절"""

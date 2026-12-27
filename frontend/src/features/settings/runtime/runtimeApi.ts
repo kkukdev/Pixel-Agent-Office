@@ -31,6 +31,15 @@ export interface RuntimeProfileStatus {
     quota_reset_at: number | null
     antigravity?: SubscriptionOptions | null
     codex?: SubscriptionOptions | null
+    subscription?: ProfileSubscriptionStatus | null
+}
+
+interface ProfileSubscriptionStatus {
+    connection: 'unregistered' | 'connected' | 'connection_error'
+    account: 'authenticated' | 'login_required' | 'pending' | 'expired' | 'unknown'
+    paid_plan_verified: boolean
+    credits_blocked: boolean
+    quota: 'available' | 'exhausted' | 'unknown'
 }
 
 export interface RuntimeProjectOptions {
@@ -131,10 +140,25 @@ export function describeRuntimeError(runtime: RuntimeKind, code: string | null) 
     return runtimeErrors.get(code ?? '') ?? '실행 상태를 확인해 주세요.'
 }
 
-/** 공급자가 알려준 한도 갱신 시각을 브라우저 현지 시각으로 표시 */
-export function formatQuotaReset(errorCode: string | null, resetAt: number | null) {
-    if (errorCode !== 'subscription_limit' || resetAt === null) return null
-    return new Date(resetAt * 1000).toLocaleString()
+/** 계정 연결과 실행 승인 상태를 분리하여 선택 및 설정 화면에 동일하게 표시 */
+export function describeRuntimeProfileStatus(profile: RuntimeProfileStatus): string {
+    const subscription = profile.subscription
+    if (subscription?.connection === 'unregistered') return '실행기 미등록'
+    if (subscription?.connection === 'connection_error') return '실행기 연결 확인 필요'
+    if (subscription?.account === 'pending') return '계정 인증 중'
+    if (subscription?.account === 'expired') return '계정 인증 만료'
+    if (subscription?.account === 'login_required') return '계정 로그인 필요'
+    if (profile.ready === true) return '실행 준비 완료'
+    if (profile.ready === null) return '공급자 & API 키 탭에서 확인'
+    if (subscription?.account === 'authenticated' && profile.error_code === 'authentication') return '개인 유료 플랜 확인 필요'
+    if (subscription?.account === 'authenticated' && profile.error_code === 'configuration') return '로그인 완료 · 실행 조건 미확인'
+    return describeRuntimeError(profile.runtime, profile.error_code)
+}
+
+/** 갱신 시각과 실제 기본 포함량 재확인을 구분하여 표시 */
+export function describeQuotaReset(resetAt: number | null) {
+    if (resetAt === null) return null
+    return '공급자 한도 갱신 시각 ' + new Date(resetAt * 1000).toLocaleString()
 }
 
 /** 공개 상태에 들어가는 프로필·종류·오류·선택적 일정 검증 */
@@ -158,10 +182,21 @@ export function isTaskRuntimeStatus(value: unknown): value is TaskRuntimeStatus 
 /** 카탈로그에 표시할 프로필 상태 검증 */
 function isRuntimeProfileStatus(value: unknown): value is RuntimeProfileStatus {
     if (!isRuntimeStatus(value)) return false
-    const { ready, capability, antigravity, codex, runtime } = value as RuntimeProfileStatus
+    const { ready, capability, antigravity, codex, runtime, subscription } = value as RuntimeProfileStatus
     return (ready === null || typeof ready === 'boolean') && (capability === 'text' || capability === 'workspace_read')
         && (antigravity == null || (runtime === 'antigravity_cli' && isSubscriptionOptions('antigravity', antigravity)))
         && (codex == null || (runtime === 'codex_cli' && isSubscriptionOptions('codex', codex)))
+        && (subscription == null || ((runtime === 'codex_cli' || runtime === 'antigravity_cli') && isProfileSubscriptionStatus(subscription)))
+}
+
+/** API에서 허용한 연결·계정·포함량 상태와 확인 플래그 형식 검증 */
+function isProfileSubscriptionStatus(value: unknown): value is ProfileSubscriptionStatus {
+    if (!value || typeof value !== 'object') return false
+    const status = value as ProfileSubscriptionStatus
+    return ['unregistered', 'connected', 'connection_error'].includes(status.connection)
+        && ['authenticated', 'login_required', 'pending', 'expired', 'unknown'].includes(status.account)
+        && ['available', 'exhausted', 'unknown'].includes(status.quota)
+        && typeof status.paid_plan_verified === 'boolean' && typeof status.credits_blocked === 'boolean'
 }
 
 /** 서버에서 허용한 프로젝트와 기능별 선택지 검증 */

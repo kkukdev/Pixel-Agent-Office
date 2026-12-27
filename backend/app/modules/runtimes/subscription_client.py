@@ -1,5 +1,6 @@
 """내부 CLI 실행기의 모델 조회·구독 확인·단건 제어용 루프백 클라이언트"""
 
+from dataclasses import dataclass
 from os import getenv
 from time import time
 from typing import Literal, Protocol
@@ -8,7 +9,7 @@ from pydantic import ValidationError
 
 from app.modules.runtimes.contracts import (
     AntigravityModelCatalog, CodexModelCatalog, RuntimeAttempt, RuntimeContract, RuntimeErrorCode, RuntimeProfile, RuntimeRequest, RuntimeResult,
-    SubscriptionKind, SubscriptionReadiness,
+    SubscriptionKind, SubscriptionLimitObservation, SubscriptionReadiness,
 )
 from app.modules.runtimes.runner_transport import LoopbackRunner, RunnerRequestError
 from app.modules.runtimes.runtime_profiles import (
@@ -157,21 +158,45 @@ def configured_subscription_runner(
     return runner
 
 
-def check_subscription_account(runner: SubscriptionRunner, profile: RuntimeProfile) -> SubscriptionReadiness:
-    """준비 상태 조회 결과가 승인된 유료 로그인, 비용 차단, 신선한 구독량인지 확인"""
+@dataclass(frozen=True)
+class SubscriptionProbe:
+    """UI와 워커가 공용으로 사용하는 계정·비용·포함량 확인 결과"""
+
+    readiness: SubscriptionReadiness
+    expected_login: bool
+    quota_is_fresh: bool
+
+    def has_unresolved_limit(self, last_limit: SubscriptionLimitObservation | None) -> bool:
+        """최근 소진과 같거나 이전에 확인한 양수 응답으로 한도 해제 방지"""
+        return (
+            last_limit is not None and self.readiness.included_quota_available is True
+            and (self.readiness.checked_at or 0) <= last_limit.observed_at
+        )
+
+    def blocking_error(self, last_limit: SubscriptionLimitObservation | None) -> RunnerRequestError | None:
+        """신선한 기본 포함량과 모든 구독 실행 조건이 확인된 경우만 실행 허용"""
+        readiness = self.readiness
+        if readiness.error_code in ("configuration", "credits_not_blocked", "connection", "timeout", "invalid_response"):
+            return RunnerRequestError(readiness.error_code)
+        if not self.expected_login or not readiness.paid_subscription:
+            return RunnerRequestError("authentication")
+        if not readiness.credits_blocked:
+            return RunnerRequestError("credits_not_blocked")
+        if readiness.included_quota_available is False or readiness.error_code == "subscription_limit":
+            return RunnerRequestError("subscription_limit", quota_reset_at=readiness.quota_reset_at)
+        if not readiness.ready or readiness.error_code is not None:
+            return RunnerRequestError(readiness.error_code or "configuration")
+        if self.has_unresolved_limit(last_limit) and last_limit is not None:
+            return RunnerRequestError("subscription_limit", quota_reset_at=last_limit.reset_at)
+        if readiness.included_quota_available is not True or not self.quota_is_fresh:
+            return RunnerRequestError("configuration")
+        return None
+
+
+def probe_subscription_account(runner: SubscriptionRunner, profile: RuntimeProfile) -> SubscriptionProbe:
+    """실행기 조회 시각·인증 방식·공급자별 준비 증거를 함께 보관"""
     started_at = int(time())
     readiness = runner.readiness(profile)
-    if readiness.error_code in ("configuration", "credits_not_blocked", "connection", "timeout", "invalid_response"):
-        raise RunnerRequestError(readiness.error_code)
     required_auth = "chatgpt" if profile.runtime == "codex_cli" else "google"
-    if readiness.auth_mode != required_auth or not readiness.paid_subscription:
-        raise RunnerRequestError("authentication")
-    if not readiness.credits_blocked:
-        raise RunnerRequestError("credits_not_blocked")
-    if readiness.included_quota_available is False or readiness.error_code == "subscription_limit":
-        raise RunnerRequestError("subscription_limit", quota_reset_at=readiness.quota_reset_at)
-    if not readiness.ready or readiness.error_code is not None:
-        raise RunnerRequestError(readiness.error_code or "configuration")
-    if readiness.included_quota_available is not True or not started_at <= (readiness.checked_at or 0) <= int(time()):
-        raise RunnerRequestError("configuration")
-    return readiness
+    expected_login = readiness.auth_mode == required_auth and readiness.account_state in (None, "authenticated")
+    return SubscriptionProbe(readiness, expected_login, started_at <= (readiness.checked_at or 0) <= int(time()))

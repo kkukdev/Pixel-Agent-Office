@@ -31,7 +31,7 @@ from app.modules.runtimes.runtime_profiles import (
 )
 from app.modules.runtimes.runtime_repository import append_runtime_event, last_subscription_limit, reserve_runtime_attempt
 from app.modules.runtimes.subscription_client import (
-    SUBSCRIPTION_TIMEOUT_SECONDS, SubscriptionRunner, check_subscription_account, configured_subscription_runner,
+    SUBSCRIPTION_TIMEOUT_SECONDS, SubscriptionRunner, configured_subscription_runner, probe_subscription_account,
 )
 from app.modules.scheduling.scheduler_settings import SchedulerSettings, load_scheduler_settings
 from app.modules.tasks.command_outcome import CommandExecutionStatus, persist_command_outcome, persist_runtime_terminal
@@ -86,11 +86,12 @@ def _start_attempt(task: ClaimedCommandTask, run: RuntimeRun) -> RuntimeRun:
 
 def _check_subscription(runner: SubscriptionRunner, profile: RuntimeProfile) -> None:
     """공식 계정·유료 구독·초과 과금 차단과 신선한 포함량 확인을 모두 요구"""
-    readiness = check_subscription_account(runner, profile)
+    probe = probe_subscription_account(runner, profile)
     with engine.connect() as connection:
-        blocked_at = last_subscription_limit(connection, profile.runtime)
-    if blocked_at is not None and (readiness.checked_at or 0) <= blocked_at:
-        raise RunnerRequestError("subscription_limit", quota_reset_at=readiness.quota_reset_at)
+        last_limit = last_subscription_limit(connection, profile.runtime)
+    error = probe.blocking_error(last_limit)
+    if error is not None:
+        raise error
 
 
 def _stop_subscription(runner: SubscriptionRunner, attempt: RuntimeAttempt) -> None:
