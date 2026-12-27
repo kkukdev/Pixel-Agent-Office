@@ -10,6 +10,7 @@ ProfileId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=64)
 ExecutionId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")]
 SnapshotSha = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
 RuntimeKind = Literal["api", "codex_cli", "antigravity_cli", "fixture"]
+SubscriptionKind = Literal["codex_cli", "antigravity_cli"]
 RuntimeCapability = Literal["text", "workspace_read"]
 SelectionMode = Literal["legacy", "manual", "automatic"]
 TerminalStatus = Literal["completed", "failed", "cancelled", "timed_out"]
@@ -147,6 +148,7 @@ class RuntimeCommandChoice(RuntimeContract):
     profile: RuntimeProfile
     project_id: ProfileId | None = None
     workspace: RuntimeWorkspace | None = None
+    runner_id: ProfileId | None = None  # 새 CLI 명령의 등록 실행기 참조, 이전 행은 필드 자체가 없음
 
 
 class RuntimeCommandInput(RuntimeSelection):

@@ -106,6 +106,8 @@ P3-03의 [Antigravity 읽기 PoC](../../agent-server/README.md#antigravity-cli-�
 
 런타임 설정은 `GET /api/runtime/antigravity/models`로 실행기가 확인한 모델과 강도를 조회하고, `PUT /api/runtime/profiles/{profile_id}/antigravity`로 Antigravity 프로필의 선택을 저장한다. 두 요청은 GitHub 세션을 확인하고, 저장에는 `X-Office-Action: runtime-antigravity-update` 헤더가 필요하다. 저장 전에 현재 조합을 다시 검증하고, 편집을 시작한 이후 해당 프로필의 선택이 바뀌면 `409`를 반환한다. [런타임 설정 API](../../backend/app/modules/runtimes/runtime_router.py)
 
+P4-03의 실행기 설정은 `GET /api/runtime/runners`에서 공급자별 허용 실행기 ID와 등록·로그인 상태를 조회하고, `PUT /api/runtime/runners/{runtime}`에서 관리 세션과 `X-Office-Action: runtime-runner-update` 헤더를 확인한다. 요청 본문은 `runner_id`(해제는 `null`)와 조회 시점의 `expected` ID만 포함한다. 공급자 간 교차 등록을 막고, 새 CLI 작업은 접수한 실행기 ID가 변경되면 실행을 중단한다. 기존 단일 실행기 및 이미 저장된 작업의 형식은 계속 지원한다. [실행기 설정 API](../../backend/app/modules/runtimes/runner_settings_router.py) · [실행기 등록 절차](../../agent-server/README.md#공급자별-실행기-등록)
+
 ## 7. GPT ↔ Gemini 협업
 
 P4-01은 [PM 계획 등록·진행 경로](../../backend/app/modules/orchestration/plan_repository.py)에 승인된 스냅샷과 선행 단계 인계를 연결한다. `POST /api/tasks/commands`에서 `role_id: pm`, `routing_mode: orchestrated`, 접근 가능한 `project_id`, `runtime: {"mode":"automatic","capability":"text"}`로 요청한다. 명령 등록 헤더는 기존 `X-Office-Action: task-command-create`를 사용한다. 요청한 프로젝트에 읽기 스냅샷이 있어야 한다. 자동 런타임 PM 요청은 현재 API에서 사용하며 기존 웹 PM 명령은 기존 계획 경로를 사용한다.

@@ -2,15 +2,18 @@
 
 from os import getenv
 from time import time
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import ValidationError
 
 from app.modules.runtimes.contracts import (
-    AntigravityModelCatalog, RuntimeAttempt, RuntimeErrorCode, RuntimeProfile, RuntimeRequest, RuntimeResult,
-    SubscriptionReadiness,
+    AntigravityModelCatalog, RuntimeAttempt, RuntimeContract, RuntimeErrorCode, RuntimeProfile, RuntimeRequest, RuntimeResult,
+    SubscriptionKind, SubscriptionReadiness,
 )
 from app.modules.runtimes.runner_transport import LoopbackRunner, RunnerRequestError
+from app.modules.runtimes.runtime_profiles import (
+    LEGACY_RUNNER_ID, RuntimeProfileSettings, active_runner_id, load_runtime_profiles,
+)
 
 
 SUBSCRIPTION_TIMEOUT_SECONDS = 120
@@ -23,6 +26,16 @@ class _AntigravityModelsResponse(AntigravityModelCatalog):
     """내부 목록과 함께 전달되는 정규화된 조회 실패 사유"""
 
     error_code: RuntimeErrorCode | None = None
+
+
+RunnerAccountStatus = Literal["authenticated", "login_required", "unknown"]
+
+
+class _RunnerStatus(RuntimeContract):
+    """공급자 식별과 상태 조회에 필요한 최소 내부 응답"""
+
+    runtime: SubscriptionKind
+    account_status: RunnerAccountStatus
 
 
 class SubscriptionRunner(Protocol):
@@ -43,6 +56,18 @@ class SubscriptionRunner(Protocol):
 
 class SubscriptionRunnerClient(LoopbackRunner):
     """설치 운영자가 연결한 내부 구독 런타임에만 CLI 요청 전달"""
+
+    def account_status(self, runtime: SubscriptionKind, *, check_account: bool = True) -> RunnerAccountStatus:
+        """인증된 루프백 실행기의 공급자와 간단한 로그인 상태 확인"""
+        payload = {} if check_account else {"check_account": False}
+        response = self.post("/internal/runtime/status", payload, timeout=SUBSCRIPTION_ADMIN_TIMEOUT_SECONDS)
+        try:
+            status = _RunnerStatus.model_validate(response)
+        except ValidationError:
+            raise RunnerRequestError("invalid_response") from None
+        if status.runtime != runtime:
+            raise RunnerRequestError("configuration")
+        return status.account_status
 
     def readiness(self, profile: RuntimeProfile) -> SubscriptionReadiness:
         """공급자 로그인·구독·추가 결제 차단에 대한 구조화된 조회 응답 검증"""
@@ -84,15 +109,35 @@ class SubscriptionRunnerClient(LoopbackRunner):
             raise RunnerRequestError("invalid_response")
 
 
-def configured_subscription_runner() -> SubscriptionRunnerClient | None:
-    """내부 연결이 명시된 환경에서만 구독 실행 클라이언트 구성"""
+def runner_link(settings: RuntimeProfileSettings, runtime: SubscriptionKind, runner_id: str) -> SubscriptionRunnerClient:
+    """운영자 포트와 프로세스 환경의 토큰으로 루프백 연결 구성"""
+    if runner_id != LEGACY_RUNNER_ID:
+        definition = settings.runners.get(runner_id)
+        if definition is None or definition.runtime != runtime:
+            raise RunnerRequestError("configuration")
+        token = getenv(f"AGENT_SERVER_RUNNER_{runner_id.upper().replace('-', '_')}_TOKEN")
+        return SubscriptionRunnerClient(port=definition.port, token=token or "")
+
     port = getenv("AGENT_SERVER_RUNTIME_PORT")
     token = getenv("AGENT_SERVER_RUNTIME_TOKEN")
-    if port is None and token is None:
-        return None
     if not port or not port.isascii() or not port.isdecimal() or len(port) > 5 or not token:
         raise ValueError("AGENT_SERVER_RUNTIME_PORT와 AGENT_SERVER_RUNTIME_TOKEN을 확인해 주세요.")
     return SubscriptionRunnerClient(port=int(port), token=token)
+
+
+def configured_subscription_runner(
+    runtime: SubscriptionKind, *, settings: RuntimeProfileSettings | None = None,
+) -> SubscriptionRunnerClient | None:
+    """현재 공급자에 등록된 실행기만 확인하고 기존 단일 실행기와 호환"""
+    settings = settings if settings is not None else load_runtime_profiles()
+    runner_id = active_runner_id(settings, runtime)
+    if runner_id is None:
+        return None
+    runner = runner_link(settings, runtime, runner_id)
+    if runner_id != LEGACY_RUNNER_ID:
+        # 연결된 포트가 다른 공급자의 프로세스로 바뀌어도 요청 전송 방지
+        runner.account_status(runtime, check_account=False)
+    return runner
 
 
 def check_subscription_account(runner: SubscriptionRunner, profile: RuntimeProfile) -> SubscriptionReadiness:

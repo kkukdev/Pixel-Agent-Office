@@ -147,7 +147,15 @@ uv run --no-sync python -B -m app.tasks.unified_worker --runtime-task-id "$TASK_
 uv run --no-sync python -B -m app.tasks.unified_worker --runtime-task-id "$CLI_TASK_ID" --runtime-auto --runtime-capability workspace_read
 ```
 
-구독 CLI 분기는 `AGENT_SERVER_RUNTIME_PORT`와 `AGENT_SERVER_RUNTIME_TOKEN`에 설정한 루프백 실행기만 호출합니다. 인증된 연결에서 `/internal/runtime/readiness`, `/internal/runtime/execute`, `/internal/runtime/cancel`을 사용합니다. 준비 상태 응답은 로그인 방식, 유료 구독, 추가 크레딧 차단, 사용 가능한 포함량과 확인 시각을 포함합니다. 실행 응답에는 요청과 동일한 시도 ID가 필요하며 취소 확인은 `{"stopped": true}`로 받습니다. P1 샘플 서버의 `/internal/runs`와 Antigravity 구독 실행기는 각각 별도 Compose로 기동합니다.
+구독 CLI 분기는 공급자별로 등록된 루프백 실행기 또는 기존 단일 실행기를 호출합니다. 인증된 연결에서 `/internal/runtime/readiness`, `/internal/runtime/execute`, `/internal/runtime/cancel`을 사용합니다. 준비 상태 응답은 로그인 방식, 유료 구독, 추가 크레딧 차단, 사용 가능한 포함량과 확인 시각을 포함합니다. 실행 응답에는 요청과 동일한 시도 ID가 필요하며 취소 확인은 `{"stopped": true}`로 받습니다. P1 샘플 서버의 `/internal/runs`와 Antigravity 구독 실행기는 각각 별도 Compose로 기동합니다.
+
+### 공급자별 실행기 등록
+
+운영자는 [프로필 예제](../config/runtime-profiles.example.yaml)를 참고해 로컬 `config/runtime-profiles.yaml`의 `runners` 아래에 실행기 ID, 공급자(`codex_cli` 또는 `antigravity_cli`), 루프백 포트를 선언합니다. 예를 들어 `antigravity-local`의 내부 토큰은 API·워커 프로세스의 `AGENT_SERVER_RUNNER_ANTIGRAVITY_LOCAL_TOKEN`에 같은 값으로 설정합니다. 토큰 이름은 실행기 ID의 영문을 대문자로 바꾸고 하이픈을 밑줄로 바꿔 구성합니다. 실행기는 API·워커가 각자 접근할 수 있는 같은 루프백에 있어야 합니다.
+
+`모델 설정 → 런타임 → 구독 실행기`에서 허용 실행기를 등록하거나 변경·해제합니다. 선택은 같은 설정 파일의 `runner_bindings`에 저장됩니다. 공급자의 선택 항목이 생기기 전에는 기존 `AGENT_SERVER_RUNTIME_PORT`·`AGENT_SERVER_RUNTIME_TOKEN` 단일 연결을 계속 사용할 수 있습니다. 등록 해제는 `null`로 저장되어 기존 단일 연결로 자동 복귀하지 않습니다. 기존 단일 연결을 다시 사용하려면 해당 공급자의 `runner_bindings` 항목을 운영자가 제거합니다.
+
+등록된 실행기는 토큰으로 인증한 `POST /internal/runtime/status`의 공급자 식별을 먼저 확인합니다. 빈 JSON 요청은 로그인 상태를 확인하며 `{"check_account":false}`는 공급자 식별만 반환합니다. 인증 상태는 실행 가능 여부와 별개입니다. 실제 실행과 모델 목록은 각 실행기의 기존 계정·구독 정책을 따릅니다. 현재 동봉된 Antigravity 서버는 상태 계약을 지원하고, 기존 단독 Codex PoC의 계정 로그인과 통합 서버 실행은 P4-04의 범위입니다.
 
 ## Antigravity CLI 개인 구독 읽기 PoC
 

@@ -13,7 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from adapters import antigravity as agy
-from antigravity_server import CANCEL_PATH, EXECUTE_PATH, MODELS_PATH, READINESS_PATH, AntigravityRunner
+from antigravity_server import CANCEL_PATH, EXECUTE_PATH, MODELS_PATH, READINESS_PATH, STATUS_PATH, AntigravityRunner
 
 
 TOKEN = "p" * 32
@@ -135,6 +135,19 @@ class AntigravityHttpTests(unittest.TestCase):
         self.assertFalse(any("-p" in call.args[0] or "usage" in call.args[0] for call in self.cli.call_args_list))
         self.server.confirmed = False
         self.assertEqual(self.post(MODELS_PATH, {})[1], {"models": [], "error_code": "authentication"})
+
+    def test_status_verifies_provider_and_login_without_model_call(self) -> None:
+        """인증된 공급자 식별과 공식 로그인 상태 조회에서 추론·한도 호출 제외"""
+        self.assertEqual(self.post(STATUS_PATH, {}, token="invalid")[0], 401)
+        self.assertEqual(self.post(STATUS_PATH, {"check_account": 0})[0], 422)
+        self.assertEqual(self.post(STATUS_PATH, {"check_account": False}), (200, {
+            "runtime": "antigravity_cli", "account_status": "unknown",
+        }))
+        self.cli.assert_not_called()
+        self.assertEqual(self.post(STATUS_PATH, {}), (200, {"runtime": "antigravity_cli", "account_status": "authenticated"}))
+        self.assertEqual([call.args[0][-1] for call in self.cli.call_args_list], ["--version", "--status"])
+        self.cli.side_effect = [(0, b"agy 1.6.4", b""), (1, b"", b"credential detail")]
+        self.assertEqual(self.post(STATUS_PATH, {}), (200, {"runtime": "antigravity_cli", "account_status": "login_required"}))
 
     def test_profile_and_fixture_constraints(self) -> None:
         """토큰, 작업 공간 해시, 임의 지시와 지원되지 않는 강도 거절"""

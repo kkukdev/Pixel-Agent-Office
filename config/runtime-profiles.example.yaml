@@ -10,6 +10,19 @@ profiles:
       # 생략하면 공급자의 모델 기본 추론 강도 사용
       effort: low
 
+# 운영자가 준비한 공급자별 루프백 실행기만 등록 목록에 공개
+# 토큰은 API와 워커의 환경 변수에 두고 이 파일에는 넣지 않음
+# runners:
+#   antigravity-local: { runtime: antigravity_cli, port: 8080 }
+#   codex-local: { runtime: codex_cli, port: 8081 }
+# 환경 변수 이름 예시
+# AGENT_SERVER_RUNNER_ANTIGRAVITY_LOCAL_TOKEN
+# AGENT_SERVER_RUNNER_CODEX_LOCAL_TOKEN
+# 공급자별 등록은 모델 설정 화면에서 관리. null은 명시적 등록 해제
+# runner_bindings:
+#   antigravity_cli: antigravity-local
+#   codex_cli: null
+
 # 키는 repos.yaml의 project_id. 스냅샷은 이미 승인된 읽기 전용 참조만 지정
 # projects:
 #   example-project:

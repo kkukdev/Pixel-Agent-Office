@@ -166,6 +166,20 @@ class RuntimeScreenFixture(unittest.TestCase):
 class RuntimeScreenTests(RuntimeScreenFixture):
     """명령 화면과 런타임 선택 및 PM 계획의 기존 실행 경로 검증"""
 
+    def test_pending_task_does_not_use_replacement_runner(self) -> None:
+        """등록 변경으로 이미 접수한 작업이 다른 실행기 또는 계정으로 이동하는 상황 차단"""
+        self.settings.runners.update({
+            "original": runtime_profiles.RuntimeRunnerDefinition(runtime="codex_cli", port=8081),
+            "replacement": runtime_profiles.RuntimeRunnerDefinition(runtime="codex_cli", port=8082),
+        })
+        self.settings.runner_bindings["codex_cli"] = "original"
+        task_id = self._enqueue(project_id=PROJECT_ID, runtime={"mode": "automatic", "capability": "workspace_read"})
+        self.settings.runner_bindings["codex_cli"] = "replacement"
+        self.assertEqual(self._run(task_id), (task_id, "failed"))
+        self.assertEqual(self.client.get(f"/api/tasks/{task_id}").json()["runtime"]["error_code"], "configuration")
+        self.runner.readiness.assert_not_called()
+        self.runner.execute.assert_not_called()
+
     def test_pm_automatic_handoffs_preserve_snapshot_and_freeze_results(self) -> None:
         """자동 PM 계획, CLI·API 분기, 여러 선행 인계와 완료 산출물 불변성 검증"""
         parent = self._enqueue_pm()

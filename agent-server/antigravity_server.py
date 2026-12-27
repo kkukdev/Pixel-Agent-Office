@@ -17,6 +17,7 @@ from server import FIXTURE_FILE, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler
 
 
 READINESS_PATH = "/internal/runtime/readiness"
+STATUS_PATH = "/internal/runtime/status"
 MODELS_PATH = "/internal/runtime/models"
 EXECUTE_PATH = "/internal/runtime/execute"
 CANCEL_PATH = "/internal/runtime/cancel"
@@ -109,6 +110,21 @@ class AntigravityRunner(ThreadingHTTPServer):
                 self.disabled = True
                 return {"models": [], "error_code": "configuration"}
 
+    def account_status(self) -> str:
+        """공식 로그인 상태를 읽고 작업 중이거나 확인 실패 시 미확인 반환"""
+        with self.lock:
+            if self.stopping.is_set() or self.active is not None or self.disabled:
+                return "unknown"
+            try:
+                code = agy.login_status(monotonic() + 3, self.stopping)
+                return {0: "authenticated", 1: "login_required"}.get(code, "unknown")
+            except agy.AgyError as error:
+                if error.code == "cleanup_failed":
+                    self.disabled = True
+            except OSError:
+                pass
+            return "unknown"
+
     def execute(self, request: dict[str, object], options: agy.ModelOptions) -> dict[str, object]:
         """확정된 샘플을 한 번 읽고 동일 시도에 정규화한 결과 반환"""
         identity = _attempt(request["attempt"])
@@ -173,13 +189,19 @@ class AntigravityRequestHandler(RunnerRequestHandler):
     """공통 HTTP 인증 이후 고정 PoC 입력과 명시적 시도만 분배"""
 
     server: AntigravityRunner
-    request_paths = (READINESS_PATH, MODELS_PATH, EXECUTE_PATH, CANCEL_PATH)
+    request_paths = (STATUS_PATH, READINESS_PATH, MODELS_PATH, EXECUTE_PATH, CANCEL_PATH)
     max_request_bytes = 4096
 
     def _dispatch(self, request: object) -> None:
         """경로별 승인된 형태만 받아 실행기에 전달"""
         try:
-            if self.path == CANCEL_PATH:
+            if self.path == STATUS_PATH:
+                if request != {} and (
+                    not isinstance(request, dict) or set(request) != {"check_account"} or request["check_account"] is not False
+                ):
+                    raise ValueError
+                result = {"runtime": "antigravity_cli", "account_status": self.server.account_status() if request == {} else "unknown"}
+            elif self.path == CANCEL_PATH:
                 result = {"stopped": self.server.cancel(_attempt(request))}
             elif self.path == READINESS_PATH:
                 result = self.server.readiness(_options(request))

@@ -252,7 +252,9 @@ class RuntimeDispatchTests(unittest.TestCase):
                 """준비 상태와 시도가 일치하는 읽기 결과 반환"""
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 requests.append((self.path, self.headers["Authorization"], body))
-                if self.path == "/internal/runtime/readiness":
+                if self.path == "/internal/runtime/status":
+                    result = {"runtime": "codex_cli", "account_status": "unknown"}
+                elif self.path == "/internal/runtime/readiness":
                     result = fixture._ready(body["runtime"]).model_dump()
                 else:
                     result = {"attempt": body["attempt"], "status": "completed", "summary": "루프백 자료"}
@@ -301,3 +303,22 @@ class RuntimeDispatchTests(unittest.TestCase):
         self.assertEqual(requests[0][2]["antigravity"], {"model_id": "gemini-helium", "effort": "low"})
         self.assertEqual(requests[0][2], requests[1][2]["profile"])
         self.assertEqual(self._state(antigravity_task)["result_markdown"], "루프백 자료")
+
+        requests.clear()
+        self.settings.runners["codex-registered"] = runtime_profiles.RuntimeRunnerDefinition(runtime="codex_cli", port=server.server_port)
+        self.settings.runner_bindings["codex_cli"] = "codex-registered"
+        registered_task = self._queue()
+        args = ["worker", "--runtime-task-id", str(registered_task), "--runtime-profile", "codex-read", "--runtime-capability", "workspace_read"]
+        with (
+            patch.object(sys, "argv", args),
+            patch.object(runtime_execution, "load_runtime_profiles", return_value=self.settings),
+            patch.dict(os.environ, {"AGENT_SERVER_RUNNER_CODEX_REGISTERED_TOKEN": token, "AGENT_SERVER_RUNTIME_PORT": "1"}),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(unified_worker.main(), 0)
+        self.assertEqual([path for path, _, _ in requests], [
+            "/internal/runtime/status", "/internal/runtime/readiness", "/internal/runtime/execute",
+        ])
+        self.assertEqual(requests[0][2], {"check_account": False})
+        self.assertTrue(all(header == f"Bearer {token}" for _, header, _ in requests))
+        self.assertEqual(self._state(registered_task)["result_markdown"], "루프백 자료")

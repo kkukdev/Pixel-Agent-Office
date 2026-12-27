@@ -1,6 +1,7 @@
 """역할별 API 모델과 런타임 프로필 조회 및 Antigravity 설정 저장"""
 
 from copy import deepcopy
+from os import getenv
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -8,18 +9,20 @@ from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError, model_validator
 from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
 
 from app.core.paths import PROJECT_ROOT
 from app.modules.providers.provider_settings import RoleModels, resolve_role_models
 from app.modules.runtimes.contracts import (
     AntigravityOptions, ProfileId, RuntimeCapability, RuntimeCommandChoice, RuntimeContract, RuntimeProfile,
-    RuntimeSelection, RuntimeWorkspace,
+    RuntimeSelection, RuntimeWorkspace, SubscriptionKind,
 )
 
 
 RUNTIME_PROFILES_PATH = PROJECT_ROOT / "config" / "runtime-profiles.yaml"
 DEFAULT_API_PROFILE = "existing-api"
+LEGACY_RUNNER_ID = "legacy"
 _write_lock = Lock()
 
 
@@ -33,6 +36,10 @@ class RuntimeProfileConflict(RuntimeProfileError):
 
 class AntigravityProfileNotFound(LookupError):
     """수정할 기존 Antigravity 프로필이 없는 경우"""
+
+
+class RunnerNotAllowed(LookupError):
+    """요청한 실행기가 해당 공급자의 운영자 허용 목록에 없는 경우"""
 
 
 class ApiRuntimeProfile(RuntimeProfile):
@@ -64,11 +71,20 @@ class ProjectRuntimeRules(RuntimeContract):
     workspace: RuntimeWorkspace | None = None
 
 
+class RuntimeRunnerDefinition(RuntimeContract):
+    """운영자가 준비한 공급자별 실행기의 루프백 포트 선언"""
+
+    runtime: SubscriptionKind
+    port: Annotated[int, Field(ge=1, le=65535)]
+
+
 class RuntimeProfileSettings(RuntimeContract):
-    """프로필 ID를 명명된 런타임 정의에 연결하는 설정"""
+    """작업 프로필, 프로젝트 규칙, 운영자 실행기 목록 및 공급자별 등록 상태"""
 
     profiles: dict[ProfileId, RuntimeProfileDefinition] = Field(default_factory=dict)
     projects: dict[ProfileId, ProjectRuntimeRules] = Field(default_factory=dict)
+    runners: dict[ProfileId, RuntimeRunnerDefinition] = Field(default_factory=dict)
+    runner_bindings: dict[SubscriptionKind, ProfileId | None] = Field(default_factory=dict)
 
 
 def load_runtime_profiles() -> RuntimeProfileSettings:
@@ -87,7 +103,66 @@ def _validate_runtime_profiles(raw: object) -> RuntimeProfileSettings:
     settings = RuntimeProfileSettings.model_validate(raw)
     if DEFAULT_API_PROFILE in settings.profiles:
         raise RuntimeProfileError(f"{DEFAULT_API_PROFILE}은 기존 API 프로필의 예약 이름입니다.")
+    if LEGACY_RUNNER_ID in settings.runners or LEGACY_RUNNER_ID in settings.runner_bindings.values():
+        raise RuntimeProfileError("legacy는 기존 단일 실행기의 예약 이름입니다.")
     return settings
+
+
+def active_runner_id(settings: RuntimeProfileSettings, runtime: SubscriptionKind) -> str | None:
+    """공급자별 선택과 명시적 해제를 우선하고 기존 단일 연결은 설정된 경우에만 반환"""
+    if runtime in settings.runner_bindings:
+        return settings.runner_bindings[runtime]
+    if getenv("AGENT_SERVER_RUNTIME_PORT") is not None or getenv("AGENT_SERVER_RUNTIME_TOKEN") is not None:
+        return LEGACY_RUNNER_ID
+    return None
+
+
+def _write_runtime_profiles(document: CommentedMap, parser: YAML, source: str) -> None:
+    """변경 대상 외 YAML을 보존하고 전체 파일과 동시 편집을 검증한 뒤 교체"""
+    _validate_runtime_profiles(document)
+    temporary_path = None
+    try:
+        # 워커가 중간 상태를 읽지 않도록 같은 디렉터리에 기록 후 원자적으로 교체
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=RUNTIME_PROFILES_PATH.parent, delete=False) as temporary:
+            temporary_path = Path(temporary.name)
+            parser.dump(document, temporary)
+        temporary_path.chmod(RUNTIME_PROFILES_PATH.stat().st_mode & 0o777)
+        if RUNTIME_PROFILES_PATH.read_text(encoding="utf-8") != source:
+            raise RuntimeProfileConflict("런타임 설정 파일이 변경됐습니다. 상태를 새로고침해 주세요.")
+        temporary_path.replace(RUNTIME_PROFILES_PATH)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+def save_runner_binding(runtime: SubscriptionKind, runner_id: str | None, *, expected: str | None) -> None:
+    """현재 연결을 비교한 뒤 허용 실행기 선택 또는 명시적 해제만 저장"""
+    with _write_lock:
+        parser = YAML(typ="rt")
+        parser.preserve_quotes = True
+        try:
+            source = RUNTIME_PROFILES_PATH.read_text(encoding="utf-8")
+            document = parser.load(source)
+            settings = _validate_runtime_profiles(document)
+            current = active_runner_id(settings, runtime)
+            if current != expected:
+                raise RuntimeProfileConflict("실행기 등록 상태가 변경됐습니다. 상태를 새로고침해 주세요.")
+            if runner_id is not None:
+                runner = settings.runners.get(runner_id)
+                if runner is None or runner.runtime != runtime:
+                    raise RunnerNotAllowed("이 공급자에 허용된 실행기를 선택해 주세요.")
+            if current == runner_id:
+                return
+            # null 해제 표시는 재시작 후 기존 단일 실행기로의 자동 재연결도 차단
+            bindings = deepcopy(document.get("runner_bindings", CommentedMap()))
+            bindings.yaml_set_anchor(None)
+            bindings[runtime] = runner_id
+            document["runner_bindings"] = bindings
+            _write_runtime_profiles(document, parser, source)
+        except FileNotFoundError:
+            raise RunnerNotAllowed("운영자가 지정한 실행기 설정 파일이 필요합니다.") from None
+        except (OSError, UnicodeError, YAMLError, ValidationError):
+            raise RuntimeProfileError("런타임 실행기 설정을 저장할 수 없습니다.") from None
 
 
 def require_antigravity_profile(settings: RuntimeProfileSettings, profile_id: str) -> RuntimeProfileDefinition:
@@ -99,13 +174,12 @@ def require_antigravity_profile(settings: RuntimeProfileSettings, profile_id: st
 
 
 def save_antigravity_options(
-    profile_id: str, options: AntigravityOptions, *, expected: AntigravityOptions | None,
+    profile_id: str, options: AntigravityOptions, *, expected: AntigravityOptions | None, expected_runner_id: str | None,
 ) -> None:
     """동시 편집을 검사하고 선택 프로필만 갱신한 YAML을 원자적으로 교체"""
     with _write_lock:
         parser = YAML(typ="rt")
         parser.preserve_quotes = True
-        temporary_path = None
         try:
             try:
                 source = RUNTIME_PROFILES_PATH.read_text(encoding="utf-8")
@@ -114,6 +188,8 @@ def save_antigravity_options(
             document = parser.load(source)
             settings = _validate_runtime_profiles(document)
             previous = require_antigravity_profile(settings, profile_id)
+            if active_runner_id(settings, "antigravity_cli") != expected_runner_id:
+                raise RuntimeProfileConflict("검증 중 Antigravity 실행기가 변경됐습니다. 모델 목록을 다시 확인해 주세요.")
             if previous.antigravity != expected:
                 raise RuntimeProfileConflict("다른 곳에서 프로필이 수정됐습니다. 상태를 새로고침해 주세요.")
             if previous.antigravity == options:
@@ -131,21 +207,9 @@ def save_antigravity_options(
                 if "effort" in node or options.effort is not None:
                     node["effort"] = options.effort
             document["profiles"][profile_id] = profile
-            _validate_runtime_profiles(document)
-
-            # 워커가 중간 상태를 읽지 않도록 설정 파일과 같은 위치에 기록한 뒤 교체
-            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=RUNTIME_PROFILES_PATH.parent, delete=False) as temporary:
-                temporary_path = Path(temporary.name)
-                parser.dump(document, temporary)
-            temporary_path.chmod(RUNTIME_PROFILES_PATH.stat().st_mode & 0o777)
-            if RUNTIME_PROFILES_PATH.read_text(encoding="utf-8") != source:
-                raise RuntimeProfileConflict("런타임 설정 파일이 변경됐습니다. 상태를 새로고침해 주세요.")
-            temporary_path.replace(RUNTIME_PROFILES_PATH)
+            _write_runtime_profiles(document, parser, source)
         except (OSError, UnicodeError, YAMLError, ValidationError):
             raise RuntimeProfileError("런타임 프로필을 저장할 수 없습니다.") from None
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
 
 
 def resolve_runtime_profile(
@@ -205,12 +269,17 @@ def pin_runtime_choice(
     settings: RuntimeProfileSettings | None = None,
 ) -> RuntimeCommandChoice:
     """정책으로 해석한 실행 선택을 재검증용 내부 계약으로 고정"""
+    if settings is None and project_id is not None:
+        settings = load_runtime_profiles()
     profile, workspace = select_runtime_profile(
         role_id, project_id=project_id, capability=capability, selection=selection, settings=settings,
     )
-    return RuntimeCommandChoice(
+    choice = RuntimeCommandChoice(
         selection=selection, profile=RuntimeProfile(
             profile_id=profile.profile_id, runtime=profile.runtime, antigravity=profile.antigravity,
         ),
         project_id=project_id, workspace=workspace,
     )
+    if settings is not None and profile.runtime in ("codex_cli", "antigravity_cli"):
+        return choice.model_copy(update={"runner_id": active_runner_id(settings, profile.runtime)})
+    return choice

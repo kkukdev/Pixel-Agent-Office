@@ -3,17 +3,18 @@ import { useState } from 'react'
 import { AlertBanner, Badge, Button, Panel } from '../../../shared/ui'
 import { useModelSettingsRequest } from '../model/useModelSettingsRequest'
 import { AntigravityProfileForm } from './AntigravityProfileForm'
+import { RuntimeRunnerSettings } from './RuntimeRunnerSettings'
 import { antigravityEffortLabel, antigravityModelLabel, describeRuntimeError, formatQuotaReset, runtimeLabels } from './runtimeApi'
 import { useRuntimeCatalog } from './useRuntimeCatalog'
 import './RuntimeSettingsPanel.css'
 
-/** API 키 관리 경로, CLI 실행 준비 상태와 Antigravity 프로필 편집 표시 */
+/** 공급자 실행기 등록 설정과 기존 CLI 프로필 상태·모델 편집 조합 */
 export function RuntimeSettingsPanel() {
     const { catalog, error, loading, refresh, replaceProfile } = useRuntimeCatalog(true)
     const [editing, setEditing] = useState<string | null>(null)
     const { pending, run } = useModelSettingsRequest()
 
-    return (
+    const profiles = (
         <Panel
             title="런타임 프로필"
             subtitle="API 키는 공급자 탭에서 관리합니다. CLI는 실행기에 로그인한 개인 유료 구독을 사용하며 추가 크레딧이 차단되어야 합니다."
@@ -72,5 +73,16 @@ export function RuntimeSettingsPanel() {
                 </ul>
             )}
         </Panel>
+    )
+
+    return (
+        <>
+            <RuntimeRunnerSettings
+                saving={pending}
+                runRequest={run}
+                onChanged={() => { setEditing(null); refresh() }}
+            />
+            {profiles}
+        </>
     )
 }

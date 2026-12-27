@@ -39,3 +39,22 @@
     align-items: center;
     gap: var(--space-2);
 }
+.runtime-runner-settings .ui-panel-body {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.runtime-profile-actions.runtime-runner-actions {
+    align-items: flex-end;
+}
+
+.runtime-runner-field {
+    flex: 1 1 12rem;
+    min-width: 0;
+    max-width: 24rem;
+}
+
+.runtime-runner-field select {
+    min-width: 0;
+    max-width: 100%;
+}

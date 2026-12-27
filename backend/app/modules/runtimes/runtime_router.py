@@ -17,15 +17,17 @@ from app.modules.runtimes.contracts import (
     RuntimeKind, RuntimeProfile,
 )
 from app.modules.runtimes.runner_transport import RunnerRequestError
+from app.modules.runtimes.runner_settings_router import runner_settings_router
 from app.modules.runtimes.runtime_profiles import (
-    DEFAULT_API_PROFILE, AntigravityProfileNotFound, RuntimeProfileConflict, RuntimeProfileError,
-    load_runtime_profiles, require_antigravity_profile, save_antigravity_options,
+    DEFAULT_API_PROFILE, AntigravityProfileNotFound, RuntimeProfileConflict, RuntimeProfileError, RuntimeProfileSettings,
+    active_runner_id, load_runtime_profiles, require_antigravity_profile, save_antigravity_options,
 )
 from app.modules.runtimes.runtime_repository import last_subscription_limit
 from app.modules.runtimes.subscription_client import check_subscription_account, configured_subscription_runner
 
 
 runtime_router = APIRouter(prefix="/api/runtime")
+runtime_router.include_router(runner_settings_router)
 
 
 class RuntimeProfileStatus(BaseModel):
@@ -62,7 +64,9 @@ class RuntimeCatalog(BaseModel):
     projects: list[RuntimeProjectOptions] = Field(default_factory=list)
 
 
-def _readiness(profile: RuntimeProfile, role_id: str | None) -> tuple[bool | None, RuntimeErrorCode | None, int | None]:
+def _readiness(
+    profile: RuntimeProfile, role_id: str | None, settings: RuntimeProfileSettings | None,
+) -> tuple[bool | None, RuntimeErrorCode | None, int | None]:
     """역할 API 키 또는 신뢰된 CLI 실행기의 유료 구독 정책 상태 확인"""
     try:
         if profile.runtime == "api":
@@ -73,7 +77,9 @@ def _readiness(profile: RuntimeProfile, role_id: str | None) -> tuple[bool | Non
                 return True, None, None
             return False, "authentication", None
 
-        runner = configured_subscription_runner()
+        if profile.runtime not in ("codex_cli", "antigravity_cli"):
+            return False, "configuration", None
+        runner = configured_subscription_runner(profile.runtime, settings=settings)
         if runner is None:
             return False, "configuration", None
         readiness = check_subscription_account(runner, profile)
@@ -88,21 +94,21 @@ def _readiness(profile: RuntimeProfile, role_id: str | None) -> tuple[bool | Non
     return True, None, None
 
 
-def _profile_status(profile: RuntimeProfile, role_id: str | None = None) -> RuntimeProfileStatus:
+def _profile_status(
+    profile: RuntimeProfile, role_id: str | None = None, *, settings: RuntimeProfileSettings | None = None,
+) -> RuntimeProfileStatus:
     """준비 상태와 현재 저장된 옵션을 공개 설정 형식으로 변환"""
-    ready, error_code, quota_reset_at = _readiness(profile, role_id)
+    ready, error_code, quota_reset_at = _readiness(profile, role_id, settings)
     return RuntimeProfileStatus(
         profile_id=profile.profile_id, runtime=profile.runtime, capability=profile.capability,
         ready=ready, error_code=error_code, quota_reset_at=quota_reset_at, antigravity=profile.antigravity,
     )
 
 
-@runtime_router.get("/antigravity/models", dependencies=[Depends(require_github_session)],
-                    summary="Antigravity 모델과 추론 강도 선택지 조회")
-def read_antigravity_models() -> AntigravityModelCatalog:
+def _antigravity_catalog(settings: RuntimeProfileSettings | None = None) -> AntigravityModelCatalog:
     """등록된 루프백 실행기를 통해 현재 계정이 사용할 수 있는 읽기 모델만 조회"""
     try:
-        runner = configured_subscription_runner()
+        runner = configured_subscription_runner("antigravity_cli", settings=settings)
         if runner is not None:
             return runner.antigravity_models()
     except RunnerRequestError as error:
@@ -116,6 +122,13 @@ def read_antigravity_models() -> AntigravityModelCatalog:
     raise HTTPException(status_code=503, detail="Antigravity 실행기 연결을 확인해 주세요.")
 
 
+@runtime_router.get("/antigravity/models", dependencies=[Depends(require_github_session)],
+                    summary="Antigravity 모델과 추론 강도 선택지 조회")
+def read_antigravity_models() -> AntigravityModelCatalog:
+    """관리 세션에 등록된 실행기의 모델 카탈로그 반환"""
+    return _antigravity_catalog()
+
+
 @runtime_router.put("/profiles/{profile_id}/antigravity", dependencies=[Depends(require_github_session)],
                     summary="Antigravity 프로필의 모델과 추론 강도 저장")
 def update_antigravity_profile(
@@ -126,13 +139,16 @@ def update_antigravity_profile(
     if action != "runtime-antigravity-update":
         raise HTTPException(status_code=403, detail="런타임 설정 변경 요청을 확인할 수 없습니다.")
     try:
-        require_antigravity_profile(load_runtime_profiles(), profile_id)
-        catalog = read_antigravity_models()
+        settings = load_runtime_profiles()
+        require_antigravity_profile(settings, profile_id)
+        catalog = _antigravity_catalog(settings)
         selection = update.selection
         model = next((item for item in catalog.models if item.model_id == selection.model_id), None)
         if model is None or (selection.effort is not None and selection.effort not in model.efforts):
             raise HTTPException(status_code=422, detail="현재 실행기가 지원하는 모델과 추론 강도를 선택해 주세요.")
-        save_antigravity_options(profile_id, selection, expected=update.expected)
+        save_antigravity_options(
+            profile_id, selection, expected=update.expected, expected_runner_id=active_runner_id(settings, "antigravity_cli"),
+        )
     except AntigravityProfileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from None
     except RuntimeProfileConflict as error:
@@ -181,4 +197,6 @@ def read_runtime_catalog(
     elif role_id is not None:
         profiles = {DEFAULT_API_PROFILE: profiles[DEFAULT_API_PROFILE]}
 
-    return RuntimeCatalog(profiles=[_profile_status(profile, role_id) for profile in profiles.values()], projects=projects)
+    return RuntimeCatalog(
+        profiles=[_profile_status(profile, role_id, settings=settings) for profile in profiles.values()], projects=projects,
+    )

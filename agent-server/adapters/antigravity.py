@@ -210,16 +210,21 @@ def _quota(payload: bytes) -> tuple[bool, int | None]:
         return False, None
 
 
+def login_status(deadline: float, cancelled: Event) -> int:
+    """고정 CLI 버전을 확인하고 공식 로그인 상태 명령의 종료 코드 반환"""
+    code, version, _ = invoke(("--version",), deadline, cancelled)
+    if code or re.fullmatch(rb"(?:(?:agy(?: version)?|Antigravity CLI)[ \t]+)?v?" + re.escape(AGY_VERSION.encode()), version.strip()) is None:
+        raise AgyError("configuration")
+    code, _, _ = invoke((*SESSION_FLAGS, "login", "--status"), deadline, cancelled)
+    return code
+
+
 def _check_account(*, confirmed: bool, deadline: float, cancelled: Event) -> None:
     """목록 조회와 실행이 공용으로 사용하는 개인 유료 구독·버전·비용 설정 검증"""
     if not confirmed:
         raise AgyError("authentication")
     _check_local_settings()
-    code, version, _ = invoke(("--version",), deadline, cancelled)
-    if code or re.fullmatch(rb"(?:(?:agy(?: version)?|Antigravity CLI)[ \t]+)?v?" + re.escape(AGY_VERSION.encode()), version.strip()) is None:
-        raise AgyError("configuration")
-    code, _, _ = invoke((*SESSION_FLAGS, "login", "--status"), deadline, cancelled)
-    if code:
+    if login_status(deadline, cancelled):
         raise AgyError("authentication")
 
 

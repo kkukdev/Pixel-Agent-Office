@@ -26,7 +26,8 @@ from app.modules.runtimes.gemini_qa import evaluate_prepared_qa
 from app.modules.runtimes.qa_contracts import PreparedQaEvidence, SnapshotQaResult
 from app.modules.runtimes.runner_transport import RunnerRequestError
 from app.modules.runtimes.runtime_profiles import (
-    ApiRuntimeProfile, RuntimeProfileError, load_runtime_profiles, require_project_snapshot, select_runtime_profile,
+    ApiRuntimeProfile, RuntimeProfileError, active_runner_id, load_runtime_profiles, require_project_snapshot,
+    select_runtime_profile,
 )
 from app.modules.runtimes.runtime_repository import append_runtime_event, last_subscription_limit, reserve_runtime_attempt
 from app.modules.runtimes.subscription_client import (
@@ -57,6 +58,7 @@ class ClaimedRuntimeCommand:
     configuration_changed: bool
     prerequisites: tuple[str, ...] = ()
     qa_evidence: PreparedQaEvidence | None = None
+    choice: RuntimeCommandChoice | None = None
 
 
 def _project_id(repo_id: int | None) -> str | None:
@@ -123,14 +125,23 @@ def _finish_selected(
 
 def _execute_subscription(
     task: ClaimedCommandTask, role_id: str, run: RuntimeRun, profile: RuntimeProfile, workspace: RuntimeWorkspace,
-    runner: SubscriptionRunner | None,
+    runner: SubscriptionRunner | None, choice: RuntimeCommandChoice | None,
 ) -> tuple[str, CommandExecutionStatus]:
     """구독 준비 실패를 저장하고 승인된 읽기 요청은 한 번만 전송"""
     attempt = RuntimeAttempt(task_id=task.task_id, run_id=run.run_id, attempt_id=run.attempt_id)
     try:
         if runner is None:
             try:
-                runner = configured_subscription_runner()
+                runtime = profile.runtime
+                if runtime not in ("codex_cli", "antigravity_cli"):
+                    raise RunnerRequestError("configuration")
+                settings = load_runtime_profiles()
+                # 새 작업은 접수한 연결을 재검증하고 기존 저장 행은 공급자별 현재 연결을 사용
+                if choice is not None and "runner_id" in choice.model_fields_set and (
+                    choice.runner_id != active_runner_id(settings, runtime)
+                ):
+                    raise RunnerRequestError("configuration")
+                runner = configured_subscription_runner(runtime, settings=settings)
             except ValueError:
                 raise RunnerRequestError("configuration") from None
             if runner is None:
@@ -283,7 +294,7 @@ def _claim_runtime_command(
                 configuration_changed = True
 
     return ClaimedRuntimeCommand(task, role, tuple(agents.roles), scheduler, reservation.run, profile, workspace,
-                                 configuration_changed, prerequisites, qa_evidence)
+                                 configuration_changed, prerequisites, qa_evidence, choice)
 
 
 def _execute_snapshot_qa(
@@ -333,4 +344,4 @@ def execute_claimed_runtime_command(
         return execute_claimed_command_task(command, runtime_run=started)
 
     assert claimed.workspace is not None
-    return _execute_subscription(task, role.role_id, run, profile, claimed.workspace, runner)
+    return _execute_subscription(task, role.role_id, run, profile, claimed.workspace, runner, claimed.choice)
