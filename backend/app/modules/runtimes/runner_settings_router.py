@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import Field, model_validator
 
 from app.modules.auth.github_auth import require_github_session
@@ -13,11 +13,12 @@ from app.modules.runtimes.runtime_profiles import (
     LEGACY_RUNNER_ID, RunnerNotAllowed, RuntimeProfileConflict, RuntimeProfileError, RuntimeProfileSettings,
     active_runner_id, load_runtime_profiles, save_runner_binding,
 )
-from app.modules.runtimes.subscription_client import runner_link
+from app.modules.runtimes.subscription_client import RunnerAccountStatus, runner_link
 
 
 runner_settings_router = APIRouter(prefix="/runners", dependencies=[Depends(require_github_session)])
-RunnerDisplayStatus = Literal["unregistered", "legacy", "connection_error", "login_required", "authenticated", "unknown"]
+ConnectedRunnerStatus = RunnerAccountStatus | Literal["connection_error"]
+RunnerDisplayStatus = ConnectedRunnerStatus | Literal["unregistered", "legacy"]
 
 
 class RunnerSettings(RuntimeContract):
@@ -34,6 +35,12 @@ class RunnerBindingUpdate(RuntimeContract):
 
     runner_id: ProfileId | None
     expected: ProfileId | None
+
+
+class AntigravityAccountStatus(RuntimeContract):
+    """공식 CLI에서 확인한 로그인 상태와 실행기 연결 오류만 공개"""
+
+    status: ConnectedRunnerStatus
 
 
 class CodexAccountRequest(RuntimeContract):
@@ -79,16 +86,28 @@ class CodexAccountResponse(RuntimeContract):
         return self
 
 
+def _connected_account_status(
+    settings: RuntimeProfileSettings, runtime: SubscriptionKind, runner_id: str,
+) -> ConnectedRunnerStatus:
+    """등록된 루프백 실행기에서 자신의 공급자와 계정 상태 확인"""
+    try:
+        return runner_link(settings, runtime, runner_id).account_status(runtime)
+    except (ValueError, RunnerRequestError):
+        return "connection_error"
+
+
 def _runner_status(settings: RuntimeProfileSettings, runtime: SubscriptionKind, runner_id: str | None) -> RunnerDisplayStatus:
     """선택 없음을 구분하고 이름 있는 실행기에만 인증된 상태를 질의"""
     if runner_id is None:
         return "unregistered"
-    try:
-        link = runner_link(settings, runtime, runner_id)
-        # 이전 서버에 새 상태 엔드포인트를 요구하지 않고 프로필 준비 조회는 그대로 사용
-        return "legacy" if runner_id == LEGACY_RUNNER_ID else link.account_status(runtime)
-    except (ValueError, RunnerRequestError):
-        return "connection_error"
+    if runner_id == LEGACY_RUNNER_ID:
+        # 이전 서버는 포트와 내부 토큰 설정만 확인하여 기존 연결 계약을 유지
+        try:
+            runner_link(settings, runtime, runner_id)
+            return "legacy"
+        except (ValueError, RunnerRequestError):
+            return "connection_error"
+    return _connected_account_status(settings, runtime, runner_id)
 
 
 @runner_settings_router.get("", summary="공급자별 등록 가능한 실행기와 로그인 상태 조회")
@@ -105,6 +124,24 @@ def read_runner_settings() -> list[RunnerSettings]:
         result.append(RunnerSettings(runtime=runtime, candidates=candidates, runner_id=runner_id,
                                      status=_runner_status(settings, runtime, runner_id)))
     return result
+
+
+@runner_settings_router.get("/antigravity/account", summary="등록된 Antigravity의 공식 CLI 로그인 상태 확인")
+def read_antigravity_account(
+    runner_id: Annotated[ProfileId, Query()], response: Response,
+) -> AntigravityAccountStatus:
+    """현재 등록과 공급자를 확인하고 기존 상태 계약으로 로그인 여부만 조회"""
+    try:
+        settings = load_runtime_profiles()
+    except RuntimeProfileError:
+        raise HTTPException(status_code=503, detail="런타임 실행기 설정 파일을 확인해 주세요.") from None
+    runtime = "antigravity_cli"
+    current = active_runner_id(settings, runtime)
+    if current in (None, LEGACY_RUNNER_ID) or current != runner_id:
+        raise HTTPException(status_code=409, detail="현재 등록된 Antigravity 실행기를 다시 확인해 주세요.")
+
+    response.headers["Cache-Control"] = "no-store"
+    return AntigravityAccountStatus(status=_connected_account_status(settings, runtime, runner_id))
 
 
 @runner_settings_router.post("/codex/account", response_model_exclude_none=True, summary="등록된 Codex의 공식 계정 연결 관리")

@@ -112,6 +112,8 @@ P4-04의 `POST /api/runtime/runners/codex/account`는 관리 세션과 `X-Office
 
 `GET /api/runtime/codex/models`는 등록된 실행기가 ChatGPT 로그인 상태에서 공식 `model/list`로 조회한 모델 ID와 모델별 지원 강도를 제공한다. `PUT /api/runtime/profiles/{profile_id}/codex`는 관리 세션·변경 헤더와 현재 계정 목록을 다시 확인하고 실행기 또는 편집 대상이 바뀌었으면 저장을 거절한다. 저장된 `codex.model_id`와 선택적 `codex.effort`는 프로필 설정과 표시에서 사용하며 P4-06 전에는 워커 실행 입력에 전달하지 않는다. [Codex 모델 설정](../../agent-server/README.md#codex-모델-및-추론-강도-설정)
 
+P4-05의 `GET /api/runtime/runners/antigravity/account`는 관리 세션과 현재 등록 ID를 확인하고 기존 루프백 상태 계약으로 공식 CLI의 로그인 여부를 조회한다. 사용자는 전용 홈의 `agy login --no-browser` 또는 `agy logout`을 터미널에서 실행한다. 로그인 성공은 유료 플랜의 증명이 아니며, 기존 운영자 확인·크레딧·포함량 검사를 적용한다. 실행기가 인증 실패를 관측하면 이전 플랜 확인을 폐기한다. [Antigravity 계정 연결 및 변경](../../agent-server/README.md#오피스의-google-로그인-확인과-계정-변경)
+
 ## 7. GPT ↔ Gemini 협업
 
 P4-01은 [PM 계획 등록·진행 경로](../../backend/app/modules/orchestration/plan_repository.py)에 승인된 스냅샷과 선행 단계 인계를 연결한다. `POST /api/tasks/commands`에서 `role_id: pm`, `routing_mode: orchestrated`, 접근 가능한 `project_id`, `runtime: {"mode":"automatic","capability":"text"}`로 요청한다. 명령 등록 헤더는 기존 `X-Office-Action: task-command-create`를 사용한다. 요청한 프로젝트에 읽기 스냅샷이 있어야 한다. 자동 런타임 PM 요청은 현재 API에서 사용하며 기존 웹 PM 명령은 기존 계획 경로를 사용한다.

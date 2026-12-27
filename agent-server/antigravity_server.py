@@ -71,8 +71,11 @@ class AntigravityRunner(ThreadingHTTPServer):
             if self.stopping.is_set() or self.active is not None or self.disabled or len(self.attempts) >= MAX_ATTEMPTS:
                 return {"ready": False, "error_code": "configuration"}
             try:
-                return agy.readiness(options, confirmed=self.confirmed, deadline=monotonic() + PROBE_SECONDS,
-                                     cancelled=self.stopping)
+                state = agy.readiness(options, confirmed=self.confirmed, deadline=monotonic() + PROBE_SECONDS,
+                                      cancelled=self.stopping)
+                if state.get("error_code") == "authentication":
+                    self.confirmed = False
+                return state
             except agy.AgyError:
                 self.disabled = True
                 return {"ready": False, "error_code": "configuration"}
@@ -83,8 +86,11 @@ class AntigravityRunner(ThreadingHTTPServer):
             if self.stopping.is_set() or self.active is not None or self.disabled:
                 return {"models": [], "error_code": "configuration"}
             try:
-                return agy.model_catalog(confirmed=self.confirmed, deadline=monotonic() + PROBE_SECONDS,
-                                         cancelled=self.stopping)
+                catalog = agy.model_catalog(confirmed=self.confirmed, deadline=monotonic() + PROBE_SECONDS,
+                                            cancelled=self.stopping)
+                if catalog.get("error_code") == "authentication":
+                    self.confirmed = False
+                return catalog
             except agy.AgyError:
                 self.disabled = True
                 return {"models": [], "error_code": "configuration"}
@@ -96,6 +102,9 @@ class AntigravityRunner(ThreadingHTTPServer):
                 return "unknown"
             try:
                 code = agy.login_status(monotonic() + 3, self.stopping)
+                # 로그아웃을 관측한 서버에서 이전 계정의 수동 플랜 확인 재사용 방지
+                if code == 1:
+                    self.confirmed = False
                 return {0: "authenticated", 1: "login_required"}.get(code, "unknown")
             except agy.AgyError as error:
                 if error.code == "cleanup_failed":
@@ -130,6 +139,9 @@ class AntigravityRunner(ThreadingHTTPServer):
                 return {**response, "status": "cancelled"}
             if not state["ready"]:
                 error = state.get("error_code", "configuration")
+                if error == "authentication":
+                    with self.lock:
+                        self.confirmed = False
                 status = "timed_out" if error == "timeout" else "failed"
                 return {**response, "status": status, "error_code": error, "quota_reset_at": state.get("quota_reset_at")}
             agy.execute(options, self.expected, deadline, attempt.cancelled)

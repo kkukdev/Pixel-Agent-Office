@@ -84,6 +84,7 @@ export function RuntimeSettingsPanel() {
             <RuntimeRunnerSettings
                 saving={pending}
                 runRequest={run}
+                onAccountGuideOpened={() => setEditing(null)}
                 onChanged={() => { setEditing(null); refresh() }}
             />
             {profiles}

@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from 'react'
 import { getErrorMessage } from '../../../shared/api/apiClient'
 import { AlertBanner, Badge, Button, ConfirmDialog, Panel } from '../../../shared/ui'
 import type { RunModelSettingsRequest } from '../model/useModelSettingsRequest'
+import { AntigravityAccountControls } from './AntigravityAccountControls'
 import { CodexAccountControls } from './CodexAccountControls'
 import { readRunnerSettings, runnerStates, saveRunnerBinding, type RunnerSettings } from './runnerSettingsApi'
 import { runtimeLabels } from './runtimeApi'
@@ -11,6 +12,7 @@ import { runtimeLabels } from './runtimeApi'
 interface RunnerSettingsProps {
     saving: boolean
     runRequest: RunModelSettingsRequest
+    onAccountGuideOpened: () => void
     onChanged: () => void
 }
 
@@ -18,23 +20,24 @@ interface RunnerBindingFormProps {
     settings: RunnerSettings
     saving: boolean
     onSave: (settings: RunnerSettings, runnerId: string | null) => Promise<void>
+    onAccountGuideOpened: () => void
+    onAccountChecked: () => void
 }
 
 /** 한 공급자의 허용 실행기 선택과 등록·변경·해제 입력 */
-function RunnerBindingForm({ settings, saving, onSave }: RunnerBindingFormProps) {
+function RunnerBindingForm({ settings, saving, onSave, onAccountGuideOpened, onAccountChecked }: RunnerBindingFormProps) {
     const pickerId = useId()
     const [draft, setDraft] = useState(settings.runner_id ?? '')
     const [confirmOpen, setConfirmOpen] = useState(false)
     const label = runtimeLabels[settings.runtime]
     const hasCurrentChoice = settings.runner_id !== null && settings.candidates.includes(settings.runner_id)
-    const managesCodexAccount = settings.runtime === 'codex_cli' && hasCurrentChoice && settings.runner_id !== null
     const canSave = !saving && settings.candidates.includes(draft) && draft !== settings.runner_id
     const canDisconnect = settings.runner_id !== null && settings.runner_id !== 'legacy'
 
     return (
         <li>
             <strong>{label}</strong>
-            {(!managesCodexAccount || settings.status === 'connection_error') && (
+            {(!hasCurrentChoice || (settings.runtime === 'codex_cli' && settings.status === 'connection_error')) && (
                 <div><Badge tone={settings.status === 'connection_error' ? 'warning' : 'neutral'}>{runnerStates[settings.status]}</Badge></div>
             )}
             {settings.candidates.length === 0 && <p>운영자가 지정한 실행기가 없습니다.</p>}
@@ -58,8 +61,11 @@ function RunnerBindingForm({ settings, saving, onSave }: RunnerBindingFormProps)
                     <Button size="sm" variant="secondary" disabled={saving} onClick={() => setConfirmOpen(true)}>등록 해제</Button>
                 )}
             </div>
-            {managesCodexAccount && settings.runner_id && (
-                <CodexAccountControls key={settings.runner_id} runnerId={settings.runner_id} saving={saving} />
+            {hasCurrentChoice && settings.runner_id && (
+                settings.runtime === 'codex_cli'
+                    ? <CodexAccountControls key={settings.runner_id} runnerId={settings.runner_id} saving={saving} />
+                    : <AntigravityAccountControls key={settings.runner_id} runnerId={settings.runner_id} initialStatus={settings.status}
+                        saving={saving} onAccountGuideOpened={onAccountGuideOpened} onAccountChecked={onAccountChecked} />
             )}
             <ConfirmDialog
                 open={confirmOpen}
@@ -75,7 +81,7 @@ function RunnerBindingForm({ settings, saving, onSave }: RunnerBindingFormProps)
 }
 
 /** 공급자별 실행기 등록 상태 갱신과 다른 런타임 설정 쓰기의 동시 요청 방지 */
-export function RuntimeRunnerSettings({ saving, runRequest, onChanged }: RunnerSettingsProps) {
+export function RuntimeRunnerSettings({ saving, runRequest, onAccountGuideOpened, onChanged }: RunnerSettingsProps) {
     const [revision, setRevision] = useState(0)
     const [response, setResponse] = useState<{ revision: number; data: RunnerSettings[] } | { revision: number; error: string } | null>(null)
     const [feedback, setFeedback] = useState<{ error: boolean; message: string } | null>(null)
@@ -112,13 +118,17 @@ export function RuntimeRunnerSettings({ saving, runRequest, onChanged }: RunnerS
             className="runtime-runner-settings"
             title="구독 실행기"
             subtitle="이 설치에서 운영자가 지정한 실행기를 선택하고 계정을 연결합니다."
-            actions={<Button size="sm" onClick={() => setRevision((value) => value + 1)} disabled={!current || saving}>연결 상태 새로고침</Button>}
+            actions={<Button size="sm" onClick={() => {
+                setRevision((value) => value + 1)
+                onChanged()
+            }} disabled={!current || saving}>연결 상태 새로고침</Button>}
         >
             {!current && <p role="status">실행기 연결을 확인하는 중입니다.</p>}
             {current && 'error' in current && <AlertBanner tone="danger">{current.error}</AlertBanner>}
             {current && 'data' in current && (
                 <ul className="runtime-profile-list">
-                    {current.data.map((settings) => <RunnerBindingForm key={settings.runtime} settings={settings} saving={saving} onSave={save} />)}
+                    {current.data.map((settings) => <RunnerBindingForm key={settings.runtime} settings={settings} saving={saving} onSave={save}
+                        onAccountGuideOpened={onAccountGuideOpened} onAccountChecked={onChanged} />)}
                 </ul>
             )}
             {feedback && <AlertBanner tone={feedback.error ? 'danger' : 'success'} compact>{feedback.message}</AlertBanner>}

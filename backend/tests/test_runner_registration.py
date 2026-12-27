@@ -176,6 +176,28 @@ runners:
         self.assertEqual(self.client.get("/api/runtime/antigravity/models").status_code, 503)
         self.assertTrue(all(path == "/internal/runtime/status" for _, path, _, _ in self.requests))
 
+    def test_antigravity_account_check_reads_only_current_runner_login_status(self) -> None:
+        """등록된 실행기의 미인증·로그인·로그아웃·미확인 상태를 캐시 없이 조회"""
+        path = f"{BASE_URL}/antigravity/account"
+        params = {"runner_id": "agy-local"}
+        self.assertEqual(self._make_client(authorized=False).get(path, params=params).status_code, 401)
+        self.assertEqual(self.client.get(path, params=params).status_code, 409)
+        self.assertEqual(self._put(AGY, "agy-local", None).status_code, 204)
+        self.assertEqual(self.client.get(path, params={"runner_id": "codex-local"}).status_code, 409)
+        self.assertEqual(self.client.get(path, params={"runner_id": "http://example.test"}).status_code, 422)
+        self.assertEqual(self.requests, [])
+        for state in ("login_required", "authenticated", "login_required", "unknown"):
+            self.sessions[AGY] = state
+            response = self.client.get(path, params=params)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"status": state})
+            self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.requests, [(AGY, "/internal/runtime/status", f"Bearer {AGY_TOKEN}", {})] * 4)
+        self.assertEqual(self._put(AGY, "agy-wrong", "agy-local").status_code, 204)
+        self.assertEqual(self.client.get(path, params=params).status_code, 409)
+        self.assertEqual(self.client.get(path, params={"runner_id": "agy-wrong"}).json(), {"status": "connection_error"})
+        self.assertEqual(self.requests[-1], (CODEX, "/internal/runtime/status", f"Bearer {CODEX_TOKEN}", {}))
+
     def test_codex_account_actions_require_session_header_and_current_binding(self) -> None:
         """관리 세션, 변경 헤더, 요청 형식과 등록된 실행기 일치 검증"""
         path = f"{BASE_URL}/codex/account"

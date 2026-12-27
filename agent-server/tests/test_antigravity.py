@@ -149,6 +149,44 @@ class AntigravityHttpTests(unittest.TestCase):
         self.cli.side_effect = [(0, b"agy 1.6.4", b""), (1, b"", b"credential detail")]
         self.assertEqual(self.post(STATUS_PATH, {}), (200, {"runtime": "antigravity_cli", "account_status": "login_required"}))
 
+    def test_login_status_and_plan_confirmation_remain_independent(self) -> None:
+        """로그인되어도 개인 유료 플랜 확인이 없거나 로그아웃하면 모델 조회·실행 차단"""
+        self.server.confirmed = False
+        self.assertEqual(self.post(STATUS_PATH, {})[1]["account_status"], "authenticated")
+        self.cli.reset_mock()
+        self.assertEqual(self.post(READINESS_PATH, PROFILE)[1], {"ready": False, "error_code": "authentication"})
+        self.assertEqual(self.post(MODELS_PATH, {})[1], {"models": [], "error_code": "authentication"})
+        self.assertEqual(self.post(EXECUTE_PATH, self.request)[1]["error_code"], "authentication")
+        self.cli.assert_not_called()
+
+        def logged_out(args: tuple[str, ...], deadline: float, cancelled: Event) -> tuple[int, bytes, bytes]:
+            """플랜 확인이 있었던 사용자가 공식 CLI에서 로그아웃한 상태 모사"""
+            if args[-2:] == ("login", "--status"):
+                return 1, b"", b"unavailable account"
+            return self._invoke(args, deadline, cancelled)
+
+        second_attempt = {key: str(uuid4()) for key in self.request["attempt"]}
+        for path, request, key, expected in (
+            (STATUS_PATH, {}, "account_status", "login_required"),
+            (MODELS_PATH, {}, "error_code", "authentication"),
+            (READINESS_PATH, PROFILE, "error_code", "authentication"),
+            (EXECUTE_PATH, {**self.request, "attempt": second_attempt}, "error_code", "authentication"),
+        ):
+            with self.subTest(path=path):
+                self.server.confirmed = True
+                self.cli.reset_mock()
+                self.cli.side_effect = logged_out
+                self.assertEqual(self.post(path, request)[1][key], expected)
+                self.assertFalse(self.server.confirmed)
+                self.assertTrue(all(call.args[0][-1] in ("--version", "--status") for call in self.cli.call_args_list))
+
+                self.cli.side_effect = self._invoke
+                self.assertEqual(self.post(STATUS_PATH, {})[1]["account_status"], "authenticated")
+                self.cli.reset_mock()
+                self.assertEqual(self.post(MODELS_PATH, {})[1], {"models": [], "error_code": "authentication"})
+                self.assertEqual(self.post(READINESS_PATH, PROFILE)[1], {"ready": False, "error_code": "authentication"})
+                self.cli.assert_not_called()
+
     def test_profile_and_fixture_constraints(self) -> None:
         """토큰, 작업 공간 해시, 임의 지시와 지원되지 않는 강도 거절"""
         self.assertEqual(self.post(READINESS_PATH, PROFILE, token="bad")[0], 401)

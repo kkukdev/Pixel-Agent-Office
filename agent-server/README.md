@@ -220,7 +220,27 @@ docker compose -f compose.antigravity.yaml run --rm --entrypoint /opt/agy/agy an
 docker compose -f compose.antigravity.yaml run --rm --entrypoint /opt/agy/agy antigravity-read login --no-browser
 ```
 
-CLI 메뉴에서 계정과 유료 플랜 확인을 마친 사용자가 아래 명령으로 서버를 시작합니다. `--confirm-subscription-only`는 본인 구독 플랜과 비용 차단에 대한 운영자 확인입니다. 서버는 버전, 로그인 상태, 명시적 크레딧 설정과 선택 모델의 두 포함량 창을 다시 검사합니다. 인식하지 못한 카탈로그나 사용량 응답은 실행 불가로 처리합니다.
+### 오피스의 Google 로그인 확인과 계정 변경
+
+`모델 설정 → 런타임 → 구독 실행기`에서 Antigravity 실행기를 등록하고 **Google 로그인 안내**를 엽니다. 위와 같은 전용 홈을 사용합니다. 브라우저를 직접 열 수 있는 환경에서는 공식 CLI의 `agy login`을 사용합니다. SSH나 위 Compose의 터미널에서는 `login --no-browser`로 출력된 공식 링크를 열고 승인 코드를 같은 CLI 프롬프트에 직접 입력합니다. 고정 버전 `1.6.4`에서는 P4-05의 터미널 경로를 사용합니다. [공식 CLI 명령](https://antigravity.google/docs/cli/reference/) · [공식 ACP 안내](https://antigravity.google/docs/ide/extensions/acp/)
+
+계정을 바꾸거나 로그아웃하려면 실행 중인 Antigravity 서버를 먼저 중지합니다. 위 준비 환경의 `agent-server/` 터미널에서 아래 명령으로 **같은 전용 홈**의 공식 CLI를 로그아웃합니다. 계정을 바꿀 때는 이어서 위의 로그인 명령을 다시 실행합니다.
+
+```bash
+docker compose -f compose.antigravity.yaml run --rm --entrypoint /opt/agy/agy antigravity-read logout
+```
+
+같은 루프백의 오피스에서 상태만 확인하려면 아래와 같이 플랜 확인 플래그 없이 실행기를 시작한 뒤 **로그인 결과 확인**을 누릅니다. 서버는 `agy login --status`의 종료 코드만 로그인 여부로 정규화합니다. **안내 취소**는 오피스의 안내를 닫고, 터미널의 CLI는 사용자 본인이 종료합니다.
+
+```bash
+docker compose -f compose.antigravity.yaml run --rm --name pixel-office-antigravity-account antigravity-read
+```
+
+### 개인 유료 플랜의 읽기 PoC 실행
+
+읽기 PoC를 사용하려면 상태 확인용 실행기를 중지한 뒤 같은 홈의 공식 화면에서 새 계정의 **유료 Google AI Pro·Ultra 개인 플랜**과 **Use AI Credits 꺼짐**을 확인합니다. `--confirm-subscription-only`는 본인 구독 플랜과 비용 차단에 대한 운영자 확인입니다. 확인 없이 시작한 실행기는 모델 목록과 읽기 실행을 차단합니다. 서버가 로그아웃이나 인증 조건 실패를 감지하면 이전 플랜 확인을 폐기하므로, 다시 로그인하더라도 운영자가 확인한 뒤 서버를 재시작해야 합니다.
+
+플랜 확인을 마친 사용자가 아래 명령으로 읽기 서버를 시작합니다. 서버는 버전, 로그인 상태, 명시적 크레딧 설정과 선택 모델의 두 포함량 창을 다시 검사합니다. 인식하지 못한 카탈로그나 사용량 응답은 실행 불가로 처리합니다.
 
 ```bash
 docker compose -f compose.antigravity.yaml run --rm --name pixel-office-antigravity-read antigravity-read --confirm-subscription-only

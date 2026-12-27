@@ -21,6 +21,9 @@ export interface RunnerSettings {
     status: keyof typeof runnerStates
 }
 
+export type AntigravityAccountStatus = Extract<RunnerSettings['status'],
+    'login_required' | 'authenticated' | 'unknown' | 'connection_error'>
+
 /** 서버가 등록 화면에 공개하는 실행기 식별자 형식 검증 */
 function isRunnerId(value: unknown): value is string {
     return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value)
@@ -46,6 +49,19 @@ export async function readRunnerSettings(signal: AbortSignal): Promise<RunnerSet
         throw new Error('실행기 설정 응답 형식을 확인해 주세요.')
     }
     return data
+}
+
+/** 로그인·로그아웃은 CLI에서 처리한 뒤 현재 Antigravity 실행기 상태만 확인 */
+export async function readAntigravityAccountStatus(runnerId: string, signal: AbortSignal): Promise<AntigravityAccountStatus> {
+    const query = new URLSearchParams({ runner_id: runnerId })
+    const result = await requestJson<{ status?: unknown }>('/api/runtime/runners/antigravity/account?' + query, {
+        signal, fallbackMessage: 'Antigravity의 Google 로그인 상태를 확인하지 못했습니다.',
+    })
+    const status = result?.status
+    if (status !== 'login_required' && status !== 'authenticated' && status !== 'unknown' && status !== 'connection_error') {
+        throw new Error('Antigravity 로그인 상태 응답을 확인해 주세요.')
+    }
+    return status
 }
 
 /** 실행기 ID를 등록하거나 해제하고 조회 이후의 다른 변경을 보호 */
