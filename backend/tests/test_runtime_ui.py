@@ -95,21 +95,12 @@ class RuntimeScreenFixture(unittest.TestCase):
                 "private": {"allowed_profiles": ["existing-api"], "automatic": {"text": "existing-api"}},
             },
         })
-        self.rules = Mock(return_value=self.settings)
-        for module in (runtime_profiles, runtime_router, service, plan_repository, runtime_execution):
-            self.enterContext(patch.object(module, "load_runtime_profiles", self.rules))
+        self._configure_runtime_boundary(root)
         models = RoleModels(primary=ModelReference(provider="nvidia", model_id="test-model", max_tokens=256))
         for module in (command_runner, runtime_profiles, runtime_router):
             self.enterContext(patch.object(module, "resolve_role_models", return_value=models))
         self.enterContext(patch.object(runtime_router, "provider_has_key", return_value=True))
         self.api_key = self.enterContext(patch.object(runtime_execution, "provider_has_key", return_value=True))
-        self.runner = Mock(spec=SubscriptionRunner)
-        self.runner.readiness.side_effect = self._readiness
-        self.runner.execute.side_effect = lambda request: RuntimeResult(
-            attempt=request.attempt, status="completed", summary="승인 자료 요약",
-        )
-        for module in (runtime_router, runtime_execution):
-            self.enterContext(patch.object(module, "configured_subscription_runner", return_value=self.runner))
         self.catalog_permissions = self.enterContext(
             patch.object(runtime_router, "get_reviewable_repositories", return_value={PROJECT_ID: PROJECT}),
         )
@@ -120,6 +111,19 @@ class RuntimeScreenFixture(unittest.TestCase):
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
         self.worker = unified_dispatch.UnifiedTaskClaimer(roles=["developer"], include_reviews=False)
+
+    def _configure_runtime_boundary(self, _root: Path) -> None:
+        """UI·PM 회귀에 사용하는 런타임 설정과 구독 실행기의 테스트 대역 구성"""
+        self.rules = Mock(return_value=self.settings)
+        for module in (runtime_profiles, runtime_router, service, plan_repository, runtime_execution):
+            self.enterContext(patch.object(module, "load_runtime_profiles", self.rules))
+        self.runner = Mock(spec=SubscriptionRunner)
+        self.runner.readiness.side_effect = self._readiness
+        self.runner.execute.side_effect = lambda request: RuntimeResult(
+            attempt=request.attempt, status="completed", summary="승인 자료 요약",
+        )
+        for module in (runtime_router, runtime_execution):
+            self.enterContext(patch.object(module, "configured_subscription_runner", return_value=self.runner))
 
     def _session(self) -> GitHubSession:
         """네트워크나 인증 파일을 읽지 않는 테스트 관리자 세션 반환"""
