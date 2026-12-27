@@ -155,7 +155,49 @@ uv run --no-sync python -B -m app.tasks.unified_worker --runtime-task-id "$CLI_T
 
 `모델 설정 → 런타임 → 구독 실행기`에서 허용 실행기를 등록하거나 변경·해제합니다. 선택은 같은 설정 파일의 `runner_bindings`에 저장됩니다. 공급자의 선택 항목이 생기기 전에는 기존 `AGENT_SERVER_RUNTIME_PORT`·`AGENT_SERVER_RUNTIME_TOKEN` 단일 연결을 계속 사용할 수 있습니다. 등록 해제는 `null`로 저장되어 기존 단일 연결로 자동 복귀하지 않습니다. 기존 단일 연결을 다시 사용하려면 해당 공급자의 `runner_bindings` 항목을 운영자가 제거합니다.
 
-등록된 실행기는 토큰으로 인증한 `POST /internal/runtime/status`의 공급자 식별을 먼저 확인합니다. 빈 JSON 요청은 로그인 상태를 확인하며 `{"check_account":false}`는 공급자 식별만 반환합니다. 인증 상태는 실행 가능 여부와 별개입니다. 실제 실행과 모델 목록은 각 실행기의 기존 계정·구독 정책을 따릅니다. 현재 동봉된 Antigravity 서버는 상태 계약을 지원하고, 기존 단독 Codex PoC의 계정 로그인과 통합 서버 실행은 P4-04의 범위입니다.
+등록된 실행기는 토큰으로 인증한 `POST /internal/runtime/status`의 공급자 식별을 먼저 확인합니다. 빈 JSON 요청은 로그인 상태를 확인하며 `{"check_account":false}`는 공급자 식별만 반환합니다. 인증 상태는 실행 가능 여부와 별개입니다. Codex 공식 계정 관리는 아래 전용 서버에서, Antigravity 실행과 모델 목록은 기존 구독 실행기에서 제공합니다.
+
+## Codex 공식 ChatGPT 계정 연결
+
+[계정 연결 Compose](compose.codex-account.yaml)는 Linux의 `127.0.0.1:8081`에 실행기를 띄우고, 공식 Codex App Server `0.180.0`을 전용 홈의 stdio 자식 프로세스로 실행합니다. 브라우저의 동의 콜백은 App Server가 `127.0.0.1:1455` 또는 대체 포트 `1457`에서 직접 처리합니다. 계정 이메일과 자격 증명은 오피스 API·워커·브라우저 설정 응답에 전달되지 않습니다. [공식 계정 프로토콜](https://learn.chatgpt.com/docs/app-server#authentication) · [0.180.0 콜백 구현](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/login/src/server.rs)
+
+### Linux 실행기 준비
+
+1. 사용자 직접 실행으로 [공식 0.180.0 패키지와 전용 홈 준비 절차](#codex-cli-실계정-읽기-검증)를 따릅니다. 계정 연결에는 별도의 빈 홈을 사용하고 UID/GID `1000:1000`, 권한 `0700`으로 설정합니다. 이 홈의 로그인은 설정 화면에서 시작합니다.
+2. 저장소 밖에 UID 1000이 읽을 수 있는 32~128자 URL-safe 내부 토큰 파일을 준비합니다. API·워커 프로세스의 `AGENT_SERVER_RUNNER_CODEX_LOCAL_TOKEN`에 같은 값을 지정하고 [프로필 예제](../config/runtime-profiles.example.yaml)에 따라 `codex-local`을 포트 8081로 선언합니다.
+3. API·워커와 실행기가 같은 루프백에 접근할 수 있는 Linux 테스트 호스트를 사용합니다. 계정용 Compose는 콜백 때문에 호스트 네트워크를 사용하므로 호스트에서 OpenAI 인증에 필요한 egress를 제한합니다. API·워커가 별도 브리지 네트워크에 있는 기본 배포에는 이 루프백 연결을 그대로 적용할 수 없습니다.
+
+Linux 호스트의 `agent-server/`에서 패키지와 전용 홈, 토큰 파일의 실제 절대경로를 지정한 뒤 실행합니다.
+
+```bash
+export AGENT_SERVER_CODEX_PACKAGE=/absolute/path/to/codex-package
+export AGENT_SERVER_CODEX_HOME=/absolute/path/to/private-codex-account-home
+export AGENT_SERVER_CODEX_TOKEN_FILE=/absolute/path/to/codex-runner-token
+"$AGENT_SERVER_CODEX_PACKAGE/bin/codex" --version
+docker compose build
+docker compose -f compose.codex-account.yaml config --quiet
+docker compose -f compose.codex-account.yaml up -d --no-build --pull never
+```
+
+### 브라우저 동의와 상태 확인
+
+`모델 설정 → 런타임 → 구독 실행기`에서 `codex-local`을 등록하고 **ChatGPT로 로그인**을 누릅니다. 같은 호스트의 브라우저를 사용합니다. 원격 Linux 호스트에서 실행기를 운영하는 경우 브라우저가 실행되는 PC에서 승인·대체 포트를 루프백으로 SSH 포워딩한 다음 로그인합니다.
+
+```bash
+ssh -N -L 127.0.0.1:1455:127.0.0.1:1455 -L 127.0.0.1:1457:127.0.0.1:1457 user@linux-host
+```
+
+공식 페이지에서 계정 동의를 마치면 열린 설정 화면에서 지원 개인 플랜 확인 여부를 표시합니다. 동의 대기는 5분 뒤 만료됩니다. 동의 페이지가 열리지 않으면 화면의 **공식 동의 페이지** 링크를 사용합니다. 로그인 취소·거절·만료 뒤 다시 시도할 수 있습니다. **ChatGPT 연결 해제**는 이 실행기의 계정에서 로그아웃하고, **등록 해제**는 오피스에서 실행기 선택을 해제합니다.
+
+### Codex 모델 및 추론 강도 설정
+
+`config/runtime-profiles.yaml`에 [예시](../config/runtime-profiles.example.yaml)와 같이 `profiles.codex-read`의 `runtime: codex_cli`와 `runners.codex-local`의 포트 8081을 선언합니다. ChatGPT 로그인 완료 후 **모델 설정 → 런타임 → 런타임 프로필 → codex-read → 모델 설정 편집**에서 모델 ID와 해당 모델의 추론 강도를 선택합니다. `모델 기본값`은 추론 강도를 따로 지정하지 않는 선택입니다. 저장한 값은 같은 프로필의 `codex.model_id`와 선택적 `codex.effort`로 유지됩니다.
+
+모델 목록은 등록된 실행기의 공식 App Server `model/list` 응답을 사용합니다. 저장 시 목록을 다시 확인해 현재 계정에서 더 이상 선택할 수 없는 조합을 거절합니다. 조회와 저장은 모델 응답 생성 없이 진행되며, 저장값은 P4-06 전까지 실행에 전달하지 않습니다. [공식 모델 목록 프로토콜](https://learn.chatgpt.com/docs/app-server#list-models-modellist)
+
+### 추가 크레딧 차단 전 읽기 계약 검증
+
+로그인 후에도 공통 준비 상태는 `credits_not_blocked`입니다. 서버 기본 모드는 실행 요청에도 같은 코드로 응답합니다. `--fixture-only`로 별도 검증 서버를 시작한 경우에만 `poc:codex-read`와 `poc-fixture`, 샘플 해시, `read-only`가 일치하는 내부 요청으로 파일을 로컬에서 읽습니다. 이 옵션으로도 워커의 준비 게이트는 열리지 않습니다. 설치 없이 계정 RPC, 고정 샘플 읽기, 중복·시간 초과·취소를 검증하려면 `agent-server/`에서 `python -B -m unittest discover -s tests -p test_codex_server.py -v`를 실행합니다.
 
 ## Antigravity CLI 개인 구독 읽기 PoC
 

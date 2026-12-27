@@ -62,6 +62,39 @@ class AntigravityModelCatalog(RuntimeContract):
         return self
 
 
+CodexModelId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}$")]
+CodexEffort = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")]
+
+
+class CodexOptions(RuntimeContract):
+    """계정 목록에서 선택한 모델 식별자와 선택적 추론 강도 설정"""
+
+    model_id: CodexModelId
+    effort: CodexEffort | None = None
+
+
+class CodexModel(RuntimeContract):
+    """공식 모델 목록에서 모델 식별자와 허용 강도만 공개"""
+
+    model_id: CodexModelId
+    efforts: Annotated[list[CodexEffort], Field(max_length=16)]
+
+
+class CodexModelCatalog(RuntimeContract):
+    """중복과 비정상 응답을 차단하는 계정별 Codex 모델 목록"""
+
+    models: Annotated[list[CodexModel], Field(max_length=100)]
+
+    @model_validator(mode="after")
+    def check_unique_models(self) -> "CodexModelCatalog":
+        """브라우저 선택 값에 같은 모델이나 강도가 중복되는 응답 거절"""
+        if len({model.model_id for model in self.models}) != len(self.models) or any(
+            len(set(model.efforts)) != len(model.efforts) for model in self.models
+        ):
+            raise ValueError("Codex 모델 또는 추론 강도가 중복되었습니다.")
+        return self
+
+
 class RuntimeProfile(RuntimeContract):
     """실행기에 연결할 프로필 이름과 런타임 종류"""
 

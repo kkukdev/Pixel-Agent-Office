@@ -3,7 +3,6 @@
 import argparse
 import re
 import signal
-from dataclasses import dataclass, field
 from hashlib import sha256
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
@@ -13,7 +12,7 @@ from threading import Event, Lock
 from time import monotonic, time
 
 from adapters import antigravity as agy
-from server import FIXTURE_FILE, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler
+from server import ActiveAttempt, FIXTURE_FILE, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler, parse_attempt
 
 
 READINESS_PATH = "/internal/runtime/readiness"
@@ -24,19 +23,8 @@ CANCEL_PATH = "/internal/runtime/cancel"
 TOKEN_FILE = Path("/run/secrets/agent_server_runtime_token")
 FIXTURE_ID = "poc-fixture"
 FIXTURE_COMMAND = "poc:antigravity-read"
-ATTEMPT_FIELDS = ("task_id", "run_id", "attempt_id")
 MAX_ATTEMPTS = 3
 PROBE_SECONDS = 15
-
-
-def _attempt(value: object) -> tuple[str, ...]:
-    """정해진 UUID 세 개만 시도 식별자로 수용"""
-    if not isinstance(value, dict) or set(value) != set(ATTEMPT_FIELDS):
-        raise ValueError
-    ids = tuple(value[name] for name in ATTEMPT_FIELDS)
-    if any(not isinstance(item, str) or re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", item) is None for item in ids):
-        raise ValueError
-    return ids
 
 
 def _options(value: object) -> agy.ModelOptions:
@@ -47,15 +35,6 @@ def _options(value: object) -> agy.ModelOptions:
     if value.get("runtime") != "antigravity_cli" or not isinstance(profile, str) or re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", profile) is None:
         raise ValueError
     return agy.ModelOptions.parse(value.get("antigravity"))
-
-
-@dataclass
-class ActiveAttempt:
-    """다른 HTTP 요청이 동일 시도를 취소하고 정리를 기다리는 데 사용하는 상태"""
-
-    identity: tuple[str, ...]
-    cancelled: Event = field(default_factory=Event)
-    finished: Event = field(default_factory=Event)
 
 
 class AntigravityRunner(ThreadingHTTPServer):
@@ -127,7 +106,7 @@ class AntigravityRunner(ThreadingHTTPServer):
 
     def execute(self, request: dict[str, object], options: agy.ModelOptions) -> dict[str, object]:
         """확정된 샘플을 한 번 읽고 동일 시도에 정규화한 결과 반환"""
-        identity = _attempt(request["attempt"])
+        identity = parse_attempt(request["attempt"])
         response = {"attempt": request["attempt"]}
         remaining = request["deadline"] - time()
         if remaining <= 0:
@@ -202,7 +181,7 @@ class AntigravityRequestHandler(RunnerRequestHandler):
                     raise ValueError
                 result = {"runtime": "antigravity_cli", "account_status": self.server.account_status() if request == {} else "unknown"}
             elif self.path == CANCEL_PATH:
-                result = {"stopped": self.server.cancel(_attempt(request))}
+                result = {"stopped": self.server.cancel(parse_attempt(request))}
             elif self.path == READINESS_PATH:
                 result = self.server.readiness(_options(request))
             elif self.path == MODELS_PATH:
@@ -225,7 +204,7 @@ class AntigravityRequestHandler(RunnerRequestHandler):
             result = {"ready": False, "error_code": error.code}
             if self.path == EXECUTE_PATH:
                 try:
-                    _attempt(request["attempt"])
+                    parse_attempt(request["attempt"])
                 except ValueError:
                     self._respond(HTTPStatus.UNPROCESSABLE_CONTENT, {"error": "unsupported_request"})
                     return

@@ -4,40 +4,41 @@ import { getErrorMessage } from '../../../shared/api/apiClient'
 import { AlertBanner, Button } from '../../../shared/ui'
 import type { RunModelSettingsRequest } from '../model/useModelSettingsRequest'
 import {
-    antigravityEffortLabel, antigravityModelLabel, readAntigravityModels, saveAntigravityProfile,
-    type AntigravityModel, type AntigravityOptions, type RuntimeProfileStatus,
+    readSubscriptionModels, saveSubscriptionProfile, subscriptionEffortLabel, subscriptionLabels, subscriptionModelLabel,
+    type RuntimeProfileStatus, type SubscriptionModel, type SubscriptionOptions, type SubscriptionProvider,
 } from './runtimeApi'
 
-type ModelResult = { models: AntigravityModel[] } | { error: string }
+type ModelResult = { models: SubscriptionModel[] } | { error: string }
 type Feedback = { message: string; error: boolean }
 
-interface AntigravityProfileFormProps {
+interface SubscriptionProfileFormProps {
+    provider: SubscriptionProvider
     profile: RuntimeProfileStatus
     saving: boolean
     runRequest: RunModelSettingsRequest
     onSaved: (profile: RuntimeProfileStatus) => void
 }
 
-/** 계정 카탈로그를 확인해 한 Antigravity 프로필의 모델과 추론 강도 수정 */
-export function AntigravityProfileForm({ profile, saving, runRequest, onSaved }: AntigravityProfileFormProps) {
+/** 현재 계정 목록에 따라 구독 CLI 프로필의 모델과 추론 강도 수정 */
+export function SubscriptionProfileForm({ provider, profile, saving, runRequest, onSaved }: SubscriptionProfileFormProps) {
     const id = useId()
-    const stored = profile.antigravity ?? null
-    const [draft, setDraft] = useState<AntigravityOptions | null>(stored)
+    const stored = profile[provider] ?? null
+    const [draft, setDraft] = useState<SubscriptionOptions | null>(stored)
     const [result, setResult] = useState<ModelResult | null>(null)
     const [revision, setRevision] = useState(0)
     const [feedback, setFeedback] = useState<Feedback | null>(null)
 
     useEffect(() => {
         const controller = new AbortController()
-        void readAntigravityModels(controller.signal).then((models) => {
+        void readSubscriptionModels(provider, controller.signal).then((models) => {
             if (!controller.signal.aborted) setResult({ models })
         }).catch((error: unknown) => {
             if (!controller.signal.aborted) {
-                setResult({ error: getErrorMessage(error, 'Antigravity 모델을 조회하지 못했습니다.') })
+                setResult({ error: getErrorMessage(error, subscriptionLabels[provider] + ' 모델을 조회하지 못했습니다.') })
             }
         })
         return () => controller.abort()
-    }, [revision])
+    }, [provider, revision])
 
     const models = result && 'models' in result ? result.models : undefined
     const model = models?.find((entry) => entry.model_id === draft?.model_id)
@@ -50,7 +51,7 @@ export function AntigravityProfileForm({ profile, saving, runRequest, onSaved }:
         setFeedback(null)
         await runRequest(async (signal) => {
             try {
-                const updated = await saveAntigravityProfile(profile.profile_id, draft, stored, signal)
+                const updated = await saveSubscriptionProfile(provider, profile.profile_id, draft, stored, signal)
                 if (signal.aborted) return
                 onSaved(updated)
                 setFeedback({ message: '프로필 모델 설정을 저장했습니다.', error: false })
@@ -91,10 +92,10 @@ export function AntigravityProfileForm({ profile, saving, runRequest, onSaved }:
                             >
                                 <option value="" disabled>모델 선택</option>
                                 {draft && !model && (
-                                    <option value={draft.model_id} disabled>{antigravityModelLabel(draft.model_id)} · 사용 불가</option>
+                                    <option value={draft.model_id} disabled>{subscriptionModelLabel(provider, draft.model_id)} · 사용 불가</option>
                                 )}
                                 {models.map((entry) => (
-                                    <option key={entry.model_id} value={entry.model_id}>{antigravityModelLabel(entry.model_id)}</option>
+                                    <option key={entry.model_id} value={entry.model_id}>{subscriptionModelLabel(provider, entry.model_id)}</option>
                                 ))}
                             </select>
                         </div>
@@ -113,10 +114,10 @@ export function AntigravityProfileForm({ profile, saving, runRequest, onSaved }:
                             >
                                 <option value="">모델 기본값</option>
                                 {draft?.effort && !model?.efforts.includes(draft.effort) && (
-                                    <option value={draft.effort} disabled>{antigravityEffortLabel(draft.effort)} · 사용 불가</option>
+                                    <option value={draft.effort} disabled>{subscriptionEffortLabel(provider, draft.effort)} · 사용 불가</option>
                                 )}
                                 {model?.efforts.map((effort) => (
-                                    <option key={effort} value={effort}>{antigravityEffortLabel(effort)}</option>
+                                    <option key={effort} value={effort}>{subscriptionEffortLabel(provider, effort)}</option>
                                 ))}
                             </select>
                         </div>

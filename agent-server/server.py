@@ -2,11 +2,13 @@
 
 import json
 import re
+from dataclasses import dataclass, field
 from hmac import compare_digest
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socket import socket
+from threading import Event
 
 
 RUN_PATH = "/internal/runs"
@@ -20,17 +22,42 @@ MAX_FIXTURE_BYTES = 4096
 SOCKET_TIMEOUT_SECONDS = 5.0
 TOKEN_FILE = Path("/run/secrets/agent_server_poc_token")
 FIXTURE_FILE = Path("/workspace/workspace.txt")
+ATTEMPT_FIELDS = ("task_id", "run_id", "attempt_id")
 
 
-def read_fixture(fixture: Path) -> str:
-    """고정된 UTF-8 샘플 경로와 크기를 검증하고 비교용 원문 반환"""
+def parse_attempt(value: object) -> tuple[str, ...]:
+    """구독 실행기의 공통 시도 식별자 세 개를 UUID 형식으로 검증"""
+    if not isinstance(value, dict) or set(value) != set(ATTEMPT_FIELDS):
+        raise ValueError
+    ids = tuple(value[name] for name in ATTEMPT_FIELDS)
+    if any(not isinstance(item, str) or re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", item) is None for item in ids):
+        raise ValueError
+    return ids
+
+
+@dataclass
+class ActiveAttempt:
+    """별도 HTTP 요청에서 같은 시도의 취소 요청과 종료 확인에 사용하는 상태"""
+
+    identity: tuple[str, ...]
+    cancelled: Event = field(default_factory=Event)
+    finished: Event = field(default_factory=Event)
+
+
+def read_fixture_bytes(fixture: Path) -> bytes:
+    """고정 샘플 경로와 크기를 검증하고 해시 비교에 사용하는 바이트 반환"""
     if fixture.is_symlink() or not fixture.is_file():
         raise ValueError("Runner 작업 공간에 샘플 파일이 없습니다.")
     with fixture.open("rb") as source:
         content = source.read(MAX_FIXTURE_BYTES + 1)
     if not content or len(content) > MAX_FIXTURE_BYTES:
         raise ValueError("Runner 샘플 크기가 허용 범위를 벗어났습니다.")
-    return content.decode("utf-8").strip()
+    return content
+
+
+def read_fixture(fixture: Path) -> str:
+    """고정 샘플의 UTF-8 본문 반환"""
+    return read_fixture_bytes(fixture).decode("utf-8").strip()
 
 
 class RunnerRequestHandler(BaseHTTPRequestHandler):

@@ -1,4 +1,4 @@
-"""역할별 API 모델과 런타임 프로필 조회 및 Antigravity 설정 저장"""
+"""역할별 API 모델과 런타임 프로필 조회 및 구독 CLI 설정 저장"""
 
 from copy import deepcopy
 from os import getenv
@@ -15,7 +15,7 @@ from ruamel.yaml.error import YAMLError
 from app.core.paths import PROJECT_ROOT
 from app.modules.providers.provider_settings import RoleModels, resolve_role_models
 from app.modules.runtimes.contracts import (
-    AntigravityOptions, ProfileId, RuntimeCapability, RuntimeCommandChoice, RuntimeContract, RuntimeProfile,
+    AntigravityOptions, CodexOptions, ProfileId, RuntimeCapability, RuntimeCommandChoice, RuntimeContract, RuntimeProfile,
     RuntimeSelection, RuntimeWorkspace, SubscriptionKind,
 )
 
@@ -34,8 +34,8 @@ class RuntimeProfileConflict(RuntimeProfileError):
     """기존 선택이나 파일이 편집 중 변경된 경우"""
 
 
-class AntigravityProfileNotFound(LookupError):
-    """수정할 기존 Antigravity 프로필이 없는 경우"""
+class SubscriptionProfileNotFound(LookupError):
+    """요청 공급자에 수정할 기존 CLI 프로필이 없는 경우"""
 
 
 class RunnerNotAllowed(LookupError):
@@ -54,12 +54,15 @@ class RuntimeProfileDefinition(RuntimeContract):
 
     runtime: Literal["api", "codex_cli", "antigravity_cli"]
     antigravity: AntigravityOptions | None = None
+    codex: CodexOptions | None = None
 
     @model_validator(mode="after")
     def check_runtime_options(self) -> "RuntimeProfileDefinition":
         """런타임과 모델 옵션이 일치하는 선언만 허용"""
         if self.antigravity is not None and self.runtime != "antigravity_cli":
             raise ValueError("Antigravity 모델은 Antigravity CLI 프로필에만 지정할 수 있습니다.")
+        if self.codex is not None and self.runtime != "codex_cli":
+            raise ValueError("Codex 모델은 Codex CLI 프로필에만 지정할 수 있습니다.")
         return self
 
 
@@ -165,18 +168,25 @@ def save_runner_binding(runtime: SubscriptionKind, runner_id: str | None, *, exp
             raise RuntimeProfileError("런타임 실행기 설정을 저장할 수 없습니다.") from None
 
 
-def require_antigravity_profile(settings: RuntimeProfileSettings, profile_id: str) -> RuntimeProfileDefinition:
-    """런타임 설정에서 편집 가능한 기존 Antigravity 선언 조회"""
+def require_subscription_profile(
+    settings: RuntimeProfileSettings, profile_id: str, runtime: SubscriptionKind,
+) -> RuntimeProfileDefinition:
+    """런타임 설정에서 요청 공급자의 편집 가능한 기존 선언 조회"""
     profile = settings.profiles.get(profile_id)
-    if profile is None or profile.runtime != "antigravity_cli":
-        raise AntigravityProfileNotFound("설정할 Antigravity 프로필을 찾을 수 없습니다.")
+    if profile is None or profile.runtime != runtime:
+        provider = "Codex" if runtime == "codex_cli" else "Antigravity"
+        raise SubscriptionProfileNotFound(f"설정할 {provider} 프로필을 찾을 수 없습니다.")
     return profile
 
 
-def save_antigravity_options(
-    profile_id: str, options: AntigravityOptions, *, expected: AntigravityOptions | None, expected_runner_id: str | None,
+def save_subscription_options(
+    profile_id: str, runtime: SubscriptionKind, options: AntigravityOptions | CodexOptions, *,
+    expected: AntigravityOptions | CodexOptions | None, checked_settings: RuntimeProfileSettings,
 ) -> None:
     """동시 편집을 검사하고 선택 프로필만 갱신한 YAML을 원자적으로 교체"""
+    key = "codex" if runtime == "codex_cli" else "antigravity"
+    provider = "Codex" if runtime == "codex_cli" else "Antigravity"
+    checked_runner = active_runner_id(checked_settings, runtime)
     with _write_lock:
         parser = YAML(typ="rt")
         parser.preserve_quotes = True
@@ -184,23 +194,26 @@ def save_antigravity_options(
             try:
                 source = RUNTIME_PROFILES_PATH.read_text(encoding="utf-8")
             except FileNotFoundError:
-                raise AntigravityProfileNotFound("설정할 Antigravity 프로필을 찾을 수 없습니다.") from None
+                raise SubscriptionProfileNotFound(f"설정할 {provider} 프로필을 찾을 수 없습니다.") from None
             document = parser.load(source)
             settings = _validate_runtime_profiles(document)
-            previous = require_antigravity_profile(settings, profile_id)
-            if active_runner_id(settings, "antigravity_cli") != expected_runner_id:
-                raise RuntimeProfileConflict("검증 중 Antigravity 실행기가 변경됐습니다. 모델 목록을 다시 확인해 주세요.")
-            if previous.antigravity != expected:
+            previous = require_subscription_profile(settings, profile_id, runtime)
+            if active_runner_id(settings, runtime) != checked_runner or (
+                checked_runner is not None and settings.runners.get(checked_runner) != checked_settings.runners.get(checked_runner)
+            ):
+                raise RuntimeProfileConflict(f"검증 중 {provider} 실행기가 변경됐습니다. 모델 목록을 다시 확인해 주세요.")
+            stored = previous.codex if runtime == "codex_cli" else previous.antigravity
+            if stored != expected:
                 raise RuntimeProfileConflict("다른 곳에서 프로필이 수정됐습니다. 상태를 새로고침해 주세요.")
-            if previous.antigravity == options:
+            if stored == options:
                 return
 
             # YAML 앵커를 공유하는 다른 프로필이나 주석을 보존하면서 이 선언만 교체
             profile = deepcopy(document["profiles"][profile_id])
             profile.yaml_set_anchor(None)
-            node = profile.get("antigravity")
+            node = profile.get(key)
             if node is None:
-                profile["antigravity"] = options.model_dump(mode="json", exclude_none=True)
+                profile[key] = options.model_dump(mode="json", exclude_none=True)
             else:
                 node.yaml_set_anchor(None)
                 node["model_id"] = options.model_id

@@ -81,6 +81,17 @@ def _stop_group(process: subprocess.Popen[bytes]) -> None:
         raise CodexRunError("failed", "cleanup_failed") from None
 
 
+def codex_environment(scratch: Path) -> dict[str, str]:
+    """공급자 API 키와 호스트 사용자 환경을 제외한 전용 Codex 환경 구성"""
+    return {
+        "CODEX_HOME": str(CODEX_HOME),
+        "HOME": str(scratch),
+        "TMPDIR": str(scratch),
+        "PATH": os.defpath,
+        "LANG": "C.UTF-8",
+    }
+
+
 def _invoke(
     arguments: tuple[str, ...], scratch: Path, deadline: float, cancelled: Event, *, include_stderr: bool = False,
 ) -> tuple[int, bytes]:
@@ -90,17 +101,9 @@ def _invoke(
     if monotonic() >= deadline:
         raise CodexRunError("timed_out", "deadline_exceeded")
 
-    # 공급자 API 키·GitHub 토큰·호스트 인증 홈을 포함한 부모 환경 상속 방지
-    environment = {
-        "CODEX_HOME": str(CODEX_HOME),
-        "HOME": str(scratch),
-        "TMPDIR": str(scratch),
-        "PATH": os.defpath,
-        "LANG": "C.UTF-8",
-    }
     with TemporaryFile(dir=scratch) as output:
         process = subprocess.Popen(
-            (str(CODEX_BINARY), *arguments), cwd=FIXTURE_FILE.parent, env=environment,
+            (str(CODEX_BINARY), *arguments), cwd=FIXTURE_FILE.parent, env=codex_environment(scratch),
             stdin=subprocess.DEVNULL, stdout=output,
             stderr=subprocess.STDOUT if include_stderr else subprocess.DEVNULL,
             start_new_session=True,

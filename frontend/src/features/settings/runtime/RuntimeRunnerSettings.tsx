@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from 'react'
 import { getErrorMessage } from '../../../shared/api/apiClient'
 import { AlertBanner, Badge, Button, ConfirmDialog, Panel } from '../../../shared/ui'
 import type { RunModelSettingsRequest } from '../model/useModelSettingsRequest'
+import { CodexAccountControls } from './CodexAccountControls'
 import { readRunnerSettings, runnerStates, saveRunnerBinding, type RunnerSettings } from './runnerSettingsApi'
 import { runtimeLabels } from './runtimeApi'
 
@@ -26,13 +27,16 @@ function RunnerBindingForm({ settings, saving, onSave }: RunnerBindingFormProps)
     const [confirmOpen, setConfirmOpen] = useState(false)
     const label = runtimeLabels[settings.runtime]
     const hasCurrentChoice = settings.runner_id !== null && settings.candidates.includes(settings.runner_id)
+    const managesCodexAccount = settings.runtime === 'codex_cli' && hasCurrentChoice && settings.runner_id !== null
     const canSave = !saving && settings.candidates.includes(draft) && draft !== settings.runner_id
     const canDisconnect = settings.runner_id !== null && settings.runner_id !== 'legacy'
 
     return (
         <li>
             <strong>{label}</strong>
-            <div><Badge tone={settings.status === 'connection_error' ? 'warning' : 'neutral'}>{runnerStates[settings.status]}</Badge></div>
+            {(!managesCodexAccount || settings.status === 'connection_error') && (
+                <div><Badge tone={settings.status === 'connection_error' ? 'warning' : 'neutral'}>{runnerStates[settings.status]}</Badge></div>
+            )}
             {settings.candidates.length === 0 && <p>운영자가 지정한 실행기가 없습니다.</p>}
             <div className="runtime-profile-actions runtime-runner-actions">
                 <div className="settings-field runtime-runner-field">
@@ -54,6 +58,9 @@ function RunnerBindingForm({ settings, saving, onSave }: RunnerBindingFormProps)
                     <Button size="sm" variant="secondary" disabled={saving} onClick={() => setConfirmOpen(true)}>등록 해제</Button>
                 )}
             </div>
+            {managesCodexAccount && settings.runner_id && (
+                <CodexAccountControls key={settings.runner_id} runnerId={settings.runner_id} saving={saving} />
+            )}
             <ConfirmDialog
                 open={confirmOpen}
                 title={label + ' 실행기 등록 해제'}
@@ -104,7 +111,7 @@ export function RuntimeRunnerSettings({ saving, runRequest, onChanged }: RunnerS
         <Panel
             className="runtime-runner-settings"
             title="구독 실행기"
-            subtitle="이 설치에서 운영자가 지정한 실행기를 선택합니다. 계정 로그인은 실행기에서 진행합니다."
+            subtitle="이 설치에서 운영자가 지정한 실행기를 선택하고 계정을 연결합니다."
             actions={<Button size="sm" onClick={() => setRevision((value) => value + 1)} disabled={!current || saving}>연결 상태 새로고침</Button>}
         >
             {!current && <p role="status">실행기 연결을 확인하는 중입니다.</p>}

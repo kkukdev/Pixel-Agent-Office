@@ -5,15 +5,15 @@ import { requestJson } from '../../../shared/api/apiClient'
 export type RuntimeKind = 'api' | 'codex_cli' | 'antigravity_cli' | 'fixture'
 export type RuntimeCapability = 'text' | 'workspace_read'
 export type RuntimeMode = 'legacy' | 'manual' | 'automatic'
-export type AntigravityEffort = 'low' | 'medium' | 'high' | 'xhigh'
-export interface AntigravityOptions {
+export type SubscriptionProvider = 'codex' | 'antigravity'
+export interface SubscriptionOptions {
     model_id: string
-    effort: AntigravityEffort | null
+    effort: string | null
 }
 
-export interface AntigravityModel {
+export interface SubscriptionModel {
     model_id: string
-    efforts: AntigravityEffort[]
+    efforts: string[]
 }
 
 export type RuntimeCommandInput = {
@@ -29,7 +29,8 @@ export interface RuntimeProfileStatus {
     ready: boolean | null
     error_code: string | null
     quota_reset_at: number | null
-    antigravity?: AntigravityOptions | null
+    antigravity?: SubscriptionOptions | null
+    codex?: SubscriptionOptions | null
 }
 
 export interface RuntimeProjectOptions {
@@ -59,43 +60,53 @@ export const runtimeLabels: Record<RuntimeKind, string> = {
     fixture: '테스트 실행기',
 }
 
-export const antigravityEffortLabels: Record<AntigravityEffort, string> = {
-    low: 'Low',
-    medium: 'Medium',
-    high: 'High',
-    xhigh: 'Extra',
+const antigravityEffortLabels = new Map([
+    ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra'],
+])
+
+export const subscriptionLabels: Record<SubscriptionProvider, string> = {
+    codex: 'Codex',
+    antigravity: 'Antigravity',
 }
 
 /** 모델 식별자에 쓰이는 표시 이름 반환 */
-export function antigravityModelLabel(modelId: string): string {
+export function subscriptionModelLabel(provider: SubscriptionProvider, modelId: string): string {
+    if (provider === 'codex') return modelId
     if (modelId === 'gemini-helium') return 'Gemini Helium'
     if (modelId === 'gemini-4-neon') return 'Gemini Neon'
     return modelId
 }
 
 /** 공급자 기본값과 명시적으로 고른 추론 강도의 표시 이름 반환 */
-export function antigravityEffortLabel(effort: AntigravityOptions['effort']): string {
-    return effort === null ? '모델 기본값' : antigravityEffortLabels[effort]
+export function subscriptionEffortLabel(provider: SubscriptionProvider, effort: string | null): string {
+    if (effort === null) return '모델 기본값'
+    return provider === 'antigravity' ? antigravityEffortLabels.get(effort) ?? effort : effort
 }
 
 /** 공개 설정에서 허용하는 강도 값인지 확인 */
-function isAntigravityEffort(value: unknown): value is AntigravityEffort {
-    return typeof value === 'string' && Object.hasOwn(antigravityEffortLabels, value)
+function isSubscriptionEffort(provider: SubscriptionProvider, value: unknown): value is string {
+    return typeof value === 'string' && (provider === 'codex'
+        ? /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(value) : antigravityEffortLabels.has(value))
+}
+
+/** Codex의 공식 선택 ID와 기존 Antigravity 모델 식별자 계약 구분 */
+function isSubscriptionModelId(provider: SubscriptionProvider, value: unknown): value is string {
+    return typeof value === 'string' && (provider === 'codex' ? /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}$/.test(value) : value.length > 0)
 }
 
 /** 계정 모델 식별자와 선택 가능 강도 목록 응답 검증 */
-function isAntigravityModel(value: unknown): value is AntigravityModel {
+function isSubscriptionModel(provider: SubscriptionProvider, value: unknown): value is SubscriptionModel {
     if (!value || typeof value !== 'object') return false
-    const { model_id, efforts } = value as Partial<AntigravityModel>
-    return typeof model_id === 'string' && model_id.length > 0
-        && Array.isArray(efforts) && efforts.every(isAntigravityEffort)
+    const { model_id, efforts } = value as Partial<SubscriptionModel>
+    return isSubscriptionModelId(provider, model_id) && Array.isArray(efforts)
+        && efforts.every((effort) => isSubscriptionEffort(provider, effort))
 }
 
 /** 저장된 프로필 옵션 구조 검증 */
-function isAntigravityOptions(value: unknown): value is AntigravityOptions {
+function isSubscriptionOptions(provider: SubscriptionProvider, value: unknown): value is SubscriptionOptions {
     if (!value || typeof value !== 'object') return false
-    const { model_id, effort } = value as Partial<AntigravityOptions>
-    return typeof model_id === 'string' && model_id.length > 0 && (effort === null || isAntigravityEffort(effort))
+    const { model_id, effort } = value as Partial<SubscriptionOptions>
+    return isSubscriptionModelId(provider, model_id) && (effort === null || isSubscriptionEffort(provider, effort))
 }
 
 const runtimeStates = new Set(['queued', 'reserved', 'running', 'completed', 'failed', 'cancelled', 'timed_out'])
@@ -147,9 +158,10 @@ export function isTaskRuntimeStatus(value: unknown): value is TaskRuntimeStatus 
 /** 카탈로그에 표시할 프로필 상태 검증 */
 function isRuntimeProfileStatus(value: unknown): value is RuntimeProfileStatus {
     if (!isRuntimeStatus(value)) return false
-    const { ready, capability, antigravity, runtime } = value as RuntimeProfileStatus
+    const { ready, capability, antigravity, codex, runtime } = value as RuntimeProfileStatus
     return (ready === null || typeof ready === 'boolean') && (capability === 'text' || capability === 'workspace_read')
-        && (antigravity == null || (runtime === 'antigravity_cli' && isAntigravityOptions(antigravity)))
+        && (antigravity == null || (runtime === 'antigravity_cli' && isSubscriptionOptions('antigravity', antigravity)))
+        && (codex == null || (runtime === 'codex_cli' && isSubscriptionOptions('codex', codex)))
 }
 
 /** 서버에서 허용한 프로젝트와 기능별 선택지 검증 */
@@ -178,31 +190,34 @@ export async function readRuntimeCatalog(roleId: string | undefined, signal: Abo
 }
 
 /** 로그인한 계정에서 실행기가 지원하는 모델과 강도 조회 */
-export async function readAntigravityModels(signal: AbortSignal): Promise<AntigravityModel[]> {
-    const data = await requestJson<{ models?: unknown }>('/api/runtime/antigravity/models', {
+export async function readSubscriptionModels(provider: SubscriptionProvider, signal: AbortSignal): Promise<SubscriptionModel[]> {
+    const label = subscriptionLabels[provider]
+    const data = await requestJson<{ models?: unknown }>('/api/runtime/' + provider + '/models', {
         signal,
-        fallbackMessage: 'Antigravity 모델을 조회하지 못했습니다.',
+        fallbackMessage: label + ' 모델을 조회하지 못했습니다.',
     })
-    if (!Array.isArray(data?.models) || !data.models.every(isAntigravityModel)) {
-        throw new Error('Antigravity 모델 목록 응답 형식을 확인해 주세요.')
+    if (!Array.isArray(data?.models) || !data.models.every((model) => isSubscriptionModel(provider, model))) {
+        throw new Error(label + ' 모델 목록 응답 형식을 확인해 주세요.')
     }
     return data.models
 }
 
 /** 기존 선택을 함께 보내 충돌 여부를 확인한 뒤 저장된 옵션과 준비 상태 반환 */
-export async function saveAntigravityProfile(
-    profileId: string, selection: AntigravityOptions, expected: AntigravityOptions | null, signal: AbortSignal,
+export async function saveSubscriptionProfile(
+    provider: SubscriptionProvider, profileId: string, selection: SubscriptionOptions, expected: SubscriptionOptions | null,
+    signal: AbortSignal,
 ): Promise<RuntimeProfileStatus> {
-    const data = await requestJson<unknown>('/api/runtime/profiles/' + encodeURIComponent(profileId) + '/antigravity', {
+    const label = subscriptionLabels[provider]
+    const data = await requestJson<unknown>('/api/runtime/profiles/' + encodeURIComponent(profileId) + '/' + provider, {
         method: 'PUT',
-        action: 'runtime-antigravity-update',
+        action: 'runtime-' + provider + '-update',
         jsonBody: { selection, expected },
         signal,
-        fallbackMessage: 'Antigravity 실행 설정을 저장하지 못했습니다.',
+        fallbackMessage: label + ' 실행 설정을 저장하지 못했습니다.',
     })
-    if (!isRuntimeProfileStatus(data) || data.profile_id !== profileId || data.runtime !== 'antigravity_cli'
-        || data.antigravity?.model_id !== selection.model_id || data.antigravity.effort !== selection.effort) {
-        throw new Error('저장된 Antigravity 설정을 확인할 수 없습니다.')
+    if (!isRuntimeProfileStatus(data) || data.profile_id !== profileId || data.runtime !== provider + '_cli'
+        || data[provider]?.model_id !== selection.model_id || data[provider].effort !== selection.effort) {
+        throw new Error('저장된 ' + label + ' 설정을 확인할 수 없습니다.')
     }
     return data
 }

@@ -2,9 +2,9 @@ import { useState } from 'react'
 
 import { AlertBanner, Badge, Button, Panel } from '../../../shared/ui'
 import { useModelSettingsRequest } from '../model/useModelSettingsRequest'
-import { AntigravityProfileForm } from './AntigravityProfileForm'
 import { RuntimeRunnerSettings } from './RuntimeRunnerSettings'
-import { antigravityEffortLabel, antigravityModelLabel, describeRuntimeError, formatQuotaReset, runtimeLabels } from './runtimeApi'
+import { SubscriptionProfileForm } from './SubscriptionProfileForm'
+import { describeRuntimeError, formatQuotaReset, runtimeLabels, subscriptionEffortLabel, subscriptionModelLabel } from './runtimeApi'
 import { useRuntimeCatalog } from './useRuntimeCatalog'
 import './RuntimeSettingsPanel.css'
 
@@ -26,6 +26,8 @@ export function RuntimeSettingsPanel() {
                 <ul className="runtime-profile-list">
                     {catalog.profiles.map((profile) => {
                         const resetAt = formatQuotaReset(profile.error_code, profile.quota_reset_at)
+                        const provider = profile.runtime === 'codex_cli' ? 'codex' : profile.runtime === 'antigravity_cli' ? 'antigravity' : null
+                        const options = provider ? profile[provider] : null
                         return (
                             <li key={profile.profile_id}>
                                 <strong>{profile.profile_id}</strong>
@@ -37,11 +39,11 @@ export function RuntimeSettingsPanel() {
                                     </Badge>
                                 </div>
                                 {resetAt && <span>한도 갱신 예정 {resetAt}</span>}
-                                {profile.runtime === 'antigravity_cli' && (
+                                {provider && (
                                     <>
                                         <div className="runtime-profile-actions">
-                                            <span>{profile.antigravity
-                                                ? antigravityModelLabel(profile.antigravity.model_id) + ' · ' + antigravityEffortLabel(profile.antigravity.effort)
+                                            <span>{options
+                                                ? subscriptionModelLabel(provider, options.model_id) + ' · ' + subscriptionEffortLabel(provider, options.effort)
                                                 : '모델 미설정'}</span>
                                             <Button
                                                 size="sm"
@@ -55,7 +57,9 @@ export function RuntimeSettingsPanel() {
                                             </Button>
                                         </div>
                                         {editing === profile.profile_id && (
-                                            <AntigravityProfileForm
+                                            <SubscriptionProfileForm
+                                                key={provider}
+                                                provider={provider}
                                                 profile={profile}
                                                 saving={pending}
                                                 runRequest={run}

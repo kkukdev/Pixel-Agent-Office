@@ -108,6 +108,10 @@ P3-03의 [Antigravity 읽기 PoC](../../agent-server/README.md#antigravity-cli-�
 
 P4-03의 실행기 설정은 `GET /api/runtime/runners`에서 공급자별 허용 실행기 ID와 등록·로그인 상태를 조회하고, `PUT /api/runtime/runners/{runtime}`에서 관리 세션과 `X-Office-Action: runtime-runner-update` 헤더를 확인한다. 요청 본문은 `runner_id`(해제는 `null`)와 조회 시점의 `expected` ID만 포함한다. 공급자 간 교차 등록을 막고, 새 CLI 작업은 접수한 실행기 ID가 변경되면 실행을 중단한다. 기존 단일 실행기 및 이미 저장된 작업의 형식은 계속 지원한다. [실행기 설정 API](../../backend/app/modules/runtimes/runner_settings_router.py) · [실행기 등록 절차](../../agent-server/README.md#공급자별-실행기-등록)
 
+P4-04의 `POST /api/runtime/runners/codex/account`는 관리 세션과 `X-Office-Action: runtime-codex-account` 헤더, 요청의 실행기 ID가 현재 Codex 등록과 일치하는지 확인한다. 계정 상태·시작·취소·로그아웃을 인증된 루프백 실행기에 전달하고, 브라우저에 노출되는 공식 승인 URL은 로그인 시작 응답에만 포함한다. 고정 버전 App Server가 브라우저 동의와 전용 홈의 자격 증명을 관리한다. 공통 준비 상태는 P4-06 추가 크레딧 차단 확인 전까지 `credits_not_blocked`이며, 무과금 샘플 모드는 고정 입력의 로컬 읽기 및 취소만 검증한다. [Codex 계정 연결 및 검증](../../agent-server/README.md#codex-공식-chatgpt-계정-연결)
+
+`GET /api/runtime/codex/models`는 등록된 실행기가 ChatGPT 로그인 상태에서 공식 `model/list`로 조회한 모델 ID와 모델별 지원 강도를 제공한다. `PUT /api/runtime/profiles/{profile_id}/codex`는 관리 세션·변경 헤더와 현재 계정 목록을 다시 확인하고 실행기 또는 편집 대상이 바뀌었으면 저장을 거절한다. 저장된 `codex.model_id`와 선택적 `codex.effort`는 프로필 설정과 표시에서 사용하며 P4-06 전에는 워커 실행 입력에 전달하지 않는다. [Codex 모델 설정](../../agent-server/README.md#codex-모델-및-추론-강도-설정)
+
 ## 7. GPT ↔ Gemini 협업
 
 P4-01은 [PM 계획 등록·진행 경로](../../backend/app/modules/orchestration/plan_repository.py)에 승인된 스냅샷과 선행 단계 인계를 연결한다. `POST /api/tasks/commands`에서 `role_id: pm`, `routing_mode: orchestrated`, 접근 가능한 `project_id`, `runtime: {"mode":"automatic","capability":"text"}`로 요청한다. 명령 등록 헤더는 기존 `X-Office-Action: task-command-create`를 사용한다. 요청한 프로젝트에 읽기 스냅샷이 있어야 한다. 자동 런타임 PM 요청은 현재 API에서 사용하며 기존 웹 PM 명령은 기존 계획 경로를 사용한다.

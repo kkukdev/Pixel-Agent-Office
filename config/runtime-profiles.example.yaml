@@ -3,6 +3,7 @@
 profiles:
   codex-read:
     runtime: codex_cli
+    # 선택적 codex.model_id 및 codex.effort는 모델 설정 UI에서 로그인 계정 목록으로 저장
   antigravity-read:
     runtime: antigravity_cli
     antigravity:

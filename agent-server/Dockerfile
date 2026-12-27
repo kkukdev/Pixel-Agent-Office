@@ -5,8 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 COPY server.py ./
-COPY antigravity_server.py ./
-COPY adapters/codex.py adapters/antigravity.py ./adapters/
+COPY antigravity_server.py codex_server.py ./
+COPY adapters/codex.py adapters/codex_app_server.py adapters/antigravity.py ./adapters/
 
 USER 1000:1000
 CMD ["python", "server.py"]

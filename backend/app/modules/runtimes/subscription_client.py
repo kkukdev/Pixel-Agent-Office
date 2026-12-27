@@ -7,7 +7,7 @@ from typing import Literal, Protocol
 from pydantic import ValidationError
 
 from app.modules.runtimes.contracts import (
-    AntigravityModelCatalog, RuntimeAttempt, RuntimeContract, RuntimeErrorCode, RuntimeProfile, RuntimeRequest, RuntimeResult,
+    AntigravityModelCatalog, CodexModelCatalog, RuntimeAttempt, RuntimeContract, RuntimeErrorCode, RuntimeProfile, RuntimeRequest, RuntimeResult,
     SubscriptionKind, SubscriptionReadiness,
 )
 from app.modules.runtimes.runner_transport import LoopbackRunner, RunnerRequestError
@@ -24,6 +24,12 @@ ANTIGRAVITY_READINESS_TIMEOUT_SECONDS = 18
 
 class _AntigravityModelsResponse(AntigravityModelCatalog):
     """내부 목록과 함께 전달되는 정규화된 조회 실패 사유"""
+
+    error_code: RuntimeErrorCode | None = None
+
+
+class _CodexModelsResponse(CodexModelCatalog):
+    """공식 Codex 목록에 전달되는 실행기 정규화 오류"""
 
     error_code: RuntimeErrorCode | None = None
 
@@ -90,6 +96,17 @@ class SubscriptionRunnerClient(LoopbackRunner):
         if result.error_code is not None:
             raise RunnerRequestError(result.error_code)
         return AntigravityModelCatalog(models=result.models)
+
+    def codex_models(self) -> CodexModelCatalog:
+        """등록된 Codex 실행기의 목록과 강도를 공통 내부 HTTP 채널로 조회"""
+        response = self.post("/internal/runtime/models", {}, timeout=SUBSCRIPTION_ADMIN_TIMEOUT_SECONDS)
+        try:
+            result = _CodexModelsResponse.model_validate(response)
+        except ValidationError:
+            raise RunnerRequestError("invalid_response") from None
+        if result.error_code is not None:
+            raise RunnerRequestError(result.error_code)
+        return CodexModelCatalog(models=result.models)
 
     def execute(self, request: RuntimeRequest) -> RuntimeResult:
         """마감 시각 내 승인된 실행 시도 한 건의 정규화 결과 반환"""

@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -15,7 +16,7 @@ from httpx2 import Response
 
 from app.modules.auth.github_auth import require_github_session
 from app.modules.runtimes import runtime_profiles, runtime_router as runtime_routes
-from app.modules.runtimes.contracts import AntigravityModelCatalog
+from app.modules.runtimes.contracts import AntigravityModelCatalog, CodexModelCatalog
 from app.modules.runtimes.runner_transport import RunnerRequestError
 from app.modules.runtimes.runtime_router import runtime_router
 from app.modules.runtimes.subscription_client import configured_subscription_runner
@@ -39,11 +40,15 @@ class RunnerRegistrationTests(unittest.TestCase):
         self.enterContext(patch.object(runtime_profiles, "RUNTIME_PROFILES_PATH", self.path))
         self.requests: list[tuple[str, str, str | None, dict]] = []
         self.sessions = {AGY: "login_required", CODEX: "authenticated"}
+        self.codex_account: dict = {"state": "login_required"}
+        self.codex_models: dict = {"models": [{"model_id": "codex-test", "efforts": ["minimal", "high"]}]}
         agy_port = self._listen(AGY, AGY_TOKEN)
         codex_port = self._listen(CODEX, CODEX_TOKEN)
         self.path.write_text(
             f"""# 보존할 운영자 설정
 profiles:
+  codex-read:
+    runtime: codex_cli
   antigravity-read:
     runtime: antigravity_cli
     antigravity: {{model_id: gemini-helium, effort: low}}
@@ -84,6 +89,12 @@ runners:
                     result = {"runtime": runtime, "account_status": account}
                 elif self.path.endswith("/models") and runtime == AGY:
                     result = {"models": [{"model_id": "gemini-helium", "efforts": ["low", "high"]}]}
+                elif self.path.endswith("/models") and runtime == CODEX:
+                    result = fixture.codex_models
+                elif self.path.endswith("/codex/account") and runtime == CODEX:
+                    result = fixture.codex_account
+                elif self.path.endswith("/readiness") and runtime == CODEX:
+                    result = {"ready": False, "error_code": "credits_not_blocked"}
                 else:
                     result = {"ready": False, "error_code": "authentication"}
                 output = json.dumps(result).encode()
@@ -164,6 +175,102 @@ runners:
             configured_subscription_runner(AGY)
         self.assertEqual(self.client.get("/api/runtime/antigravity/models").status_code, 503)
         self.assertTrue(all(path == "/internal/runtime/status" for _, path, _, _ in self.requests))
+
+    def test_codex_account_actions_require_session_header_and_current_binding(self) -> None:
+        """관리 세션, 변경 헤더, 요청 형식과 등록된 실행기 일치 검증"""
+        path = f"{BASE_URL}/codex/account"
+        header = {"X-Office-Action": "runtime-codex-account"}
+        start = {"runner_id": "codex-local", "action": "start"}
+        self.assertEqual(self._make_client(authorized=False).post(path, headers=header, json=start).status_code, 401)
+        self.assertEqual(self.client.post(path, json=start).status_code, 403)
+        self.assertEqual(self.client.post(path, headers=header, json=start).status_code, 409)
+        self.assertEqual(self._put(CODEX, "codex-local", None).status_code, 204)
+        self.assertEqual(self.client.post(path, headers=header, json={**start, "action": "cancel"}).status_code, 422)
+        self.assertEqual(self.client.post(path, headers=header, json={**start, "runner_id": "codex-spare"}).status_code, 409)
+        self.assertEqual(self.requests, [])
+
+        response = self.client.post(path, headers=header, json=start)
+        self.assertEqual(response.json(), {"state": "login_required"})
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.requests, [
+            (CODEX, "/internal/runtime/status", f"Bearer {CODEX_TOKEN}", {"check_account": False}),
+            (CODEX, "/internal/runtime/codex/account", f"Bearer {CODEX_TOKEN}", {"action": "start"}),
+        ])
+
+    def test_codex_approval_url_is_only_returned_for_official_login_start(self) -> None:
+        """공식 승인 URL과 루프백 콜백만 허용하며 상태 응답에 링크가 섞이면 차단"""
+        self.assertEqual(self._put(CODEX, "codex-local", None).status_code, 204)
+        url = "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback"
+        self.codex_account = {"state": "pending", "login_id": str(uuid4()), "auth_url": url}
+        path = f"{BASE_URL}/codex/account"
+        header = {"X-Office-Action": "runtime-codex-account"}
+        start = {"runner_id": "codex-local", "action": "start"}
+        response = self.client.post(path, headers=header, json=start)
+        self.assertEqual(response.json(), self.codex_account)
+        self.assertNotIn(CODEX_TOKEN, response.text)
+        self.assertEqual(self.client.post(path, headers=header, json={**start, "action": "status"}).status_code, 503)
+        for invalid in (url.replace("auth.openai.com", "example.test"), url.replace("127.0.0.1", "example.test")):
+            self.codex_account["auth_url"] = invalid
+            response = self.client.post(path, headers=header, json=start)
+            self.assertEqual(response.status_code, 503)
+            self.assertNotIn("example.test", response.text)
+
+    def test_codex_models_and_effort_persist_without_opening_execution(self) -> None:
+        """계정 목록의 모델과 강도만 저장하고 재조회 및 비용 차단 확인"""
+        listing = "/api/runtime/codex/models"
+        path = "/api/runtime/profiles/codex-read/codex"
+        headers = {"X-Office-Action": "runtime-codex-update"}
+        selection = {"model_id": "codex-test", "effort": "minimal"}
+        body = {"selection": selection, "expected": None}
+        self.assertEqual(self.client.get(listing).status_code, 503)
+        self.assertEqual(self._put(CODEX, "codex-local", None).status_code, 204)
+        self.assertEqual(self._make_client(authorized=False).get(listing).status_code, 401)
+        response = self.client.get(listing)
+        self.assertEqual(response.json(), self.codex_models)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.client.put(path, json=body).status_code, 403)
+        wrong_profile = "/api/runtime/profiles/antigravity-read/codex"
+        self.assertEqual(self.client.put(wrong_profile, headers=headers, json=body).status_code, 404)
+        for invalid in ({"model_id": "other-model", "effort": None}, {"model_id": "codex-test", "effort": "medium"}):
+            self.assertEqual(self.client.put(path, headers=headers, json={**body, "selection": invalid}).status_code, 422)
+        saved = self.client.put(path, headers=headers, json=body)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["codex"], selection)
+        self.assertFalse(saved.json()["ready"])
+        self.assertEqual(saved.json()["error_code"], "credits_not_blocked")
+        self.assertEqual(self.client.put(path, headers=headers, json=body).status_code, 409)
+        response = self._make_client().get("/api/runtime/profiles").json()
+        profile = next(item for item in response["profiles"] if item["profile_id"] == "codex-read")
+        self.assertEqual(profile["codex"], selection)
+        self.assertFalse(profile["ready"])
+        default = {"model_id": "codex-test", "effort": None}
+        self.assertEqual(self.client.put(path, headers=headers, json={"selection": default, "expected": selection}).status_code, 200)
+        self.assertEqual(runtime_profiles.load_runtime_profiles().profiles["codex-read"].codex.model_dump(), default)
+        self.assertTrue(all(not url.endswith("/execute") for _, url, _, _ in self.requests))
+        self.assertTrue(all("codex" not in payload for _, url, _, payload in self.requests if url.endswith("/readiness")))
+
+    def test_codex_save_revalidates_account_and_rejects_changed_binding(self) -> None:
+        """저장 직전 목록 재검증과 검증 중 실행기 변경 충돌 확인"""
+        self.assertEqual(self._put(CODEX, "codex-local", None).status_code, 204)
+        listing = "/api/runtime/codex/models"
+        path = "/api/runtime/profiles/codex-read/codex"
+        headers = {"X-Office-Action": "runtime-codex-update"}
+        body = {"selection": {"model_id": "codex-test", "effort": None}, "expected": None}
+        models = self.codex_models
+        self.assertEqual(self.client.get(listing).json(), models)
+        self.codex_models = {"models": [], "error_code": "authentication"}
+        self.assertEqual(self.client.put(path, headers=headers, json=body).status_code, 503)
+        self.codex_models = {"models": [{"model_id": "another-model", "efforts": []}]}
+        self.assertEqual(self.client.put(path, headers=headers, json=body).status_code, 422)
+
+        def change_binding(_settings: runtime_profiles.RuntimeProfileSettings) -> CodexModelCatalog:
+            """목록 검증 동안 다른 실행기가 등록된 상태를 모사"""
+            runtime_profiles.save_runner_binding(CODEX, "codex-spare", expected="codex-local")
+            return CodexModelCatalog.model_validate(models)
+
+        with patch.object(runtime_routes, "_codex_catalog", side_effect=change_binding):
+            self.assertEqual(self.client.put(path, headers=headers, json=body).status_code, 409)
+        self.assertIsNone(runtime_profiles.load_runtime_profiles().profiles["codex-read"].codex)
 
     def test_antigravity_options_use_selected_runner_and_preserve_binding(self) -> None:
         """Antigravity 목록과 모델 저장이 등록된 실행기를 쓰고 등록 설정을 보존"""
