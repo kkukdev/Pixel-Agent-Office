@@ -1,5 +1,6 @@
 """오피스 사용자의 런타임 상태·선택지 조회와 구독 CLI 프로필 갱신"""
 
+from time import time
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
@@ -100,30 +101,37 @@ def _subscription_status(
     profile: RuntimeProfile, settings: RuntimeProfileSettings | None,
 ) -> tuple[ProfileSubscriptionStatus, RuntimeErrorCode | None, int | None]:
     """실행 전과 같은 검증 결과를 화면의 독립적인 조건과 차단 사유로 변환"""
+    with app_database.engine.connect() as connection:
+        last_limit = last_subscription_limit(connection, profile.runtime)
+    shared_reset_at = last_limit.reset_at if last_limit is not None and last_limit.waiting_for_reset(time()) else None
+    quota: Literal["available", "exhausted", "unknown"] = "exhausted" if shared_reset_at is not None else "unknown"
     try:
         runner = configured_subscription_runner(profile.runtime, settings=settings)
         if runner is None:
-            return ProfileSubscriptionStatus(connection="unregistered"), "configuration", None
+            return ProfileSubscriptionStatus(connection="unregistered", quota=quota), "configuration", shared_reset_at
         probe = probe_subscription_account(runner, profile)
     except RunnerRequestError as error:
-        return ProfileSubscriptionStatus(connection="connection_error"), error.code, error.quota_reset_at
+        return ProfileSubscriptionStatus(connection="connection_error", quota=quota), error.code, shared_reset_at or error.quota_reset_at
     except ValueError:
-        return ProfileSubscriptionStatus(connection="connection_error"), "configuration", None
+        return ProfileSubscriptionStatus(connection="connection_error", quota=quota), "configuration", shared_reset_at
 
     readiness = probe.readiness
     paid_plan = probe.expected_login and readiness.paid_subscription
-    last_limit = None
     if paid_plan and readiness.included_quota_available is True:
+        # 상태 조회 중 다른 워커가 소진을 기록했을 수 있으므로 양수 응답을 최신 이력과 대조
         with app_database.engine.connect() as connection:
             last_limit = last_subscription_limit(connection, profile.runtime)
     error = probe.blocking_error(last_limit)
     account = readiness.account_state or ("authenticated" if probe.expected_login else "unknown")
     quota = "unknown"
     reset_at = None
-    if paid_plan and (readiness.included_quota_available is False or readiness.error_code == "subscription_limit"):
+    if last_limit is not None and last_limit.waiting_for_reset(time()):
+        quota = "exhausted"
+        reset_at = max(last_limit.reset_at or 0, (readiness.quota_reset_at if paid_plan else None) or 0)
+    elif paid_plan and (readiness.included_quota_available is False or readiness.error_code == "subscription_limit"):
         quota = "exhausted"
         reset_at = readiness.quota_reset_at
-    elif last_limit is not None and probe.has_unresolved_limit(last_limit):
+    elif paid_plan and readiness.included_quota_available is True and last_limit is not None and probe.has_unresolved_limit(last_limit):
         quota = "exhausted"
         reset_at = last_limit.reset_at
     elif paid_plan and readiness.included_quota_available is True and probe.quota_is_fresh:

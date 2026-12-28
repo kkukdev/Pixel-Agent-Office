@@ -41,6 +41,7 @@ from app.modules.reviews import external_execution_repository  # noqa: E402
 from app.modules.reviews import publication_service, review_publication_repository  # noqa: E402
 from app.modules.reviews.review_task_repository import claim_review_task  # noqa: E402
 from app.modules.orchestration import plan_repository  # noqa: E402
+from app.modules.operations import operations_router  # noqa: E402
 from app.modules.scheduling import research_retry_repository  # noqa: E402
 from app.modules.scheduling import research_schedule_repository  # noqa: E402
 from app.modules.scheduling import research_scheduler  # noqa: E402
@@ -579,6 +580,16 @@ class OperationalLoggingDbFlowTests(unittest.TestCase):
         self.assertEqual(retry_log["attempt"], 1)
         self.assertEqual(retry_log["status"], "waiting_retry")
         self.assertEqual(retry_log["error_code"], "upstream_timeout")
+        session = GitHubSession("fixture-ops-session", "fixture-ops-token", "admin", monotonic() + 60)
+        with (
+            patch.object(operations_router, "engine", self.engine),
+            patch.object(app, "dependency_overrides", {require_github_session: lambda: session}),
+            TestClient(app) as client,
+        ):
+            response = client.get("/api/operations/status")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["research_retry"], {"waiting": 1, "next_retry_at": retry_log["retry_at"]})
+        self.assertNotIn(task_id, response.text)
         self.assertNotIn(secret_topic, "\n".join(self.handler.raw_messages))
 
 

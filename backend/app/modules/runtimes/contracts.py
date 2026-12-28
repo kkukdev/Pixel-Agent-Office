@@ -285,6 +285,10 @@ class SubscriptionLimitObservation:
     observed_at: int
     reset_at: int | None
 
+    def waiting_for_reset(self, now: float) -> bool:
+        """공급자가 알려 준 공유 한도 갱신 시각이 아직 남았는지 확인"""
+        return self.reset_at is not None and now < self.reset_at
+
 
 class AgentRuntime(Protocol):
     """런타임 어댑터가 구현할 실행·취소·상태·이벤트 동기 계약"""

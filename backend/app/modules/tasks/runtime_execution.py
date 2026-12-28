@@ -137,6 +137,11 @@ def _approval_deadline(task: ClaimedCommandTask, scope: RunnerReadScope | None) 
 
 def _check_subscription(runner: SubscriptionRunner, profile: RuntimeProfile) -> None:
     """공식 계정·유료 구독·초과 과금 차단과 신선한 포함량 확인을 모두 요구"""
+    with engine.connect() as connection:
+        last_limit = last_subscription_limit(connection, profile.runtime)
+    # 다른 프로필에서 이미 소진된 공급자의 공유 한도에는 준비 조회도 반복하지 않음
+    if last_limit is not None and last_limit.waiting_for_reset(time()):
+        raise RunnerRequestError("subscription_limit", quota_reset_at=last_limit.reset_at)
     probe = probe_subscription_account(runner, profile)
     with engine.connect() as connection:
         last_limit = last_subscription_limit(connection, profile.runtime)
@@ -155,7 +160,7 @@ def _stop_subscription(runner: SubscriptionRunner, attempt: RuntimeAttempt) -> N
 
 def _finish_selected(
     task: ClaimedCommandTask, role_id: str, run: RuntimeRun, result: RuntimeResult, *,
-    qa_result: SnapshotQaResult | None = None, reconnected: bool = False,
+    qa_result: SnapshotQaResult | None = None, reconnected: bool = False, readiness_failed: bool = False,
 ) -> tuple[str, CommandExecutionStatus]:
     """런타임 종료와 기존 큐·SSE 이력을 같은 트랜잭션으로 반영"""
     error_code = None if result.status == "completed" else result.error_code or (
@@ -179,6 +184,14 @@ def _finish_selected(
         )
     log_event("task_outcome", worker="unified", task_id=task.task_id, role_id=role_id, operation=run.runtime,
               status=status, error_code=error_code)
+    if result.error_code == "subscription_limit" or readiness_failed:
+        log_event(
+            "runtime_quota_blocked" if result.error_code == "subscription_limit" else "runtime_readiness_blocked",
+            worker="unified", task_id=task.task_id, role_id=role_id, operation=run.runtime,
+            runtime_run_id=run.run_id, attempt=run.attempt_number,
+            status="preflight" if readiness_failed else "execution", error_code=error_code,
+            quota_reset_at=result.quota_reset_at if result.error_code == "subscription_limit" else None,
+        )
     return task.task_id, status
 
 
@@ -212,7 +225,7 @@ def _execute_subscription(
         result = RuntimeResult(
             attempt=attempt, status="failed", error_code=error.code, quota_reset_at=error.quota_reset_at,
         )
-        return _finish_selected(task, role_id, run, result)
+        return _finish_selected(task, role_id, run, result, readiness_failed=True)
 
     run = _start_attempt(task, run)
     request = RuntimeRequest(
@@ -233,10 +246,13 @@ def _execute_subscription(
                 raise RunnerRequestError("timeout")
     except RunnerRequestError as error:
         recovered = None
-        if error.code == "connection" and profile.runtime in ("codex_cli", "antigravity_cli"):
+        if error.code == "connection" and time() < request.deadline and profile.runtime in ("codex_cli", "antigravity_cli"):
             runtime = profile.runtime
             recovered = recover_runner_response(attempt, request.deadline,
                                                 lambda remaining: runner.attempt_status(attempt, runtime, timeout=remaining))
+            log_event("runtime_status_retry", worker="unified", task_id=task.task_id, role_id=role_id,
+                      operation=runtime, runtime_run_id=run.run_id, attempt=run.attempt_number,
+                      status="recovered" if recovered is not None else "unconfirmed", error_code=error.code)
         if recovered is None:
             _stop_subscription(runner, attempt)
             cancel_requested = True
@@ -276,10 +292,13 @@ def _execute_mounted_check(claimed: ClaimedRuntimeCommand) -> tuple[str, Command
         try:
             result = runner.execute(request)
         except RunnerRequestError as error:
-            if error.code != "connection":
+            if error.code != "connection" or time() >= request.deadline:
                 raise
             recovered = recover_runner_response(attempt, request.deadline,
                                                 lambda remaining: runner.attempt_status(attempt, timeout=remaining))
+            log_event("runtime_status_retry", worker="unified", task_id=task.task_id, role_id=claimed.role.role_id,
+                      operation=run.runtime, runtime_run_id=run.run_id, attempt=run.attempt_number,
+                      status="recovered" if recovered is not None else "unconfirmed", error_code=error.code)
             if recovered is None:
                 raise
             result, reconnected = recovered, True

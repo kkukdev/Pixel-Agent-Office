@@ -53,6 +53,9 @@ def log_event(
     delivery_id: str | None = None,
     schedule_id: str | None = None,
     attempt: int | None = None,
+    runtime_run_id: str | None = None,
+    quota_reset_at: int | None = None,
+    retry_at: int | None = None,
     status: str | None = None,
     error_code: str | None = None,
     publication_error: str | None = None,
@@ -78,6 +81,9 @@ def log_event(
         delivery_id: GitHub 웹훅 전달 UUID
         schedule_id: 정기 리서치 예약 ID
         attempt: 실행 또는 재시도 회차 번호
+        runtime_run_id: 논리 런타임 실행 UUID
+        quota_reset_at: 공급자가 알려 준 구독 갱신 시각(Unix 초)
+        retry_at: 예약 작업의 재시도 시각(Unix 초)
         status: 작업 또는 처리 상태
         error_code: 내부 오류 코드
         publication_error: PR 리뷰 게시 오류 코드
@@ -102,6 +108,9 @@ def log_event(
         "delivery_id": delivery_id,
         "schedule_id": schedule_id,
         "attempt": attempt,
+        "runtime_run_id": runtime_run_id,
+        "quota_reset_at": quota_reset_at,
+        "retry_at": retry_at,
         "status": status,
         "error_code": error_code,
         "publication_error": publication_error,

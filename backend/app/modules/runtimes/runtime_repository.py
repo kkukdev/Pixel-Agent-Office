@@ -5,10 +5,10 @@ from hashlib import sha256
 from uuid import uuid4
 
 from sqlalchemy import text
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, RowMapping
 
 from app.modules.runtimes.contracts import (
-    RuntimeEvent, RuntimeKind, RuntimeProfile, RuntimeRun, RuntimeSelection, SubscriptionLimitObservation,
+    RuntimeEvent, RuntimeKind, RuntimeProfile, RuntimeRun, RuntimeSelection, SubscriptionKind, SubscriptionLimitObservation,
 )
 from app.workers.task_leases import TaskLeaseLostError
 
@@ -204,15 +204,25 @@ def expire_runtime_attempt(connection: Connection, expired: ExpiredRuntimeAttemp
 
 
 def last_subscription_limit(connection: Connection, runtime: RuntimeKind) -> SubscriptionLimitObservation | None:
-    """같은 구독 런타임의 최근 소진 시각과 해당 실행의 공급자 갱신 시각 조회"""
+    """같은 공급자의 유효한 갱신 대기 정보를 최근 소진 이력보다 우선 조회"""
     row = connection.execute(text("""
         SELECT updated_at, quota_reset_at
         FROM runtime_runs
         WHERE runtime = :runtime AND error_code = 'subscription_limit'
-        ORDER BY updated_at DESC, quota_reset_at DESC, run_id
+        ORDER BY CASE WHEN quota_reset_at > unixepoch() THEN quota_reset_at END DESC,
+                 updated_at DESC, quota_reset_at DESC, run_id
         LIMIT 1
     """), {"runtime": runtime}).one_or_none()
     return SubscriptionLimitObservation(row.updated_at, row.quota_reset_at) if row else None
+
+
+def last_subscription_attempt(connection: Connection, runtime: SubscriptionKind) -> RowMapping | None:
+    """운영 진단에 필요한 최신 시도의 상태와 정규화된 오류만 조회"""
+    return connection.execute(text("""
+        SELECT status, error_code, updated_at
+        FROM runtime_runs WHERE runtime = :runtime
+        ORDER BY updated_at DESC, rowid DESC LIMIT 1
+    """), {"runtime": runtime}).mappings().one_or_none()
 
 
 def list_runtime_events(

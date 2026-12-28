@@ -175,11 +175,13 @@ class SubscriptionProbe:
     quota_is_fresh: bool
 
     def has_unresolved_limit(self, last_limit: SubscriptionLimitObservation | None) -> bool:
-        """최근 소진과 같거나 이전에 확인한 양수 응답으로 한도 해제 방지"""
-        return (
-            last_limit is not None and self.readiness.included_quota_available is True
-            and (self.readiness.checked_at or 0) <= last_limit.observed_at
-        )
+        """공유 한도 갱신 대기 또는 마지막 소진 이후 확인되지 않은 잔여량 판단"""
+        if last_limit is None:
+            return False
+        if last_limit.waiting_for_reset(time()):
+            return True
+        checked_at = self.readiness.checked_at or 0
+        return checked_at <= last_limit.observed_at or checked_at < (last_limit.reset_at or 0)
 
     def blocking_error(self, last_limit: SubscriptionLimitObservation | None) -> RunnerRequestError | None:
         """신선한 기본 포함량과 모든 구독 실행 조건이 확인된 경우만 실행 허용"""
@@ -191,10 +193,13 @@ class SubscriptionProbe:
         if not readiness.credits_blocked:
             return RunnerRequestError("credits_not_blocked")
         if readiness.included_quota_available is False or readiness.error_code == "subscription_limit":
-            return RunnerRequestError("subscription_limit", quota_reset_at=readiness.quota_reset_at)
+            reset_at = readiness.quota_reset_at
+            if last_limit is not None and last_limit.waiting_for_reset(time()):
+                reset_at = max(reset_at or 0, last_limit.reset_at or 0)
+            return RunnerRequestError("subscription_limit", quota_reset_at=reset_at)
         if not readiness.ready or readiness.error_code is not None:
             return RunnerRequestError(readiness.error_code or "configuration")
-        if self.has_unresolved_limit(last_limit) and last_limit is not None:
+        if readiness.included_quota_available is True and last_limit is not None and self.has_unresolved_limit(last_limit):
             return RunnerRequestError("subscription_limit", quota_reset_at=last_limit.reset_at)
         if readiness.included_quota_available is not True or not self.quota_is_fresh:
             return RunnerRequestError("configuration")
