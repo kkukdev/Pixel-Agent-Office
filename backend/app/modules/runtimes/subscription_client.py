@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from app.modules.runtimes.contracts import (
     AntigravityModelCatalog, CodexModelCatalog, RuntimeAttempt, RuntimeContract, RuntimeErrorCode, RuntimeProfile, RuntimeRequest, RuntimeResult,
-    SubscriptionKind, SubscriptionLimitObservation, SubscriptionReadiness,
+    RunnerAttemptStatus, SubscriptionKind, SubscriptionLimitObservation, SubscriptionReadiness,
 )
 from app.modules.runtimes.runner_transport import LoopbackRunner, RunnerRequestError
 from app.modules.runtimes.runtime_profiles import (
@@ -60,6 +60,10 @@ class SubscriptionRunner(Protocol):
         """한도 소진이나 통신 실패 뒤 동일 시도만 종료 요청"""
         ...
 
+    def attempt_status(self, attempt: RuntimeAttempt, runtime: SubscriptionKind, *, timeout: float) -> RunnerAttemptStatus:
+        """인증된 연결에서 같은 구독 실행의 상태 확인"""
+        ...
+
 
 class SubscriptionRunnerClient(LoopbackRunner):
     """설치 운영자가 연결한 내부 구독 런타임에만 CLI 요청 전달"""
@@ -75,6 +79,10 @@ class SubscriptionRunnerClient(LoopbackRunner):
         if status.runtime != runtime:
             raise RunnerRequestError("configuration")
         return status.account_status
+
+    def attempt_status(self, attempt: RuntimeAttempt, runtime: SubscriptionKind, *, timeout: float) -> RunnerAttemptStatus:
+        """계정 또는 모델 호출 없이 지정된 시도만 조회"""
+        return self.read_attempt_status("/internal/runtime/status", attempt, runtime, timeout=timeout)
 
     def readiness(self, profile: RuntimeProfile) -> SubscriptionReadiness:
         """공급자 로그인·구독·추가 결제 차단에 대한 구조화된 조회 응답 검증"""

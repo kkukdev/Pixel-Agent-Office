@@ -12,12 +12,13 @@ from socket import socket
 from time import time
 from zipfile import BadZipFile, ZipFile
 
-from server import MAX_FIXTURE_BYTES, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler, parse_attempt
+from server import MAX_FIXTURE_BYTES, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler, attempt_status, parse_attempt
 
 
 WORKSPACE = Path("/workspace")
 TOKEN_FILE = Path("/run/secrets/workspace_runner_token")
 RUN_PATH = "/internal/workspace/read"
+STATUS_PATH = "/internal/workspace/status"
 MAX_ARCHIVE_BYTES = 51 * 1024 * 1024
 IDENTITY = ("project_id", "repo_id", "installation_id", "content_sha256")
 FORBIDDEN = (
@@ -86,13 +87,18 @@ class WorkspaceRequestHandler(RunnerRequestHandler):
     """공통 루프백 인증 후 정확히 한 건의 읽기 검증만 접수"""
 
     server: "WorkspaceRunner"
-    request_paths = (RUN_PATH,)
+    request_paths = (RUN_PATH, STATUS_PATH)
     max_request_bytes = 4096
 
     def _dispatch(self, request: object) -> None:
         """승인·마운트·작업 불일치 시 파일을 열기 전에 요청 거절"""
         try:
-            result = self.server.execute(request)
+            if self.path == STATUS_PATH:
+                if not isinstance(request, dict) or set(request) != {"attempt"}:
+                    raise ValueError
+                result = self.server.status(request["attempt"])
+            else:
+                result = self.server.execute(request)
         except ValueError:
             self._respond(HTTPStatus.FORBIDDEN, {"error": "permission_denied"})
             return
@@ -110,6 +116,7 @@ class WorkspaceRunner(HTTPServer):
         self.directory = directory
         self.manifest = read_manifest(directory)
         self.used = False
+        self.result: dict | None = None
         super().__init__(address, WorkspaceRequestHandler)
 
     def get_request(self) -> tuple[socket, tuple[str, int]]:
@@ -148,6 +155,17 @@ class WorkspaceRunner(HTTPServer):
             raise ValueError
         self._authorize(request)
         self.used = True
+        self.result = self._read(request)
+        return self.result
+
+    def status(self, attempt: dict) -> dict:
+        """단일 처리 스레드가 보관한 동일 시도의 결과만 반환"""
+        parse_attempt(attempt)
+        result = self.result if self.result is not None and self.result["attempt"] == attempt else None
+        return attempt_status("fixture", attempt, running=False, result=result)
+
+    def _read(self, request: dict) -> dict:
+        """정확히 한 번의 고정 샘플 읽기 결과 준비"""
         result = {"attempt": request["attempt"]}
         try:
             if read_manifest(self.directory) != self.manifest:

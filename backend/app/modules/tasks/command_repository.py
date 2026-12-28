@@ -52,6 +52,7 @@ class ClaimedCommandTask:
     parent_task_id: str | None
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
     web_search_mode: WebSearchMode | None = None
+    lease_expires_at: int | None = None
 
 
 def claim_next_command_task(
@@ -139,7 +140,7 @@ def claim_next_command_task(
                         AND active_cli.lease_model LIKE :subscription_model
                 ))
                 AND (:seat_candidates IS NULL OR EXISTS (SELECT 1 FROM free_seat))
-            RETURNING task_id, parent_task_id, permission_mode, web_search_mode,
+            RETURNING task_id, parent_task_id, permission_mode, web_search_mode, lease_expires_at,
                       (SELECT status FROM next_command) AS previous_status
         """),
         {
@@ -180,6 +181,7 @@ def claim_next_command_task(
         parent_task_id=row["parent_task_id"],
         permission_mode=row["permission_mode"],
         web_search_mode=row["web_search_mode"],
+        lease_expires_at=row["lease_expires_at"],
     )
 
 
@@ -202,6 +204,7 @@ def requeue_expired_command_tasks(
                 AND lease_expires_at <= unixepoch()
                 AND (lease_model IS NULL OR lease_model NOT LIKE :subscription_model)
                 AND NOT EXISTS (SELECT 1 FROM task_runtime_choices WHERE task_id = tasks.task_id)
+                AND NOT EXISTS (SELECT 1 FROM runtime_runs WHERE task_id = tasks.task_id)
                 AND EXISTS (
                     SELECT 1 FROM task_commands
                     WHERE task_id = tasks.task_id AND role_id = :role_id

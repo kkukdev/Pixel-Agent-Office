@@ -27,6 +27,16 @@ class RuntimeReservation:
     created: bool
 
 
+@dataclass(frozen=True)
+class ExpiredRuntimeAttempt:
+    """만료된 작업 임대와 아직 종료되지 않은 실행 스냅샷"""
+
+    run: RuntimeRun
+    lease_token: str
+    parent_task_id: str | None
+    choice_json: str | None
+
+
 def _insert_event(connection: Connection, event: RuntimeEvent) -> None:
     """이미 확보한 순번과 런타임 스냅샷을 같은 트랜잭션에 추가"""
     connection.execute(text("""
@@ -146,6 +156,51 @@ def get_runtime_run(connection: Connection, run_id: str) -> RuntimeRun | None:
         SELECT {RUN_COLUMNS} FROM runtime_runs WHERE run_id = :run_id
     """), {"run_id": run_id}).mappings().one_or_none()
     return RuntimeRun.model_validate(dict(row)) if row is not None else None
+
+
+def read_expired_runtime_attempt(connection: Connection, role_id: str) -> ExpiredRuntimeAttempt | None:
+    """역할별로 만료된 명령 한 건을 조회하고 예약 리서치 경로를 제외"""
+    row = connection.execute(text("""
+        SELECT run.*, task.lease_token, task.parent_task_id, choice.choice_json
+        FROM runtime_runs AS run
+        JOIN tasks AS task USING (task_id)
+        JOIN task_commands AS command USING (task_id)
+        LEFT JOIN task_runtime_choices AS choice USING (task_id)
+        WHERE command.role_id = :role_id AND task.status = 'running'
+            AND task.lease_token IS NOT NULL AND task.lease_expires_at <= unixepoch()
+            AND run.status IN ('reserved', 'running')
+            AND NOT EXISTS (SELECT 1 FROM research_schedule_runs WHERE task_id = task.task_id)
+        ORDER BY task.lease_expires_at, task.task_id LIMIT 1
+    """), {"role_id": role_id}).mappings().one_or_none()
+    if row is None:
+        return None
+    run = RuntimeRun.model_validate({name: row[name] for name in RuntimeRun.model_fields})
+    return ExpiredRuntimeAttempt(run, row.lease_token, row.parent_task_id, row.choice_json)
+
+
+def expire_runtime_attempt(connection: Connection, expired: ExpiredRuntimeAttempt) -> bool:
+    """현재 임대와 순번이 그대로 만료된 경우에만 종료 이벤트를 최초 한 번 추가"""
+    run = expired.run
+    row = connection.execute(text("""
+        UPDATE runtime_runs
+        SET status = 'timed_out', last_seq = last_seq + 1, error_code = 'timeout',
+            quota_reset_at = NULL, updated_at = unixepoch()
+        WHERE run_id = :run_id AND attempt_id = :attempt_id AND last_seq = :last_seq
+            AND lease_binding = :lease_binding AND status IN ('reserved', 'running')
+            AND EXISTS (
+                SELECT 1 FROM tasks WHERE task_id = runtime_runs.task_id AND status = 'running'
+                    AND lease_token = :lease_token AND lease_expires_at <= unixepoch()
+            )
+        RETURNING last_seq
+    """), {
+        "run_id": run.run_id, "attempt_id": run.attempt_id, "last_seq": run.last_seq,
+        "lease_binding": sha256(expired.lease_token.encode("utf-8")).hexdigest(), "lease_token": expired.lease_token,
+    }).scalar_one_or_none()
+    if row is None:
+        return False
+    _insert_event(connection, RuntimeEvent(run_id=run.run_id, attempt_id=run.attempt_id, seq=row,
+                                           kind="timed_out", error_code="timeout"))
+    return True
 
 
 def last_subscription_limit(connection: Connection, runtime: RuntimeKind) -> SubscriptionLimitObservation | None:

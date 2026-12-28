@@ -241,6 +241,24 @@ class RuntimeResult(RuntimeContract):
     quota_reset_at: QuotaResetAt | None = None
 
 
+class RunnerAttemptStatus(RuntimeContract):
+    """Runner가 보관하는 동일 시도의 상태와 확인 가능한 종료 결과"""
+
+    runtime: RuntimeKind
+    attempt: RuntimeAttempt
+    state: Literal["unknown", "running", "finished"]
+    result: RuntimeResult | None = None
+
+    @model_validator(mode="after")
+    def check_result(self) -> "RunnerAttemptStatus":
+        """종료 응답은 조회 요청과 같은 시도의 결과만 허용"""
+        if (self.state == "finished") != (self.result is not None) or (
+            self.result is not None and self.result.attempt != self.attempt
+        ):
+            raise ValueError("시도 상태와 결과가 일치해야 합니다.")
+        return self
+
+
 class RuntimeReadiness(RuntimeContract):
     """실행 준비 여부와 정규화된 불가 사유, 인증정보 원문 제외"""
 

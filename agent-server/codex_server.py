@@ -17,7 +17,7 @@ from uuid import UUID
 
 from adapters.codex import CODEX_HOME
 from adapters.codex_app_server import AppServerError, CodexAccount
-from server import ActiveAttempt, FIXTURE_FILE, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler, parse_attempt, read_fixture_bytes
+from server import ActiveAttempt, FIXTURE_FILE, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler, attempt_status, parse_attempt, read_fixture_bytes
 
 
 RUNTIME_PATH = "/internal/runtime/"
@@ -56,6 +56,7 @@ class CodexRunner(ThreadingHTTPServer):
         self.run_lock = Lock()
         self.active: ActiveAttempt | None = None
         self.attempts: set[tuple[str, ...]] = set()
+        self.results: dict[tuple[str, ...], dict] = {}
         self.stopping = Event()
         super().__init__(address, CodexRequestHandler)
         self.timeout = 0.25
@@ -130,9 +131,17 @@ class CodexRunner(ThreadingHTTPServer):
                     outcome = {"status": "cancelled"}
                 elif time() >= request["deadline"]:
                     outcome = {"status": "timed_out", "error_code": "timeout"}
+                self.results[identity] = {**response, **outcome}
                 self.active = None
                 attempt.finished.set()
         return {**response, **outcome}
+
+    def status(self, attempt: dict) -> dict:
+        """같은 시도의 결과를 조회하며 계정 RPC나 모델 실행을 시작하지 않음"""
+        identity = parse_attempt(attempt)
+        with self.run_lock:
+            return attempt_status(RUNTIME, attempt, running=self.active is not None and self.active.identity == identity,
+                                  result=self.results.get(identity))
 
     def cancel(self, identity: tuple[str, ...]) -> bool:
         """동일 시도만 취소하고 읽기 슬롯 정리 확인"""
@@ -161,6 +170,8 @@ class CodexRequestHandler(RunnerRequestHandler):
                 if request != {}:
                     raise ValueError
                 result = self.server.models()
+            elif path == "status" and isinstance(request, dict) and set(request) == {"attempt"}:
+                result = self.server.status(request["attempt"])
             elif path == "status":
                 if request == {}:
                     state = self.server.account_request("status")["state"]

@@ -288,6 +288,8 @@ class CodexRunnerTests(unittest.TestCase):
             result = pool.submit(self._post, "execute", self.payload)
             self.assertTrue(reading.wait(2))
             other = {**self.payload["attempt"], "attempt_id": str(uuid4())}
+            self.assertEqual(self._post("status", {"attempt": other})[1]["state"], "unknown")
+            self.assertEqual(self._post("status", {"attempt": self.payload["attempt"]})[1]["state"], "running")
             self.assertEqual(self._post("cancel", other), (200, {"stopped": False}))
             active = self.server.active
             self.assertIsNotNone(active)
@@ -298,6 +300,20 @@ class CodexRunnerTests(unittest.TestCase):
                 release.set()
             self.assertEqual(stopped.result(), (200, {"stopped": True}))
             self.assertEqual(result.result()[1]["status"], "cancelled")
+
+    def test_attempt_status_is_bound_to_process_and_identity(self) -> None:
+        """같은 Runner의 종료 결과만 조회되고 새 인스턴스에는 이전 결과가 없음"""
+        attempt = self.payload["attempt"]
+        query = {"attempt": attempt}
+        self.assertEqual(self._post("status", query, "bad")[0], 401)
+        completed = self._post("execute", self.payload)[1]
+        self.assertEqual(self._post("status", query), (200, {
+            "runtime": "codex_cli", "attempt": attempt, "state": "finished", "result": completed,
+        }))
+        with codex_server.CodexRunner(("127.0.0.1", 0), TOKEN, self.account, self.fixture, fixture_only=True) as restarted:
+            self.assertEqual(restarted.status(attempt)["state"], "unknown")
+            self.assertFalse(restarted.cancel(codex_server.parse_attempt(attempt)))
+        self.account.request.assert_not_called()
 
     def test_model_list_does_not_unlock_readiness_or_execute(self) -> None:
         """인증된 모델 목록 조회 직후에도 실행기 준비·실행 차단 유지"""

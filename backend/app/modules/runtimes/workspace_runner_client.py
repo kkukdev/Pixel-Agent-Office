@@ -5,7 +5,7 @@ from time import time
 
 from pydantic import ValidationError
 
-from app.modules.runtimes.contracts import RuntimeRequest, RuntimeResult
+from app.modules.runtimes.contracts import RunnerAttemptStatus, RuntimeAttempt, RuntimeRequest, RuntimeResult
 from app.modules.runtimes.runner_transport import LoopbackRunner, RunnerRequestError
 
 
@@ -15,6 +15,10 @@ WORKSPACE_CHECK_SECONDS = 10
 
 class WorkspaceRunnerClient(LoopbackRunner):
     """고정 루프백 검증기에 작업별 읽기 범위만 전달"""
+
+    def attempt_status(self, attempt: RuntimeAttempt, *, timeout: float) -> RunnerAttemptStatus:
+        """현재 검증기의 같은 봉인본 처리 결과만 조회"""
+        return self.read_attempt_status("/internal/workspace/status", attempt, "fixture", timeout=timeout)
 
     def execute(self, request: RuntimeRequest) -> RuntimeResult:
         """마감 시각 내 봉인본 읽기 검증 결과 한 건 수신"""

@@ -45,6 +45,7 @@ from app.modules.tasks.command_repository import (
     read_prerequisite_results, read_runtime_command_target,
 )
 from app.modules.tasks.command_runner import ClaimedCommandExecution, execute_claimed_command_task
+from app.modules.tasks.runtime_recovery import recover_expired_runtime, recover_runner_response
 from app.modules.workspaces.workspace_store import WorkspaceOwner, WorkspaceSnapshot, read_workspace_snapshot
 from app.workers.model_execution import TaskModelRunner
 from app.workers.task_leases import TaskLeaseLostError
@@ -153,13 +154,20 @@ def _stop_subscription(runner: SubscriptionRunner, attempt: RuntimeAttempt) -> N
 
 
 def _finish_selected(
-    task: ClaimedCommandTask, role_id: str, run: RuntimeRun, result: RuntimeResult, *, qa_result: SnapshotQaResult | None = None,
+    task: ClaimedCommandTask, role_id: str, run: RuntimeRun, result: RuntimeResult, *,
+    qa_result: SnapshotQaResult | None = None, reconnected: bool = False,
 ) -> tuple[str, CommandExecutionStatus]:
     """런타임 종료와 기존 큐·SSE 이력을 같은 트랜잭션으로 반영"""
     error_code = None if result.status == "completed" else result.error_code or (
         "timeout" if result.status == "timed_out" else "execution_failed"
     )
     with engine.begin() as connection:
+        if reconnected:
+            # 재연결 펄스와 종료 결과를 함께 커밋해 재생 시 순번 누락 및 중복 확정 방지
+            pulse = RuntimeEvent(run_id=run.run_id, attempt_id=run.attempt_id, seq=run.last_seq + 1, kind="progress")
+            if not append_runtime_event(connection, pulse, lease_token=task.lease_token):
+                raise TaskLeaseLostError("재연결한 런타임의 작업 임대가 유효하지 않습니다.")
+            run = run.model_copy(update={"last_seq": pulse.seq})
         persist_runtime_terminal(
             connection, task, run, status=result.status, error_code=error_code, quota_reset_at=result.quota_reset_at,
         )
@@ -209,8 +217,11 @@ def _execute_subscription(
     run = _start_attempt(task, run)
     request = RuntimeRequest(
         attempt=attempt, profile=profile, workspace=workspace, instruction=task.instruction,
-        permission_profile="read-only", deadline=min(int(time()) + SUBSCRIPTION_TIMEOUT_SECONDS, expiry or 253402300799),
+        permission_profile="read-only", deadline=min(int(time()) + SUBSCRIPTION_TIMEOUT_SECONDS,
+                                                    expiry or 253402300799, task.lease_expires_at or 253402300799),
     )
+    reconnected = False
+    cancel_requested = False
     try:
         with trace_external_request(task.task_id, "agent_server", profile.runtime):
             result = runner.execute(request)
@@ -221,26 +232,31 @@ def _execute_subscription(
             if time() >= request.deadline:
                 raise RunnerRequestError("timeout")
     except RunnerRequestError as error:
-        _stop_subscription(runner, attempt)
-        result = RuntimeResult(
-            attempt=attempt, status="timed_out" if error.code == "timeout" else "failed", error_code=error.code,
-            quota_reset_at=error.quota_reset_at,
-        )
-    else:
-        if result.error_code == "subscription_limit" or result.status == "timed_out":
+        recovered = None
+        if error.code == "connection" and profile.runtime in ("codex_cli", "antigravity_cli"):
+            runtime = profile.runtime
+            recovered = recover_runner_response(attempt, request.deadline,
+                                                lambda remaining: runner.attempt_status(attempt, runtime, timeout=remaining))
+        if recovered is None:
             _stop_subscription(runner, attempt)
-        if result.error_code == "subscription_limit":
-            result = RuntimeResult(
-                attempt=attempt, status="failed", error_code="subscription_limit", quota_reset_at=result.quota_reset_at,
-            )
+            cancel_requested = True
+            result = RuntimeResult(attempt=attempt, status="timed_out" if error.code == "timeout" else "failed",
+                                   error_code=error.code, quota_reset_at=error.quota_reset_at)
+        else:
+            result, reconnected = recovered, True
 
-    return _finish_selected(task, role_id, run, result)
+    if not cancel_requested and (result.error_code == "subscription_limit" or result.status == "timed_out"):
+        _stop_subscription(runner, attempt)
+    if result.error_code == "subscription_limit":
+        result = RuntimeResult(attempt=attempt, status="failed", error_code="subscription_limit", quota_reset_at=result.quota_reset_at)
+    return _finish_selected(task, role_id, run, result, reconnected=reconnected)
 
 
 def _execute_mounted_check(claimed: ClaimedRuntimeCommand) -> tuple[str, CommandExecutionStatus]:
     """봉인본 검증 Runner에는 고정 파일 읽기와 현재 작업의 범위만 전달"""
     task, run, scope = claimed.task, claimed.run, claimed.read_scope
     attempt = RuntimeAttempt(task_id=task.task_id, run_id=run.run_id, attempt_id=run.attempt_id)
+    reconnected = False
     try:
         if scope is None or scope.snapshot is None or claimed.workspace is None or task.instruction != WORKSPACE_CHECK_INSTRUCTION:
             raise RunnerRequestError("permission_denied")
@@ -249,21 +265,31 @@ def _execute_mounted_check(claimed: ClaimedRuntimeCommand) -> tuple[str, Command
         expiry = _approval_deadline(task, scope)
         request = RuntimeRequest(
             attempt=attempt, profile=claimed.profile, instruction=WORKSPACE_CHECK_INSTRUCTION, workspace=claimed.workspace,
-            permission_profile="read-only", deadline=min(int(time()) + WORKSPACE_CHECK_SECONDS, expiry or 253402300799),
+            permission_profile="read-only", deadline=min(int(time()) + WORKSPACE_CHECK_SECONDS,
+                                                        expiry or 253402300799, task.lease_expires_at or 253402300799),
             mounted_grant=MountedWorkspaceGrant(
                 project_id=snapshot.project_id, repo_id=snapshot.repo_id, installation_id=snapshot.installation_id,
                 content_sha256=snapshot.content_sha256, mode=task.permission_mode, approved_until=expiry,
             ),
         )
         run = _start_attempt(task, run)
-        result = runner.execute(request)
+        try:
+            result = runner.execute(request)
+        except RunnerRequestError as error:
+            if error.code != "connection":
+                raise
+            recovered = recover_runner_response(attempt, request.deadline,
+                                                lambda remaining: runner.attempt_status(attempt, timeout=remaining))
+            if recovered is None:
+                raise
+            result, reconnected = recovered, True
         if result.attempt != attempt or (result.status == "completed" and (not (result.summary or "").strip() or result.error_code)):
             raise RunnerRequestError("invalid_response")
         if time() >= request.deadline:
             raise RunnerRequestError("timeout")
     except RunnerRequestError as error:
         result = RuntimeResult(attempt=attempt, status="timed_out" if error.code == "timeout" else "failed", error_code=error.code)
-    return _finish_selected(task, claimed.role.role_id, run, result)
+    return _finish_selected(task, claimed.role.role_id, run, result, reconnected=reconnected)
 
 
 def run_runtime_command_task(
@@ -284,6 +310,7 @@ def run_runtime_command_task(
 
 def claim_next_runtime_command(role_id: str) -> ClaimedRuntimeCommand | None:
     """저장된 선택이 있는 역할 명령을 우선순위순으로 점유하고 한도 초과 후보는 건너뜀"""
+    recover_expired_runtime(engine, role_id)
     with app_database.engine.connect() as connection:
         rows = connection.execute(text("""
             SELECT task.task_id, command.role_id, task.target_repo_id, task.parent_task_id, choice.choice_json

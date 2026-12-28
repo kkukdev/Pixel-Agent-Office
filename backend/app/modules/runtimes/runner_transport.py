@@ -7,7 +7,9 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.client import HTTPConnection, HTTPException
 
-from app.modules.runtimes.contracts import RuntimeErrorCode
+from pydantic import ValidationError
+
+from app.modules.runtimes.contracts import RunnerAttemptStatus, RuntimeAttempt, RuntimeErrorCode, RuntimeKind
 
 
 MAX_RESPONSE_BYTES = 32 * 1024
@@ -42,6 +44,19 @@ class LoopbackRunner:
             raise ValueError("유효한 Agent Server 내부 토큰을 설정해 주세요.")
         if not 1 <= self.port <= 65535:
             raise ValueError("Agent Server 루프백 포트는 1~65535 범위여야 합니다.")
+
+    def read_attempt_status(
+        self, path: str, attempt: RuntimeAttempt, runtime: RuntimeKind, *, timeout: float,
+    ) -> RunnerAttemptStatus:
+        """인증된 상태 응답이 요청한 런타임과 시도를 가리키는지 검증"""
+        response = self.post(path, {"attempt": attempt.model_dump()}, timeout=timeout)
+        try:
+            status = RunnerAttemptStatus.model_validate(response)
+        except ValidationError:
+            raise RunnerRequestError("invalid_response") from None
+        if (status.runtime, status.attempt) != (runtime, attempt):
+            raise RunnerRequestError("invalid_response")
+        return status
 
     def post(self, path: str, payload: dict[str, object], *, timeout: float) -> object:
         """인증된 JSON 요청을 한 번 보내고 제한된 응답 본문만 읽어 반환"""

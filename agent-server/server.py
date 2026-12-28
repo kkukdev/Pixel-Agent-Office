@@ -44,6 +44,13 @@ class ActiveAttempt:
     finished: Event = field(default_factory=Event)
 
 
+def attempt_status(runtime: str, attempt: dict, *, running: bool, result: dict | None) -> dict:
+    """동일 시도의 진행 여부와 메모리에 남은 종료 결과만 상태로 반환"""
+    if result is not None:
+        return {"runtime": runtime, "attempt": attempt, "state": "finished", "result": result}
+    return {"runtime": runtime, "attempt": attempt, "state": "running" if running else "unknown"}
+
+
 def read_fixture_bytes(fixture: Path) -> bytes:
     """고정 샘플 경로와 크기를 검증하고 해시 비교에 사용하는 바이트 반환"""
     if fixture.is_symlink() or not fixture.is_file():

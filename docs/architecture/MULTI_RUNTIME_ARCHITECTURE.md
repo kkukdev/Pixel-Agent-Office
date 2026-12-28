@@ -180,7 +180,11 @@ SQLite WAL, SQLAlchemy, Alembic을 유지한다. 대량 CLI/빌드 로그와 결
 
 P2-01 [리비전 `0021`](../../backend/migrations/versions/0021_create_runtime_runs_and_events.py)은 `runtime_runs`와 `runtime_events`를 추가한다. 작업 하나에 논리 `run_id` 하나를 배정하고 새 Lease의 시도가 예약될 때 `attempt_id`와 시도 번호를 갱신한다. 같은 Lease에서 들어온 예약은 기존 시도를 반환한다. [저장소](../../backend/app/modules/runtimes/runtime_repository.py)는 활성 Lease와 현재 시도를 확인하고, 기존 실행의 다음 순번만 허용한다. 공개 작업 SSE의 커서는 기존 작업 이력 ID를 그대로 사용한다. 런타임 이벤트는 별도의 `(run_id, seq)` 커서로 이전 시도를 포함해 재생할 수 있다.
 
-이벤트에는 종류·실행/시도 ID·정규화 오류 코드만 기록한다. 원본 Lease 대신 결합 값을 워커 DB에 저장하고 모델 원시 응답과 인증정보는 기록하지 않는다. 단건 샘플 워커는 작업 점유와 런타임 예약을 한 트랜잭션에서 확정하고, 종료 이벤트와 기존 작업 결과·SSE 이력도 같은 트랜잭션으로 반영한다. Agent Server와 기존 API 모델 실행은 워커 DB의 런타임 테이블에 직접 쓰지 않는다. 이전 실행의 종료가 불확실할 때 재실행 판단과 복구는 후속 단계에서 다룬다.
+이벤트에는 종류·실행/시도 ID·정규화 오류 코드만 기록한다. 원본 Lease 대신 결합 값을 워커 DB에 저장하고 모델 원시 응답과 인증정보는 기록하지 않는다. 단건 샘플 워커는 작업 점유와 런타임 예약을 한 트랜잭션에서 확정하고, 종료 이벤트와 기존 작업 결과·SSE 이력도 같은 트랜잭션으로 반영한다. Agent Server와 기존 API 모델 실행은 워커 DB의 런타임 테이블에 직접 쓰지 않는다.
+
+P6-01에서 통합 워커는 연결이 끊긴 경우 남은 실행 기한과 조회 예산(최대 2초) 안에서 Runner에 같은 작업·실행·시도의 상태를 요청한다. Runner가 같은 프로세스에 보관한 종료 결과는 현재 Lease에서만 확정하며, 기존 `progress` 이벤트와 종료 결과를 연속 순번에 같은 트랜잭션으로 기록한다. Runner 재시작으로 상태를 알 수 없거나 결과 확인에 실패하면 해당 작업은 실패하며 새 실행을 요청하지 않는다.
+
+통합 워커가 만료된 시도를 발견하면 접수한 구독 Runner에 같은 시도의 상태를 조회하고 실행 중이면 취소를 요청한다. 만료된 결과는 폐기하고 런타임 `timed_out`, 작업 `failed`를 한 트랜잭션으로 확정한다. 기존 예약 리서치 복구·재시도와 작업 SSE 커서는 그대로 사용한다. [장애 시 런타임 복구](../operations/DEPLOYMENT_GUIDE.md#런타임-중단-및-임대-만료-복구)
 
 P4-01 [리비전 `0023`](../../backend/migrations/versions/0023_create_pm_handoffs.py)은 `pm_plan_snapshots`, `pm_step_artifacts`, `pm_task_handoffs`를 추가한다. 기존 계획과 작업 테이블은 그대로 사용한다. 실제 Workspace 생성·격리, Preview 및 파일 산출물 보관은 후속 단계에서 다룬다. 기존 A/B/C 모드는 정책 입력이며 실제 sandbox와 실행 전 승인 조건은 별도 검증한다.
 

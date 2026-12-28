@@ -257,10 +257,14 @@ class AntigravityHttpTests(unittest.TestCase):
             active = executor.submit(self.post, EXECUTE_PATH, self.request)
             self.assertTrue(entered.wait(timeout=2))
             unrelated = {**self.request["attempt"], "attempt_id": str(uuid4())}
+            self.assertEqual(self.post(STATUS_PATH, {"attempt": unrelated})[1]["state"], "unknown")
+            self.assertEqual(self.post(STATUS_PATH, {"attempt": self.request["attempt"]})[1]["state"], "running")
             self.assertEqual(self.post(CANCEL_PATH, unrelated)[1], {"stopped": False})
             self.assertEqual(self.post(CANCEL_PATH, self.request["attempt"])[1], {"stopped": True})
             self.assertTrue(terminated.is_set())
-            self.assertEqual(active.result()[1]["status"], "cancelled")
+            result = active.result()[1]
+            self.assertEqual(result["status"], "cancelled")
+            self.assertEqual(self.post(STATUS_PATH, {"attempt": self.request["attempt"]})[1]["result"], result)
 
 
 class AntigravityAdapterTests(unittest.TestCase):

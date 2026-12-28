@@ -162,3 +162,24 @@ class WorkspaceRunnerPolicyTests(runtime_ui.RuntimeScreenFixture):
         self._runner(valid)
         self.assertEqual(self._run(valid), (valid, "completed"))
         self.api_key.assert_not_called()
+
+    def test_workspace_recovers_lost_http_response_without_reading_twice(self) -> None:
+        """실제 루프백 연결의 응답을 끊고 같은 시도의 고정 파일 결과 복구"""
+        task = self._queue("B")
+        self._runner(task)
+        handler = self.workspace_server.WorkspaceRequestHandler
+        respond = handler._respond
+        requests = []
+
+        def drop_read_response(receiver, status, result: dict) -> None:
+            """읽기 응답만 끊고 이후 상태 조회는 정상 처리"""
+            requests.append(receiver.path)
+            if receiver.path == self.workspace_server.RUN_PATH:
+                receiver.close_connection = True
+                return
+            respond(receiver, status, result)
+
+        with patch.object(handler, "_respond", drop_read_response):
+            self.assertEqual(self._run(task), (task, "completed"))
+        self.assertEqual(requests, [self.workspace_server.RUN_PATH, self.workspace_server.STATUS_PATH])
+        self.assertEqual(self.client.get(f"/api/tasks/{task}").json()["result_markdown"], f"approved sample {task}")

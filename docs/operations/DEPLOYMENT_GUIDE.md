@@ -192,6 +192,19 @@ docker compose logs --no-color --since=30m worker | grep -F "$task_id"
 
 `task_requeued`는 [점유 트랜잭션](../../backend/app/workers/task_claim.py)이 커밋된 뒤 기록됩니다. 복구된 작업을 같은 폴링에서 다시 점유할 수 있으며, 이전 임대 토큰으로 도착한 결과는 DB의 현재 실행 상태를 바꾸지 못합니다.
 
+### 런타임 중단 및 임대 만료 복구
+
+- **연결 중단** · 워커는 기존 실행의 마감 시각과 2초 조회 예산 안에서 같은 시도의 상태를 조회합니다. Runner에 남은 종료 결과는 작업 Lease와 실행 순번이 일치하는 경우에만 저장됩니다.
+- **Runner 재시작** · 시도 상태는 프로세스 메모리에 보관됩니다. 이전 결과를 확인할 수 없으면 작업 상세에 연결 실패가 기록됩니다. 워커는 기존 요청을 다시 보내지 않습니다.
+- **작업 Lease 만료** · 정상 워커 폴링에서 만료된 시도를 처리합니다. 구독 Runner가 같은 시도를 실행 중이라고 응답하면 취소를 요청합니다. 취소를 확인할 수 없으면 `runtime_cancel_unconfirmed` 로그를 확인합니다. 종료 결과는 런타임에 `timed_out`, 작업에 `failed`로 표시됩니다. 예약 리서치는 기존 복구·재시도 정책을 사용합니다.
+
+Docker 없이 임시 SQLite와 루프백으로 검증하려면 Windows `backend/`에서 다음을 실행합니다. 실제 컨테이너 재시작과 공급자 프로세스 종료는 배포 환경에서 확인해야 합니다.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_runtime_recovery.py -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_workspace_runner_policy.py -v
+```
+
 ## 업데이트와 데이터 유지
 
 1. 배포 중인 소스의 커밋과 이미지 ID를 기록합니다. 실행 중인 작업이 끝나면 기존 배포 디렉터리에서 [업데이트 전 백업](BACKUP_AND_RECOVERY.md#백업-만들기)을 만들고 시험 복원까지 확인합니다. 바로 업데이트한다면 백업 가이드의 재기동 단계를 보류합니다.

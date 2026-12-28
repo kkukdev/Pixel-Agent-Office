@@ -12,7 +12,7 @@ from threading import Event, Lock
 from time import monotonic, time
 
 from adapters import antigravity as agy
-from server import ActiveAttempt, FIXTURE_FILE, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler, parse_attempt
+from server import ActiveAttempt, FIXTURE_FILE, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler, attempt_status, parse_attempt
 
 
 READINESS_PATH = "/internal/runtime/readiness"
@@ -54,6 +54,7 @@ class AntigravityRunner(ThreadingHTTPServer):
         self.lock = Lock()
         self.active: ActiveAttempt | None = None
         self.attempts: dict[tuple[str, ...], bool] = {}
+        self.results: dict[tuple[str, ...], dict] = {}
         self.disabled = False
         self.stopping = Event()
         super().__init__(address, AntigravityRequestHandler)
@@ -129,39 +130,55 @@ class AntigravityRunner(ThreadingHTTPServer):
             attempt = self.active = ActiveAttempt(identity)
             self.attempts[identity] = False
 
-        deadline = monotonic() + min(remaining, agy.RUN_SECONDS)
-        cleaned = True
+        cleaned = False
+        try:
+            outcome, cleaned = self._run_attempt(options, monotonic() + min(remaining, agy.RUN_SECONDS), attempt)
+        finally:
+            with self.lock:
+                if cleaned:
+                    if outcome["status"] == "completed" and attempt.cancelled.is_set():
+                        outcome = {"status": "cancelled"}
+                    self.results[identity] = {**response, **outcome}
+                self.attempts[identity] = cleaned
+                self.disabled |= not cleaned
+                self.active = None
+                attempt.finished.set()
+        return {**response, **outcome}
+
+    def _run_attempt(self, options: agy.ModelOptions, deadline: float, attempt: ActiveAttempt) -> tuple[dict, bool]:
+        """공급자 실행의 정규화 결과와 프로세스 정리 확인 여부 반환"""
         try:
             # 상태 조회 이후 취소·구독 상태 변경을 반영하도록 실제 실행 직전 재확인
             state = agy.readiness(options, confirmed=self.confirmed, deadline=min(deadline, monotonic() + PROBE_SECONDS),
                                   cancelled=attempt.cancelled)
             if attempt.cancelled.is_set():
-                return {**response, "status": "cancelled"}
+                return {"status": "cancelled"}, True
             if not state["ready"]:
                 error = state.get("error_code", "configuration")
                 if error == "authentication":
                     with self.lock:
                         self.confirmed = False
                 status = "timed_out" if error == "timeout" else "failed"
-                return {**response, "status": status, "error_code": error, "quota_reset_at": state.get("quota_reset_at")}
+                return {"status": status, "error_code": error, "quota_reset_at": state.get("quota_reset_at")}, True
             agy.execute(options, self.expected, deadline, attempt.cancelled)
             if attempt.cancelled.is_set():
-                return {**response, "status": "cancelled"}
-            return {**response, "status": "completed", "summary": self.expected}
+                return {"status": "cancelled"}, True
+            return {"status": "completed", "summary": self.expected}, True
         except agy.AgyError as error:
             if error.code == "cancelled":
-                return {**response, "status": "cancelled"}
+                return {"status": "cancelled"}, True
             cleaned = error.code != "cleanup_failed"
             code = error.code if cleaned else "execution_failed"
-            return {**response, "status": "timed_out" if code == "timeout" else "failed", "error_code": code}
+            return {"status": "timed_out" if code == "timeout" else "failed", "error_code": code}, cleaned
         except OSError:
-            return {**response, "status": "failed", "error_code": "execution_failed"}
-        finally:
-            with self.lock:
-                self.attempts[identity] = cleaned
-                self.disabled |= not cleaned
-                self.active = None
-                attempt.finished.set()
+            return {"status": "failed", "error_code": "execution_failed"}, True
+
+    def status(self, attempt: dict) -> dict:
+        """같은 시도의 진행 여부와 정리가 확인된 종료 결과만 조회"""
+        identity = parse_attempt(attempt)
+        with self.lock:
+            return attempt_status("antigravity_cli", attempt, running=self.active is not None and self.active.identity == identity,
+                                  result=self.results.get(identity))
 
     def cancel(self, identity: tuple[str, ...]) -> bool:
         """다른 작업에는 영향을 주지 않고 해당 실행의 정리를 확인"""
@@ -186,7 +203,9 @@ class AntigravityRequestHandler(RunnerRequestHandler):
     def _dispatch(self, request: object) -> None:
         """경로별 승인된 형태만 받아 실행기에 전달"""
         try:
-            if self.path == STATUS_PATH:
+            if self.path == STATUS_PATH and isinstance(request, dict) and set(request) == {"attempt"}:
+                result = self.server.status(request["attempt"])
+            elif self.path == STATUS_PATH:
                 if request != {} and (
                     not isinstance(request, dict) or set(request) != {"check_account"} or request["check_account"] is not False
                 ):
