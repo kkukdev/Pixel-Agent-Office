@@ -82,6 +82,20 @@ LLM과 웹 검색은 [공용 공급자 키 저장소](../../backend/app/infrastr
 
 웹 검색 키는 Tavily 또는 Brave 테스트 검색으로 확인한 뒤 같은 키 파일에 저장합니다. 역할별 검색 모드는 `config/agents.yaml`에 정의된 역할을 기준으로 검증합니다. 본문 추출의 총 문자 예산은 URL 하나의 상한 이상이어야 하며, 총 검색 쿼리 상한은 최대 검색 회전 수 이상이어야 합니다. [검색 설정 서비스](../../backend/app/modules/research/service.py)
 
+### 프로젝트 Workspace checkout
+
+기본값은 `workspace_checkout: false`입니다. 검증용 저장소만 [허용 목록](../../config/repos.example.yaml)에서 활성화하고, 대상 프로젝트의 [런타임 프로필](../../config/runtime-profiles.example.yaml)에 `workspace.workspace_id`와 고정할 40자리 커밋의 `workspace.snapshot_sha`를 선언합니다. 관리자 계정이 저장소에 접근할 수 있고 GitHub App 설치에 **Contents 읽기** 권한이 있어야 합니다. 과거 PR 리뷰 권한으로 checkout을 승인하지 않습니다. [GitHub 아카이브 권한](https://docs.github.com/en/rest/repos/contents#download-a-repository-archive-zip)
+
+읽기 런타임을 지정한 직접 명령 또는 자동 PM 계획을 접수한 뒤, 같은 관리자 세션으로 `POST /api/projects/<project_id>/workspaces/<task_id>`에 `X-Office-Action: workspace-checkout`을 보내면 승인된 커밋의 작업별 스냅샷이 생성됩니다. 요청 본문 없이 호출하며 브랜치나 다운로드 URL은 입력하지 않습니다. 같은 경로의 `GET`으로 기준 SHA와 봉인본 SHA-256을 확인합니다. 최대 16 MiB 원본 다운로드, 4,000개 ZIP 항목, 파일별 8 MiB 및 48 MiB 추출 합계를 적용합니다.
+
+봉인본은 백엔드의 `data/workspaces/`에 유지합니다. 사용을 마친 임시 읽기 경로는 제거되며, 프로세스가 강제 종료된 뒤 남은 임시 경로의 자동 회수는 P6 범위입니다. 프로젝트 파일을 실행기에 연결하는 작업은 작업별 읽기 전용 마운트를 검증한 뒤 진행합니다.
+
+Docker 없이 로컬에서 두 합성 프로젝트를 검증하려면 설치된 백엔드 환경의 `backend/`에서 다음을 실행합니다.
+
+```sh
+uv run --no-sync python -B -m unittest discover -s tests -p test_workspace_checkout.py -v
+```
+
 ## Cloudflare Tunnel과 Access 연결
 
 오피스와 같은 Docker 호스트에서 `cloudflared`를 실행합니다. 연결할 Tunnel이 없다면 먼저 Cloudflare에서 Tunnel을 생성하고 커넥터를 실행합니다. 같은 호스트에서 사용 중인 커넥터가 있으면 해당 커넥터에 오피스 경로를 추가할 수 있습니다. [Cloudflare Tunnel 시작 가이드](https://developers.cloudflare.com/tunnel/get-started/)

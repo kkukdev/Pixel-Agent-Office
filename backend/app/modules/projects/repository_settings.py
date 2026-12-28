@@ -75,6 +75,7 @@ class AllowedRepository(BaseModel):
     installation_id: int = Field(gt=0)
     auto_review: AutoReviewPolicy = Field(default_factory=AutoReviewPolicy)
     review_publish_mode: ReviewPublishMode = "internal"
+    workspace_checkout: bool = False
 
 
 _repository_list = TypeAdapter(list[AllowedRepository])

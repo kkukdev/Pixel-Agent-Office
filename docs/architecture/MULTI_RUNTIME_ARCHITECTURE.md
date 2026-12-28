@@ -150,6 +150,14 @@ QA 호출은 입력으로 받은 값만 사용한다. 로그 원문, 첨부 파�
 
 기존 config/repos.yaml 허용 목록과 GitHub App 설치 범위를 재사용하되 현재 PR 리뷰 권한과 clone/push 권한은 별개로 검증한다. read-only clone부터 시작. task별 Git worktree 또는 독립 clone, base SHA 기록, 동일 worktree 동시 쓰기 금지. worktree의 공용 .git 접근 위험을 고려해 강한 격리가 필요하면 독립 clone 사용. QA는 immutable snapshot을 검토한다. 개발 에이전트의 staging/commit/push/merge는 금지하며 사용자가 직접 수행한다. 서비스 내부 GitHub 기능은 기존 승인 계약과 별도 정책을 유지한다. 운영 checkout 직접 수정 금지.
 
+### P5-01 프로젝트별 읽기 전용 checkout
+
+초기 checkout은 GitHub의 고정 커밋 ZIP에서 작업별 파일 스냅샷을 생성한다. 프로젝트 운영자가 `config/repos.yaml`의 `workspace_checkout`을 활성화하고, 로그인 관리자의 설치·저장소 접근이 확인된 경우에만 생성할 수 있다. 프로젝트 직접 명령 또는 자동 PM 부모 작업에 고정한 40자리 커밋 SHA를 사용한다. 수집은 대상 저장소 한 곳의 별도 `contents: read` 설치 토큰으로 제한한다. GitHub 아카이브의 공식 리디렉션에는 설치 토큰을 전달하지 않는다. [운영 준비 및 검증](../operations/DEPLOYMENT_GUIDE.md#프로젝트-workspace-checkout)
+
+`POST /api/projects/{project_id}/workspaces/{task_id}`는 `X-Office-Action: workspace-checkout`을 확인하고 봉인본을 생성한다. 같은 작업·커밋의 반복 요청은 기존 결과를 반환한다. 같은 경로의 `GET`은 소유권, 기준 커밋, 봉인본 SHA-256, 파일 수, 생성 시각만 제공한다. 저장은 `data/workspaces/<project_id>/<task_id>/sealed/`에 작업별로 분리하고 OS 파일 잠금으로 동일 작업의 생성과 임시 읽기 checkout을 직렬화한다. 봉인 ZIP에는 Git 메타데이터와 알려진 인증 경로를 제외하고 검증된 일반 파일만 넣는다. 임시 checkout은 별도 디렉터리로 만들고 사용 후 회수한다.
+
+Workspace를 활성화한 프로젝트의 PM QA는 봉인 스냅샷의 작업·설치·커밋 및 SHA-256을 확인한 뒤 기존 승인 흐름을 적용한다. 사용자가 제출한 diff와 테스트 결과는 기존 P4-02 승인 자료로 유지된다. 프로젝트 파일을 기존 샘플 실행기로 전달하는 경로는 차단한다. 작업별 OS 읽기 전용 마운트와 Runner 권한 연결은 P5-02에서 다룬다. [스냅샷 저장소](../../backend/app/modules/workspaces/workspace_store.py) · [통합 테스트](../../backend/tests/test_workspace_checkout.py)
+
 Workspace API 제안: GET /api/workspaces/{id}/tree, /file?path=..., /diff, /snapshots. 기존 인증 dependency 재사용. workspace ID로 서버 측 경로 매핑, 경로 탈출/심볼릭 링크/비밀 파일/대용량 제한. API는 read-only snapshot mount 또는 runner의 제한된 읽기 API 사용. 초기 Monaco read-only + diff, 이후 편집은 optimistic version check 및 승인. SSE에는 파일 본문 대신 변경 메타데이터 전달.
 
 ## 9. Preview / Artifact

@@ -21,6 +21,7 @@ from app.modules.runtimes.runtime_router import runtime_router
 from app.modules.scheduling.research_schedule_router import research_schedules_router
 from app.modules.tasks.task_schemas import _extract_task_summary_fields
 from app.modules.tasks.tasks_router import tasks_router
+from app.modules.workspaces.workspace_router import workspace_router
 
 
 @asynccontextmanager
@@ -40,6 +41,7 @@ app.include_router(office_router)
 app.include_router(tasks_router)
 app.include_router(research_schedules_router)
 app.include_router(projects_router)
+app.include_router(workspace_router)
 app.include_router(provider_settings_router)
 app.include_router(search_settings_router)
 app.include_router(runtime_router)

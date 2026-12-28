@@ -24,6 +24,7 @@ from app.modules.runtimes.runtime_profiles import (
     RuntimeProfileError, load_runtime_profiles, pin_runtime_choice, require_project_snapshot,
 )
 from app.modules.tasks.task_repository import insert_command_task
+from app.modules.workspaces.workspace_store import WorkspaceOwner, read_workspace_snapshot
 
 
 class SnapshotQaSubmission(QaContract):
@@ -64,6 +65,16 @@ def _authorized_plan(
     repository = repositories.get(snapshot.project_id) if snapshot is not None else None
     if snapshot is None or row is None or repository is None or repository.repo_id != row.target_repo_id:
         raise LookupError("접근 가능한 스냅샷 QA 계획을 찾을 수 없습니다.")
+    if repository.workspace_checkout:
+        try:
+            if require_project_snapshot(load_runtime_profiles(), snapshot.project_id) != snapshot.workspace:
+                raise RuntimeProfileError("고정 스냅샷의 승인을 확인해 주세요.")
+            read_workspace_snapshot(WorkspaceOwner(
+                project_id=repository.project_id, task_id=parent, repo_id=repository.repo_id,
+                installation_id=repository.installation_id, workspace_id=snapshot.workspace_id, base_sha=snapshot.snapshot_sha,
+            ))
+        except (OSError, ValueError):
+            raise QaWorkflowConflict("계획에 고정된 봉인 스냅샷을 먼저 확인해 주세요.") from None
     return snapshot, repository.repo_id, row.permission_mode
 
 

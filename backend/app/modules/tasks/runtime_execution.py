@@ -17,7 +17,7 @@ from app.infrastructure.llm.llm_providers import provider_has_key
 from app.modules.agents.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
 from app.modules.orchestration.handoff_repository import read_plan_snapshot
 from app.modules.orchestration.snapshot_qa_repository import read_review_evidence
-from app.modules.projects.repository_settings import load_allowed_repositories
+from app.modules.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.modules.runtimes.contracts import (
     RuntimeAttempt, RuntimeCapability, RuntimeCommandChoice, RuntimeErrorCode, RuntimeEvent, RuntimeProfile, RuntimeRequest, RuntimeResult,
     RuntimeRun, RuntimeSelection, RuntimeWorkspace,
@@ -61,7 +61,7 @@ class ClaimedRuntimeCommand:
     choice: RuntimeCommandChoice | None = None
 
 
-def _project_id(repo_id: int | None) -> str | None:
+def _project_repository(repo_id: int | None) -> AllowedRepository | None:
     """저장된 작업의 저장소 ID를 허용 목록의 프로젝트로 역조회"""
     if repo_id is None:
         return None
@@ -72,7 +72,7 @@ def _project_id(repo_id: int | None) -> str | None:
     project = next((repo for repo in repositories.values() if repo.repo_id == repo_id), None)
     if project is None:
         raise RuntimeProfileError("작업의 저장소가 허용 프로젝트 목록에 없습니다.")
-    return project.project_id
+    return project
 
 
 def _start_attempt(task: ClaimedCommandTask, run: RuntimeRun) -> RuntimeRun:
@@ -237,7 +237,8 @@ def _claim_runtime_command(
     configuration_changed = False
     snapshot = None
     try:
-        project_id = _project_id(target.repo_id)
+        repository = _project_repository(target.repo_id)
+        project_id = repository.project_id if repository else None
         if choice is not None and project_id != choice.project_id:
             raise RuntimeProfileError("접수 이후 승인된 프로젝트 설정이 변경됐습니다.")
         settings = load_runtime_profiles() if target.parent_task_id is not None else None
@@ -251,6 +252,9 @@ def _claim_runtime_command(
         profile, workspace = select_runtime_profile(
             role.role_id, project_id=project_id, capability=capability, selection=selection, settings=settings,
         )
+        if repository is not None and repository.workspace_checkout and workspace is not None:
+            # 프로젝트 파일은 작업별 읽기 전용 마운트가 연결되기 전 기존 fixture 실행기에 전송 금지
+            raise RuntimeProfileError("작업별 읽기 전용 Runner 마운트가 아직 연결되지 않았습니다.")
         # 자동 선택도 접수 시 확정하므로 정책 변경으로 다른 모델이나 스냅샷으로 바뀌는 호출 방지
         if choice is not None and (
             (profile.profile_id, profile.runtime, profile.antigravity, workspace) !=

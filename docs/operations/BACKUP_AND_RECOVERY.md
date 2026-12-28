@@ -13,6 +13,8 @@ Linux 배포 서버에서 SQLite 작업 기록과 운영 설정을 같은 시점
 
 ## 백업 만들기
 
+아래 표준 백업 명령은 P5-01의 `data/workspaces/`를 포함하지 않습니다. Workspace를 활성화한 프로젝트에서 봉인본을 보존하려면 API와 워커를 정지한 뒤 프로젝트·작업 폴더 아래 `sealed/`만 승인된 저장소 자료로 별도 보관합니다. 복원 시 동일한 프로젝트·작업 경로와 서비스 계정 권한을 적용하고 Workspace 조회로 커밋·체크섬을 확인합니다. `.prepare-*`, `.read-*`와 잠금 파일은 복원 대상에서 제외합니다. [Workspace 운영 범위](DEPLOYMENT_GUIDE.md#프로젝트-workspace-checkout)
+
 실제 배포에 사용한 소스 커밋과 배포 디렉터리의 `git rev-parse HEAD`가 같은지 확인합니다. 실행 중인 작업을 마치고 새 작업 요청을 잠시 보류한 뒤, 파일을 소유한 운영 계정으로 아래 명령을 실행합니다. Docker에 `sudo`가 필요한 서버는 `docker compose` 명령에만 `sudo`를 붙입니다. 오피스 접속과 워커 실행은 백업하는 동안 잠시 중단됩니다.
 
 ```bash
