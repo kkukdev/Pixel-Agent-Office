@@ -18,6 +18,7 @@ from app.modules.workspaces.checkout_archive import MAX_FILES, MAX_TREE_BYTES, s
 
 WORKSPACE_ROOT = PROJECT_ROOT / "data" / "workspaces"
 BaseSha = Annotated[str, Field(pattern=r"^[a-f0-9]{40}$")]
+ContentSha = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
 class WorkspaceOwner(RuntimeContract):
@@ -34,7 +35,7 @@ class WorkspaceOwner(RuntimeContract):
 class WorkspaceSnapshot(WorkspaceOwner):
     """기존 고정 커밋과 봉인된 파일 스냅샷의 SHA-256 및 생성 시각"""
 
-    content_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    content_sha256: ContentSha
     files: Annotated[int, Field(gt=0)]
     created_at: Annotated[int, Field(gt=0)]
 
@@ -102,21 +103,35 @@ def _ordinary_file(path: Path) -> Path:
 def _digest(path: Path) -> str:
     """크기가 제한된 봉인본에서 파일 전체 SHA-256 계산"""
     with _ordinary_file(path).open("rb") as stream:
-        if os.fstat(stream.fileno()).st_size > MAX_TREE_BYTES + MAX_FILES * 640:
-            raise WorkspaceConflict("스냅샷 크기 한도를 초과했습니다.")
-        return file_digest(stream, "sha256").hexdigest()
+        return _stream_digest(stream)
 
 
-def read_workspace_snapshot(owner: WorkspaceOwner) -> WorkspaceSnapshot:
-    """봉인본의 소유권과 내용 체크섬을 검증하고 공개 메타데이터만 반환"""
+def _stream_digest(stream: BinaryIO) -> str:
+    """바이트 크기 한도 안의 봉인 ZIP 파일 핸들을 끝까지 검증"""
+    if os.fstat(stream.fileno()).st_size > MAX_TREE_BYTES + MAX_FILES * 640:
+        raise WorkspaceConflict("스냅샷 크기 한도를 초과했습니다.")
+    return file_digest(stream, "sha256").hexdigest()
+
+
+@contextmanager
+def open_workspace_archive(owner: WorkspaceOwner) -> Iterator[tuple[WorkspaceSnapshot, BinaryIO]]:
+    """소유권·체크섬을 확인한 동일한 읽기 전용 파일 핸들 제공"""
     published = _safe_dir(_task_dir(owner) / "sealed")
     with _ordinary_file(published / "manifest.json").open("rb") as metadata:
         snapshot = WorkspaceSnapshot.model_validate_json(metadata.read(4097))
     if any(getattr(snapshot, key) != value for key, value in owner.model_dump().items()):
         raise WorkspaceConflict("봉인된 스냅샷의 작업이나 커밋이 일치하지 않습니다.")
-    if _digest(published / "files.zip") != snapshot.content_sha256:
-        raise WorkspaceConflict("봉인된 스냅샷의 내용이 변경되었습니다.")
-    return snapshot
+    with _ordinary_file(published / "files.zip").open("rb") as stream:
+        if _stream_digest(stream) != snapshot.content_sha256:
+            raise WorkspaceConflict("봉인된 스냅샷의 내용이 변경되었습니다.")
+        stream.seek(0)
+        yield snapshot, stream
+
+
+def read_workspace_snapshot(owner: WorkspaceOwner) -> WorkspaceSnapshot:
+    """봉인본의 내용을 검증한 후 공개 메타데이터만 반환"""
+    with open_workspace_archive(owner) as (snapshot, _):
+        return snapshot
 
 
 def prepare_workspace_snapshot(owner: WorkspaceOwner, fetch: Callable[[], bytes]) -> WorkspaceSnapshot:

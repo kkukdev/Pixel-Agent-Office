@@ -72,6 +72,8 @@ class ProjectRuntimeRules(RuntimeContract):
     allowed_profiles: Annotated[list[ProfileId], Field(min_length=1)]
     automatic: dict[RuntimeCapability, ProfileId] = Field(default_factory=dict)
     workspace: RuntimeWorkspace | None = None
+    # 같은 workspace_id의 이전 봉인본 읽기만 허용하며 실행·checkout 승인에는 미사용
+    workspace_read_history: Annotated[list[Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]], Field(max_length=32)] = Field(default_factory=list)
 
 
 class RuntimeRunnerDefinition(RuntimeContract):

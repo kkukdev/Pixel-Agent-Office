@@ -96,6 +96,23 @@ Docker 없이 로컬에서 두 합성 프로젝트를 검증하려면 설치된 
 uv run --no-sync python -B -m unittest discover -s tests -p test_workspace_checkout.py -v
 ```
 
+### Workspace 스냅샷 읽기 API
+
+관리자 GitHub 세션과 현재 프로젝트의 저장소 접근권이 필요합니다. 저장소의 `workspace_checkout`을 활성화하고 [프로젝트 Workspace checkout](#프로젝트-workspace-checkout)으로 작업별 봉인본을 먼저 생성합니다. 모든 조회는 `GET`이며 성공 응답에 `Cache-Control: no-store`를 지정합니다.
+
+기본 경로는 `/api/projects/{project_id}/workspaces/{task_id}`입니다.
+
+| 경로 | 쿼리 | 반환 |
+| --- | --- | --- |
+| `/snapshots` | 없음 | 해당 작업의 봉인본 한 건을 목록으로 반환. `base_sha`는 커밋, `content_sha256`은 콘텐츠 조회 키 |
+| `/tree` | `content_sha256`, 선택적 `path` | 해당 디렉터리의 즉시 하위 폴더·파일과 파일 크기. `path` 생략 시 루트 |
+| `/file` | `content_sha256`, `path` | 원본 줄바꿈을 유지한 UTF-8 본문과 바이트 수. 최대 128 KiB |
+| `/diff` | `content_sha256`, `base_task_id`, `base_content_sha256`, `path` | 비교할 두 스냅샷과 파일의 추가·삭제·수정·동일 여부 및 unified diff. 변경 비교는 파일당 1,000줄, 패치는 256 KiB로 제한 |
+
+두 비교 작업은 같은 프로젝트·설치·`workspace_id`여야 합니다. 이전에 봉인한 커밋을 비교하려면 해당 프로젝트의 `workspace_read_history`에 40자리 커밋 SHA를 명시합니다. 목록에서 SHA를 제거하면 해당 커밋의 Explorer 조회·비교 권한이 회수됩니다. 설정 예시는 [런타임 프로필 예제](../../config/runtime-profiles.example.yaml)를 참고합니다.
+
+`path`는 `/`로 구분한 저장소 상대 경로입니다. 비밀 경로는 트리에서 제외하며 접근할 수 없는 경로는 `404`, 승인·체크섬 충돌은 `409`, 크기 한도 초과는 `413`, 바이너리나 UTF-8이 아닌 파일은 `415`로 응답합니다. 이 경로는 봉인 ZIP을 풀거나 GitHub에서 파일을 다시 내려받지 않습니다. 파일 이름 기반 제외 정책이므로 열람 허용 저장소에는 승인된 자료만 넣습니다.
+
 ### 작업별 Runner 승인 검증
 
 1. 전용 검증 저장소의 고정 커밋에 결과에 표시해도 되는 4 KiB 이하 UTF-8 `workspace.txt`를 준비합니다. 프로젝트에 `workspace_checkout: true`를 지정하고 허용 프로필에 `workspace-check` (`runtime: fixture`)를 추가합니다.

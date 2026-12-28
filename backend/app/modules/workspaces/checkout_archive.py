@@ -24,7 +24,7 @@ class UnsafeCheckout(ValueError):
     """허용하지 않는 저장소 아카이브 또는 파일 형식"""
 
 
-def _path_parts(name: str) -> tuple[str, ...]:
+def checkout_path_parts(name: str) -> tuple[str, ...]:
     """OS별 별칭과 경로 탈출을 막는 ZIP 멤버 경로 분해"""
     path = tuple(name.removesuffix("/").split("/"))
     if len(name) > 240 or len(path) > 17 or any(
@@ -35,7 +35,7 @@ def _path_parts(name: str) -> tuple[str, ...]:
     return path
 
 
-def _private_path(path: tuple[str, ...]) -> bool:
+def is_private_checkout_path(path: tuple[str, ...]) -> bool:
     """일반 경로로 섞인 Git 메타데이터와 알려진 인증 파일 제외"""
     return any(
         part in _PRIVATE or part == ".env" or part.startswith(".env.") or part.endswith((".pem", ".key", ".pfx", ".p12"))
@@ -50,19 +50,19 @@ def seal_archive(raw: bytes, destination: Path) -> int:
             entries = sorted(source.infolist(), key=lambda entry: entry.orig_filename)
             if not entries or len(entries) > MAX_FILES:
                 raise UnsafeCheckout("checkout 항목 수가 허용 범위를 벗어났습니다.")
-            root = _path_parts(entries[0].orig_filename)[0]
+            root = checkout_path_parts(entries[0].orig_filename)[0]
             observed: dict[tuple[str, ...], tuple[tuple[str, ...], bool]] = {}
             files: set[tuple[str, ...]] = set()
             total = 0
             count = 0
             for entry in entries:
-                prefix, *segments = _path_parts(entry.orig_filename)
+                prefix, *segments = checkout_path_parts(entry.orig_filename)
                 path = tuple(segments)
                 directory = entry.is_dir()
                 mode = S_IFMT(entry.external_attr >> 16)
                 if prefix != root or mode not in (0, S_IFDIR if directory else S_IFREG) or (not path and not directory):
                     raise UnsafeCheckout("checkout 링크 또는 지원하지 않는 ZIP 항목입니다.")
-                if directory or _private_path(path):
+                if directory or is_private_checkout_path(path):
                     continue
                 if path in files:
                     raise UnsafeCheckout("중복 checkout 경로입니다.")
@@ -95,7 +95,7 @@ def unpack_sealed_archive(archive: Path, destination: Path) -> None:
     """검증된 스냅샷의 상대 경로만 새 작업공간으로 복원"""
     with ZipFile(archive) as source:
         for entry in source.infolist():
-            path = destination.joinpath(*_path_parts(entry.orig_filename))
+            path = destination.joinpath(*checkout_path_parts(entry.orig_filename))
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as output:
                 output.write(source.read(entry))

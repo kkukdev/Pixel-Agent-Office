@@ -1,9 +1,11 @@
-"""인증된 프로젝트 작업의 고정 checkout 생성 및 스냅샷 메타데이터 조회"""
+"""인증된 프로젝트 작업의 고정 checkout 및 봉인 스냅샷 읽기 API"""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Response
+from fastapi import APIRouter, Header, HTTPException, Query, Response
 from sqlalchemy import text
 
 from app.core import database
@@ -11,17 +13,34 @@ from app.infrastructure.github.github_checkout import CheckoutSourceError, fetch
 from app.modules.projects.projects_router import ReviewableRepositories
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.runtimes.contracts import ProfileId, RuntimeCommandChoice, RuntimeWorkspace
-from app.modules.runtimes.runtime_profiles import load_runtime_profiles, require_project_snapshot
+from app.modules.runtimes.runtime_profiles import RuntimeProfileSettings, load_runtime_profiles, require_project_snapshot
 from app.modules.workspaces.checkout_archive import UnsafeCheckout
+from app.modules.workspaces.workspace_read import (
+    WorkspaceContentLimit, WorkspaceFileDiff, WorkspaceTextFile, WorkspaceTree, WorkspaceUnsupportedText,
+    read_workspace_diff, read_workspace_file, read_workspace_tree,
+)
 from app.modules.workspaces.workspace_store import (
-    WorkspaceConflict, WorkspaceOwner, WorkspaceSnapshot, prepare_workspace_snapshot, read_workspace_snapshot,
+    ContentSha, WorkspaceConflict, WorkspaceOwner, WorkspaceSnapshot, prepare_workspace_snapshot, read_workspace_snapshot,
 )
 
 
 workspace_router = APIRouter(prefix="/api/projects/{project_id}/workspaces")
+FilePathQuery = Annotated[str, Query(min_length=1, max_length=240, description="스냅샷의 상대 파일 경로")]
+TreePathQuery = Annotated[str, Query(max_length=240, description="스냅샷의 상대 디렉터리 경로")]
+READ_ERRORS = {
+    401: {"description": "로그인 필요"},
+    404: {"description": "접근 가능한 작업·스냅샷·경로 없음"},
+    409: {"description": "스냅샷 승인·소유권·체크섬 불일치"},
+}
+TEXT_ERRORS = {
+    **READ_ERRORS, 413: {"description": "파일 또는 비교 응답 한도 초과"},
+    415: {"description": "지원하지 않는 텍스트 파일"},
+}
 
 
-def _resolve_owner(repository: AllowedRepository, task_id: UUID) -> WorkspaceOwner:
+def _resolve_owner(
+    repository: AllowedRepository, task_id: UUID, *, read_policy: RuntimeProfileSettings | None = None,
+) -> WorkspaceOwner:
     """작업이 접수할 때 고정한 프로젝트·저장소·스냅샷과 현행 승인 설정 대조"""
     with database.engine.connect() as connection:
         row = connection.execute(text("""
@@ -43,7 +62,13 @@ def _resolve_owner(repository: AllowedRepository, task_id: UUID) -> WorkspaceOwn
         raise WorkspaceConflict("접수 시 읽기 스냅샷을 고정한 작업이 필요합니다.")
     if pinned_project != repository.project_id or pinned is None:
         raise WorkspaceConflict("요청한 프로젝트·작업에 고정된 스냅샷이 없습니다.")
-    if pinned != require_project_snapshot(load_runtime_profiles(), repository.project_id) or len(pinned.snapshot_sha) != 40:
+    settings = read_policy if read_policy is not None else load_runtime_profiles()
+    approved = require_project_snapshot(settings, repository.project_id)
+    historical = (
+        read_policy is not None and pinned.workspace_id == approved.workspace_id
+        and pinned.snapshot_sha in settings.projects[repository.project_id].workspace_read_history
+    )
+    if len(pinned.snapshot_sha) != 40 or (pinned != approved and not historical):
         raise WorkspaceConflict("현재 승인된 40자리 커밋 SHA와 작업의 고정 스냅샷을 확인해 주세요.")
     return WorkspaceOwner(
         project_id=repository.project_id, task_id=str(task_id), repo_id=repository.repo_id,
@@ -99,3 +124,68 @@ def read_workspace(
         raise HTTPException(status_code=503, detail="작업공간 설정 또는 저장소 상태를 확인해 주세요.") from None
     response.headers["Cache-Control"] = "no-store"
     return snapshot
+
+
+@contextmanager
+def _read_scope(
+    project_id: str, repositories: ReviewableRepositories, response: Response,
+) -> Iterator[tuple[AllowedRepository, RuntimeProfileSettings]]:
+    """Explorer 읽기 요청의 공통 권한·오류·캐시 정책 적용"""
+    repository = _approved_repository(project_id, repositories)
+    try:
+        yield repository, load_runtime_profiles()
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="읽을 수 있는 스냅샷 또는 경로를 찾을 수 없습니다.") from None
+    except WorkspaceConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
+    except WorkspaceContentLimit as error:
+        raise HTTPException(status_code=413, detail=str(error)) from None
+    except WorkspaceUnsupportedText as error:
+        raise HTTPException(status_code=415, detail=str(error)) from None
+    except UnsafeCheckout as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    except (OSError, ValueError):
+        raise HTTPException(status_code=503, detail="작업공간 설정 또는 저장소 상태를 확인해 주세요.") from None
+    response.headers["Cache-Control"] = "no-store"
+
+
+@workspace_router.get("/{task_id}/snapshots", summary="작업의 승인된 스냅샷 목록 조회", responses=READ_ERRORS)
+def list_snapshots(
+    project_id: ProfileId, task_id: UUID, repositories: ReviewableRepositories, response: Response,
+) -> list[WorkspaceSnapshot]:
+    """작업당 단일 봉인본의 체크섬과 커밋을 Explorer 탐색 참조로 반환"""
+    with _read_scope(project_id, repositories, response) as (repository, policy):
+        owner = _resolve_owner(repository, task_id, read_policy=policy)
+        return [read_workspace_snapshot(owner)]
+
+
+@workspace_router.get("/{task_id}/tree", summary="고정 스냅샷 디렉터리 조회", responses=READ_ERRORS)
+def read_tree(
+    project_id: ProfileId, task_id: UUID, content_sha256: ContentSha, repositories: ReviewableRepositories,
+    response: Response, path: TreePathQuery = "",
+) -> WorkspaceTree:
+    """체크섬과 상대 경로로 지정한 디렉터리의 즉시 하위 항목 조회"""
+    with _read_scope(project_id, repositories, response) as (repository, policy):
+        return read_workspace_tree(_resolve_owner(repository, task_id, read_policy=policy), content_sha256, path)
+
+
+@workspace_router.get("/{task_id}/file", summary="고정 스냅샷 UTF-8 파일 조회", responses=TEXT_ERRORS)
+def read_file(
+    project_id: ProfileId, task_id: UUID, content_sha256: ContentSha, path: FilePathQuery,
+    repositories: ReviewableRepositories, response: Response,
+) -> WorkspaceTextFile:
+    """체크섬으로 고정한 스냅샷의 일반 텍스트를 JSON으로 반환"""
+    with _read_scope(project_id, repositories, response) as (repository, policy):
+        return read_workspace_file(_resolve_owner(repository, task_id, read_policy=policy), content_sha256, path)
+
+
+@workspace_router.get("/{task_id}/diff", summary="승인된 스냅샷 두 개의 파일 차이 조회", responses=TEXT_ERRORS)
+def read_diff(
+    project_id: ProfileId, task_id: UUID, content_sha256: ContentSha, base_task_id: UUID, base_content_sha256: ContentSha,
+    path: FilePathQuery, repositories: ReviewableRepositories, response: Response,
+) -> WorkspaceFileDiff:
+    """동일 프로젝트·설치·작업공간의 승인된 봉인본끼리만 비교"""
+    with _read_scope(project_id, repositories, response) as (repository, policy):
+        owner = _resolve_owner(repository, task_id, read_policy=policy)
+        base = _resolve_owner(repository, base_task_id, read_policy=policy)
+        return read_workspace_diff(owner, content_sha256, base, base_content_sha256, path)

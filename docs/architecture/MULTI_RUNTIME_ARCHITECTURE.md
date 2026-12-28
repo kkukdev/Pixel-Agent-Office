@@ -164,7 +164,9 @@ Workspace를 활성화한 프로젝트의 PM QA는 봉인 스냅샷의 작업·�
 
 관리형 프로젝트의 봉인본은 `workspace-check` Runner에 연결한다. 이 Runner는 전용 토큰, 작업·스냅샷 범위, 시작 시 OS 읽기 전용 마운트와 네트워크 격리 조건을 확인하고 봉인 ZIP의 `workspace.txt` 하나만 읽는다. 현재 검증 단계에서는 쓰기 권한, 빌드, 원격 변경과 관리형 프로젝트에 대한 구독 CLI 실행을 차단한다. [검증 Runner](../../agent-server/workspace_server.py) · [운영·검증 절차](../../docs/operations/DEPLOYMENT_GUIDE.md#작업별-runner-승인-검증)
 
-Workspace API 제안: GET /api/workspaces/{id}/tree, /file?path=..., /diff, /snapshots. 기존 인증 dependency 재사용. workspace ID로 서버 측 경로 매핑, 경로 탈출/심볼릭 링크/비밀 파일/대용량 제한. API는 read-only snapshot mount 또는 runner의 제한된 읽기 API 사용. 초기 Monaco read-only + diff, 이후 편집은 optimistic version check 및 승인. SSE에는 파일 본문 대신 변경 메타데이터 전달.
+P7-01은 기존 인증과 프로젝트·작업 경로 아래 `snapshots`, `tree`, `file`, `diff` 읽기 API를 추가한다. 트리·파일·diff는 지정한 봉인 SHA-256을 확인한 파일 핸들에서 읽으며 ZIP을 풀지 않는다. 비교에는 같은 프로젝트·설치·작업공간의 승인된 두 봉인본이 필요하다. 현재 고정 커밋과 운영자가 `workspace_read_history`에 명시한 이전 커밋만 Explorer에서 읽을 수 있다. 이전 커밋 허용은 새 checkout이나 Runner 실행을 승인하지 않는다. [Workspace Explorer API](../operations/DEPLOYMENT_GUIDE.md#workspace-스냅샷-읽기-api)
+
+읽기 화면과 파일·diff 렌더링은 P7-02, 파일 본문을 넣지 않는 SSE 갱신과 승인된 다운로드는 P7-03에서 다룬다.
 
 ## 9. Preview / Artifact
 
@@ -269,7 +271,7 @@ P4-01 [리비전 `0023`](../../backend/migrations/versions/0023_create_pm_handof
 | 모듈 | 현행 책임 | 확장 계획 |
 | --- | --- | --- |
 | [`backend/app/modules/runtimes/`](../../backend/app/modules/runtimes/contracts.py) | P2-01 실행 계약·저장소 구현 | 프로필 해석, 내부 시도·이벤트 재생, 고정 샘플 루프백 호출. 일반 작업의 dispatch와 readiness 연동은 후속 단계 |
-| `backend/app/modules/workspaces/` | 미구현 | 프로젝트 권한, snapshot, tree/file/diff |
+| `backend/app/modules/workspaces/` | P7-01 | 프로젝트 권한, 봉인 스냅샷 및 트리·텍스트·diff 조회 |
 | `backend/app/modules/previews/` | 미구현 | 빌드 요청 및 실행 상태 |
 | `backend/app/modules/artifacts/` | 미구현 | 산출물 메타데이터 및 다운로드 |
 | [PM 오케스트레이션](../../backend/app/modules/orchestration/) | DAG 계획 저장·진행·집계 | handoff |

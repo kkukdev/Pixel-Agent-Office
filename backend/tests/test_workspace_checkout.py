@@ -2,6 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,7 +21,7 @@ from app.modules.projects.projects_router import get_reviewable_repositories
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.runtimes.contracts import RuntimeWorkspace
 from app.modules.tasks import runtime_execution
-from app.modules.workspaces import workspace_router, workspace_store
+from app.modules.workspaces import workspace_read, workspace_router, workspace_store
 from app.modules.workspaces.checkout_archive import UnsafeCheckout
 from app.modules.workspaces.workspace_store import WorkspaceConflict, WorkspaceOwner
 from app.workers import unified_dispatch
@@ -31,7 +32,7 @@ SECOND_SHA = "b" * 40
 ACTION = {"X-Office-Action": "workspace-checkout"}
 
 
-def archive(entries: dict[str | ZipInfo, str]) -> bytes:
+def archive(entries: dict[str | ZipInfo, str | bytes]) -> bytes:
     """네트워크를 사용하지 않는 저장소 ZIP fixture 구성"""
     buffer = BytesIO()
     with ZipFile(buffer, "w") as writer:
@@ -140,6 +141,130 @@ class WorkspaceFlowTests(runtime_ui.RuntimeScreenFixture):
         with self.engine.connect() as connection:
             with self.assertRaises(snapshot_qa_service.QaWorkflowConflict):
                 snapshot_qa_service._authorized_plan(connection, parent, self.repositories)
+
+    def _seal_fixture(self, repository: AllowedRepository, entries: dict[str, str | bytes]) -> tuple[str, dict]:
+        """실제 checkout API에 테스트 아카이브를 게시하고 조회 참조 반환"""
+        self.fetch.side_effect = None
+        self.fetch.return_value = archive({f"root/{name}": content for name, content in entries.items()})
+        runtime_ui.app.dependency_overrides[get_reviewable_repositories] = lambda: self.repositories
+        url = self._url(repository, self._task(repository))
+        response = self.client.post(url, headers=ACTION)
+        self.assertEqual(response.status_code, 200, response.text)
+        return url, response.json()
+
+    def test_read_api_filters_paths_and_returns_exact_pinned_text(self) -> None:
+        """트리와 텍스트가 같은 체크섬에서 읽히며 호스트 경로·바이너리·비밀 파일 차단"""
+        data = {"src/main.txt": "한글\r\n", "src/empty.txt": "", "a.txt": "root", "data.bin": b"a\x00b",
+                "bad.txt": b"\xff", "large.txt": "a" * (workspace_read.MAX_TEXT_BYTES + 1),
+                ".env": "excluded", "config/providers.env": "private", ".codex/auth.json": "private"}
+        url, snapshot = self._seal_fixture(self.first, data)
+        query = {"content_sha256": snapshot["content_sha256"]}
+        self.assertEqual(self.client.get(f"{url}/snapshots").json(), [snapshot])
+        root = self.client.get(f"{url}/tree", params=query)
+        self.assertEqual(root.status_code, 200, root.text)
+        self.assertEqual(root.headers["cache-control"], "no-store")
+        self.assertEqual(root.json()["snapshot"], snapshot)
+        self.assertEqual([entry["path"] for entry in root.json()["entries"]], ["src", "a.txt", "bad.txt", "data.bin", "large.txt"])
+        tree = self.client.get(f"{url}/tree", params={**query, "path": "src"}).json()
+        self.assertEqual([entry["path"] for entry in tree["entries"]], ["src/empty.txt", "src/main.txt"])
+        file = self.client.get(f"{url}/file", params={**query, "path": "src/main.txt"})
+        self.assertEqual(file.json(), {"snapshot": snapshot, "path": "src/main.txt", "content": "한글\r\n", "size_bytes": 8})
+        self.assertEqual(file.headers["cache-control"], "no-store")
+        self.assertEqual(self.client.get(f"{url}/file", params={**query, "path": "src/empty.txt"}).json()["content"], "")
+        for path, code in (("../a.txt", 422), ("/a.txt", 422), ("src\\main.txt", 422), ("C:/a.txt", 422),
+                           ("src/main.txt/", 422), (".env", 404), (".codex/auth.json", 404), ("config/providers.env", 404),
+                           ("data.bin", 415), ("bad.txt", 415), ("large.txt", 413), ("src", 404)):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(f"{url}/file", params={**query, "path": path}).status_code, code)
+        self.assertEqual(self.client.get(f"{url}/tree", params={"content_sha256": "d" * 64}).status_code, 409)
+        self.assertEqual(self.client.get(f"{url}/tree", params={"content_sha256": "not-a-checksum"}).status_code, 422)
+        self.assertEqual(self.client.get(f"{url}/tree").status_code, 422)
+        self.assertEqual(self.client.post(f"{url}/file", params={**query, "path": "a.txt"}).status_code, 405)
+        self.fetch.assert_called_once()
+        self.assertEqual({path.name for path in (self.root / self.first.project_id / snapshot["task_id"]).iterdir()}, {"sealed", ".lock"})
+
+    def test_diff_requires_both_approved_snapshots_and_exact_checksums(self) -> None:
+        """허용된 이전 커밋의 추가·삭제·수정과 줄바꿈을 실제 봉인본으로 비교"""
+        base_url, base = self._seal_fixture(self.first, {"main.txt": "old", "removed.txt": "removed\n", "same.txt": "same"})
+        previous = self.settings.projects[self.first.project_id]
+        rules = previous.model_copy(update={"workspace": previous.workspace.model_copy(update={"snapshot_sha": SECOND_SHA})})
+        self.settings.projects[self.first.project_id] = rules
+        url, head = self._seal_fixture(self.first, {"main.txt": "new\n", "added.txt": "", "same.txt": "same",
+                                                   "long.txt": "line\n" * (workspace_read.MAX_DIFF_LINES + 1)})
+        params = {"content_sha256": head["content_sha256"], "base_task_id": base["task_id"],
+                  "base_content_sha256": base["content_sha256"], "path": "main.txt"}
+        self.assertEqual(self.client.get(f"{base_url}/snapshots").status_code, 409)
+        self.assertEqual(self.client.get(f"{url}/diff", params=params).status_code, 409)
+        rules.workspace_read_history.append(SHA)
+        self.assertEqual(self.client.get(f"{base_url}/snapshots").json(), [base])
+        self.assertEqual(self.client.get(base_url).status_code, 409)
+        result = self.client.get(f"{url}/diff", params=params)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual((result.json()["snapshot"], result.json()["base_snapshot"]), (head, base))
+        self.assertEqual(result.json()["patch"], "--- a/main.txt\n+++ b/main.txt\n@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n")
+        for path, kind in (("same.txt", "unchanged"), ("removed.txt", "deleted"), ("added.txt", "added")):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(f"{url}/diff", params={**params, "path": path}).json()["change"], kind)
+        self.assertEqual(self.client.get(f"{url}/diff", params={**params, "base_content_sha256": "e" * 64}).status_code, 409)
+        self.assertEqual(self.client.get(f"{url}/diff", params={**params, "path": "long.txt"}).status_code, 413)
+        rules.workspace_read_history.clear()
+        self.assertEqual(self.client.get(f"{url}/diff", params=params).status_code, 409)
+
+    def test_read_api_rechecks_access_and_rejects_archive_links(self) -> None:
+        """실제 엔드포인트의 인증·프로젝트 격리와 링크 포함 봉인본 거절"""
+        url, first = self._seal_fixture(self.first, {"a.txt": "allowed"})
+        _, other = self._seal_fixture(self.second, {"a.txt": "other"})
+        query = {"content_sha256": first["content_sha256"], "path": "a.txt"}
+        with patch.object(runtime_ui.app, "dependency_overrides", {}):
+            self.assertEqual(self.client.get(f"{url}/file", params=query).status_code, 401)
+        self.assertEqual(self.client.get(f"{url}/diff", params={**query, "base_task_id": other["task_id"],
+                         "base_content_sha256": other["content_sha256"]}).status_code, 404)
+        runtime_ui.app.dependency_overrides[get_reviewable_repositories] = lambda: {self.second.project_id: self.second}
+        self.assertEqual(self.client.get(f"{url}/file", params=query).status_code, 404)
+        runtime_ui.app.dependency_overrides[get_reviewable_repositories] = lambda: self.repositories
+        sealed = self.root / self.first.project_id / first["task_id"] / "sealed"
+        link = ZipInfo("a.txt")
+        link.create_system = 3
+        link.external_attr = 0o120777 << 16
+        modified = archive({link: "outside"})
+        (sealed / "files.zip").chmod(0o600)
+        (sealed / "files.zip").write_bytes(modified)
+        self.assertEqual(self.client.get(f"{url}/file", params=query).status_code, 409)
+        forged_sha = sha256(modified).hexdigest()
+        manifest = sealed / "manifest.json"
+        manifest.chmod(0o600)
+        manifest.write_text(json.dumps({**first, "content_sha256": forged_sha}), encoding="utf-8")
+        self.assertEqual(self.client.get(f"{url}/tree", params={"content_sha256": forged_sha}).status_code, 409)
+
+    def test_read_rejects_host_archive_symlink(self) -> None:
+        """내용 체크섬이 그대로여도 봉인 ZIP의 호스트 심볼릭 링크 차단"""
+        url, snapshot = self._seal_fixture(self.first, {"a.txt": "allowed"})
+        archive_path = self.root / self.first.project_id / snapshot["task_id"] / "sealed" / "files.zip"
+        target = self.root / "other.zip"
+        target.write_bytes(archive_path.read_bytes())
+        link_path = archive_path.with_name("link.zip")
+        try:
+            link_path.symlink_to(target)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            self.skipTest("현재 Windows 세션에 심볼릭 링크 생성 권한이 없습니다.")
+        archive_path.chmod(0o600)
+        link_path.replace(archive_path)
+        self.assertEqual(self.client.get(f"{url}/file", params={
+            "content_sha256": snapshot["content_sha256"], "path": "a.txt",
+        }).status_code, 409)
+
+    def test_read_openapi_describes_selectors_and_limits(self) -> None:
+        """읽기 엔드포인트가 체크섬·비교 참조와 정규화된 오류 계약을 선언"""
+        route = "/api/projects/{project_id}/workspaces/{task_id}"
+        paths = self.client.get("/openapi.json").json()["paths"]
+        for suffix in ("/snapshots", "/tree", "/file", "/diff"):
+            self.assertEqual(set(paths[route + suffix]), {"get"})
+        diff = paths[route + "/diff"]["get"]
+        fields = {param["name"] for param in diff["parameters"] if param["in"] == "query" and param["required"]}
+        self.assertEqual(fields, {"content_sha256", "base_task_id", "base_content_sha256", "path"})
+        self.assertTrue({"200", "401", "404", "409", "413", "415", "422"} <= diff["responses"].keys())
 
 
 class CheckoutIsolationTests(TestCase):
