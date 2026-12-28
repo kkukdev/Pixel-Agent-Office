@@ -192,6 +192,17 @@ class RuntimeCommandInput(RuntimeSelection):
     capability: RuntimeCapability
 
 
+class MountedWorkspaceGrant(RuntimeContract):
+    """검증 Runner가 봉인본과 비교할 프로젝트 경계 및 작업별 승인 증거"""
+
+    project_id: ProfileId
+    repo_id: Annotated[int, Field(gt=0)]
+    installation_id: Annotated[int, Field(gt=0)]
+    content_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    mode: Literal["A", "B", "C"]
+    approved_until: Annotated[int, Field(gt=0)] | None = None
+
+
 class RuntimeRequest(RuntimeContract):
     """실행기에 전달할 시도·권한 및 마감 시각, Lease와 인증정보는 포함하지 않음"""
 
@@ -201,6 +212,7 @@ class RuntimeRequest(RuntimeContract):
     permission_profile: Literal["text-only", "read-only"]
     deadline: Annotated[int, Field(gt=0)]  # Unix epoch 초
     workspace: RuntimeWorkspace | None = None
+    mounted_grant: MountedWorkspaceGrant | None = None
 
     @model_validator(mode="after")
     def check_workspace(self) -> "RuntimeRequest":
@@ -208,6 +220,14 @@ class RuntimeRequest(RuntimeContract):
         reads_workspace = self.profile.capability == "workspace_read"
         if reads_workspace != (self.workspace is not None) or reads_workspace != (self.permission_profile == "read-only"):
             raise ValueError("작업 공간을 읽는 프로필에만 읽기 전용 권한과 스냅샷을 함께 지정해 주세요.")
+        if self.mounted_grant is not None:
+            grant = self.mounted_grant
+            if (
+                self.profile.runtime != "fixture" or not reads_workspace
+                or (grant.mode == "A") != (grant.approved_until is not None)
+                or (grant.approved_until is not None and self.deadline > grant.approved_until)
+            ):
+                raise ValueError("봉인 작업공간 검증 요청의 권한 범위를 확인해 주세요.")
         return self
 
 

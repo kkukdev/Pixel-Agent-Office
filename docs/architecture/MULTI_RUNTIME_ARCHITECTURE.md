@@ -156,7 +156,13 @@ QA 호출은 입력으로 받은 값만 사용한다. 로그 원문, 첨부 파�
 
 `POST /api/projects/{project_id}/workspaces/{task_id}`는 `X-Office-Action: workspace-checkout`을 확인하고 봉인본을 생성한다. 같은 작업·커밋의 반복 요청은 기존 결과를 반환한다. 같은 경로의 `GET`은 소유권, 기준 커밋, 봉인본 SHA-256, 파일 수, 생성 시각만 제공한다. 저장은 `data/workspaces/<project_id>/<task_id>/sealed/`에 작업별로 분리하고 OS 파일 잠금으로 동일 작업의 생성과 임시 읽기 checkout을 직렬화한다. 봉인 ZIP에는 Git 메타데이터와 알려진 인증 경로를 제외하고 검증된 일반 파일만 넣는다. 임시 checkout은 별도 디렉터리로 만들고 사용 후 회수한다.
 
-Workspace를 활성화한 프로젝트의 PM QA는 봉인 스냅샷의 작업·설치·커밋 및 SHA-256을 확인한 뒤 기존 승인 흐름을 적용한다. 사용자가 제출한 diff와 테스트 결과는 기존 P4-02 승인 자료로 유지된다. 프로젝트 파일을 기존 샘플 실행기로 전달하는 경로는 차단한다. 작업별 OS 읽기 전용 마운트와 Runner 권한 연결은 P5-02에서 다룬다. [스냅샷 저장소](../../backend/app/modules/workspaces/workspace_store.py) · [통합 테스트](../../backend/tests/test_workspace_checkout.py)
+Workspace를 활성화한 프로젝트의 PM QA는 봉인 스냅샷의 작업·설치·커밋 및 SHA-256을 확인한 뒤 기존 승인 흐름을 적용한다. 사용자가 제출한 diff와 테스트 결과는 기존 P4-02 승인 자료로 유지된다. [스냅샷 저장소](../../backend/app/modules/workspaces/workspace_store.py) · [통합 테스트](../../backend/tests/test_workspace_checkout.py)
+
+### P5-02 Runner 읽기 권한과 격리
+
+고정 작업공간을 사용하는 A 모드는 유효한 승인이 없으면 `waiting_approval`로 전환해 작업 Lease와 좌석을 반환한다. 현재 저장소 접근 권한이 있는 세션이 기존 작업 상세에서 읽기를 승인하거나 거절한다. 요청은 별도 만료 시각 없이 대기한다. 승인된 권한은 결정 시점부터 1시간 동안 유효하고 작업·저장소·설치·프로필·스냅샷에 한정한다. 작업 점유 시 만료된 승인은 새 승인 요청으로 전환한다. 거절은 `blocked`로 기록한다. B·C 모드는 승인 대기 없이 같은 읽기 한도를 적용한다.
+
+관리형 프로젝트의 봉인본은 `workspace-check` Runner에 연결한다. 이 Runner는 전용 토큰, 작업·스냅샷 범위, 시작 시 OS 읽기 전용 마운트와 네트워크 격리 조건을 확인하고 봉인 ZIP의 `workspace.txt` 하나만 읽는다. 현재 검증 단계에서는 쓰기 권한, 빌드, 원격 변경과 관리형 프로젝트에 대한 구독 CLI 실행을 차단한다. [검증 Runner](../../agent-server/workspace_server.py) · [운영·검증 절차](../../docs/operations/DEPLOYMENT_GUIDE.md#작업별-runner-승인-검증)
 
 Workspace API 제안: GET /api/workspaces/{id}/tree, /file?path=..., /diff, /snapshots. 기존 인증 dependency 재사용. workspace ID로 서버 측 경로 매핑, 경로 탈출/심볼릭 링크/비밀 파일/대용량 제한. API는 read-only snapshot mount 또는 runner의 제한된 읽기 API 사용. 초기 Monaco read-only + diff, 이후 편집은 optimistic version check 및 승인. SSE에는 파일 본문 대신 변경 메타데이터 전달.
 

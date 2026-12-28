@@ -88,12 +88,30 @@ LLM과 웹 검색은 [공용 공급자 키 저장소](../../backend/app/infrastr
 
 읽기 런타임을 지정한 직접 명령 또는 자동 PM 계획을 접수한 뒤, 같은 관리자 세션으로 `POST /api/projects/<project_id>/workspaces/<task_id>`에 `X-Office-Action: workspace-checkout`을 보내면 승인된 커밋의 작업별 스냅샷이 생성됩니다. 요청 본문 없이 호출하며 브랜치나 다운로드 URL은 입력하지 않습니다. 같은 경로의 `GET`으로 기준 SHA와 봉인본 SHA-256을 확인합니다. 최대 16 MiB 원본 다운로드, 4,000개 ZIP 항목, 파일별 8 MiB 및 48 MiB 추출 합계를 적용합니다.
 
-봉인본은 백엔드의 `data/workspaces/`에 유지합니다. 사용을 마친 임시 읽기 경로는 제거되며, 프로세스가 강제 종료된 뒤 남은 임시 경로의 자동 회수는 P6 범위입니다. 프로젝트 파일을 실행기에 연결하는 작업은 작업별 읽기 전용 마운트를 검증한 뒤 진행합니다.
+봉인본은 백엔드의 `data/workspaces/`에 유지합니다. 사용을 마친 임시 읽기 경로는 제거되며, 프로세스가 강제 종료된 뒤 남은 임시 경로의 자동 회수는 P6 범위입니다.
 
 Docker 없이 로컬에서 두 합성 프로젝트를 검증하려면 설치된 백엔드 환경의 `backend/`에서 다음을 실행합니다.
 
 ```sh
 uv run --no-sync python -B -m unittest discover -s tests -p test_workspace_checkout.py -v
+```
+
+### 작업별 Runner 승인 검증
+
+1. 전용 검증 저장소의 고정 커밋에 결과에 표시해도 되는 4 KiB 이하 UTF-8 `workspace.txt`를 준비합니다. 프로젝트에 `workspace_checkout: true`를 지정하고 허용 프로필에 `workspace-check` (`runtime: fixture`)를 추가합니다.
+2. 별도 테스트 워커의 실행을 잠시 멈추고 `POST /api/tasks/commands`에서 `instruction`에 `poc:workspace-read`, `runtime`에 `{"mode":"manual","capability":"workspace_read","profile_id":"workspace-check"}`를 전달합니다. 작업 ID에 대해 [프로젝트 Workspace checkout](#프로젝트-workspace-checkout)을 실행합니다. 작업 상세 결과는 샘플 본문을 표시하므로 테스트 데이터만 사용합니다.
+3. 격리 구성을 검증할 때는 [전용 Compose 정의](../../agent-server/compose.workspace.yaml)의 `AGENT_SERVER_SEALED_WORKSPACE`에 해당 작업의 `sealed` 절대 경로, `AGENT_SERVER_WORKSPACE_TOKEN_FILE`에 UID 1000에서 읽을 수 있는 전용 토큰 파일을 지정합니다. Worker의 `AGENT_SERVER_WORKSPACE_PORT`는 `8082`, `AGENT_SERVER_WORKSPACE_TOKEN`은 같은 검증 토큰을 사용합니다. 이 Compose 서비스는 `network_mode: none`이므로 호스트의 워커는 직접 접속할 수 없습니다. 아래 로컬 테스트는 임시 루프백에서 요청·응답을 확인합니다. 실제 컨테이너 연결과 Linux 격리 상태는 별도 검증이 필요합니다.
+4. 작업 상세에서 A 모드의 읽기 요청을 승인하거나 거절합니다. 승인되기 전에는 별도 만료 시각 없이 대기하고, 승인된 권한은 결정 시점부터 1시간 동안 유효합니다. B·C 모드는 같은 읽기 범위로 승인 대기 없이 진행합니다. 이 프로필의 검증에서는 쓰기·빌드·원격 변경을 허용하지 않습니다.
+
+Docker 없는 Windows 환경에서는 저장소 루트에서 기존 백엔드 가상환경으로 다음 두 검증을 실행합니다.
+
+```powershell
+Push-Location backend
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_workspace_runner_policy.py -v
+Pop-Location
+Push-Location agent-server
+..\backend\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_workspace_server.py -v
+Pop-Location
 ```
 
 ## Cloudflare Tunnel과 Access 연결

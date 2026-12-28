@@ -14,8 +14,10 @@ from app.modules.permissions.change_request_repository import (
     choose_change_follow_up,
     decide_requirement_change,
 )
-from app.modules.permissions.permission_repository import decide_review_permission
-from app.modules.orchestration.plan_repository import PlannedTask, PlanProjectAccessError, TaskPlanRequest, save_task_plan
+from app.modules.permissions.permission_repository import decide_review_permission, runner_request_repo
+from app.modules.orchestration.plan_repository import (
+    PlannedTask, PlanProjectAccessError, TaskPlanRequest, advance_task_plan, save_task_plan,
+)
 from app.modules.orchestration.snapshot_qa_router import snapshot_qa_router
 from app.modules.runtimes.runtime_profiles import RuntimeProfileError
 from app.modules.reviews import publication_service
@@ -161,13 +163,22 @@ def decide_task_permission(
     task_id: UUID,
     request_id: UUID,
     request: TaskPermissionDecision,
+    session: Annotated[GitHubSession, Depends(require_github_session)],
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
     """작업에 속한 대기 중인 임시 권한 요청 승인 또는 거절 처리"""
     if action != "task-permission-decision":
         raise HTTPException(status_code=403, detail="권한 결정 요청을 확인할 수 없습니다.")
 
-    if not decide_review_permission(str(task_id), str(request_id), decision=request.decision):
+    runner_repo_id = runner_request_repo(str(task_id), str(request_id))
+    if runner_repo_id is not None and not any(
+        repository.repo_id == runner_repo_id for repository in get_reviewable_repositories(session).values()
+    ):
+        raise HTTPException(status_code=404, detail="접근 가능한 작업 권한 요청이 아닙니다.")
+    if not decide_review_permission(
+        str(task_id), str(request_id), decision=request.decision,
+        runner_repo_id=runner_repo_id, on_runner_denied=advance_task_plan,
+    ):
         raise HTTPException(status_code=409, detail="현재 처리할 수 있는 권한 요청이 아닙니다.")
 
     log_event("permission_request_decided", task_id=str(task_id), status=request.decision)

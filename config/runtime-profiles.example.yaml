@@ -10,6 +10,8 @@ profiles:
       model_id: gemini-helium
       # 생략하면 공급자의 모델 기본 추론 강도 사용
       effort: low
+  # 작업별 봉인본에서 고정 샘플만 읽는 통합 검증 전용 프로필
+  # workspace-check: { runtime: fixture }
 
 # 운영자가 준비한 공급자별 루프백 실행기만 등록 목록에 공개
 # 토큰은 API와 워커의 환경 변수에 두고 이 파일에는 넣지 않음
@@ -34,3 +36,5 @@ profiles:
 #     workspace:
 #       workspace_id: example-snapshot
 #       snapshot_sha: '0123456789abcdef0123456789abcdef01234567'
+# 검증용 저장소의 repos.yaml에서 workspace_checkout: true를 지정한 경우 위 프로젝트에서
+# allowed_profiles에 workspace-check를 추가하고 검증 명령에서 직접 지정

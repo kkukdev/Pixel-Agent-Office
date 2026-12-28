@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-COPY server.py ./
+COPY server.py workspace_server.py ./
 COPY antigravity_server.py codex_server.py ./
 COPY adapters/codex.py adapters/codex_app_server.py adapters/antigravity.py ./adapters/
 

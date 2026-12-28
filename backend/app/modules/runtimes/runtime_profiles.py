@@ -50,9 +50,9 @@ class ApiRuntimeProfile(RuntimeProfile):
 
 
 class RuntimeProfileDefinition(RuntimeContract):
-    """YAML에서 허용하는 런타임 선언, 인증정보와 테스트 실행기 등록 제외"""
+    """YAML의 런타임 종류와 공급자 옵션 선언, 실행기 인증정보 제외"""
 
-    runtime: Literal["api", "codex_cli", "antigravity_cli"]
+    runtime: Literal["api", "codex_cli", "antigravity_cli", "fixture"]
     antigravity: AntigravityOptions | None = None
     codex: CodexOptions | None = None
 
@@ -106,6 +106,8 @@ def _validate_runtime_profiles(raw: object) -> RuntimeProfileSettings:
     settings = RuntimeProfileSettings.model_validate(raw)
     if DEFAULT_API_PROFILE in settings.profiles:
         raise RuntimeProfileError(f"{DEFAULT_API_PROFILE}은 기존 API 프로필의 예약 이름입니다.")
+    if any((key == "workspace-check") != (profile.runtime == "fixture") for key, profile in settings.profiles.items()):
+        raise RuntimeProfileError("fixture 런타임은 workspace-check 검증 프로필에만 지정할 수 있습니다.")
     if LEGACY_RUNNER_ID in settings.runners or LEGACY_RUNNER_ID in settings.runner_bindings.values():
         raise RuntimeProfileError("legacy는 기존 단일 실행기의 예약 이름입니다.")
     return settings

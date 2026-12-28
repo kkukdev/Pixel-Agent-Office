@@ -17,9 +17,11 @@ from app.infrastructure.llm.llm_providers import provider_has_key
 from app.modules.agents.agent_settings import AgentRole, AgentSettingsError, load_agent_settings
 from app.modules.orchestration.handoff_repository import read_plan_snapshot
 from app.modules.orchestration.snapshot_qa_repository import read_review_evidence
+from app.modules.permissions.permission_repository import pause_runner_read, runner_read_expiry
+from app.modules.permissions.tool_permissions import runner_read_requires_approval
 from app.modules.projects.repository_settings import AllowedRepository, load_allowed_repositories
 from app.modules.runtimes.contracts import (
-    RuntimeAttempt, RuntimeCapability, RuntimeCommandChoice, RuntimeErrorCode, RuntimeEvent, RuntimeProfile, RuntimeRequest, RuntimeResult,
+    MountedWorkspaceGrant, RuntimeAttempt, RuntimeCapability, RuntimeCommandChoice, RuntimeErrorCode, RuntimeEvent, RuntimeProfile, RuntimeRequest, RuntimeResult,
     RuntimeRun, RuntimeSelection, RuntimeWorkspace,
 )
 from app.modules.runtimes.gemini_qa import evaluate_prepared_qa
@@ -33,6 +35,9 @@ from app.modules.runtimes.runtime_repository import append_runtime_event, last_s
 from app.modules.runtimes.subscription_client import (
     SUBSCRIPTION_TIMEOUT_SECONDS, SubscriptionRunner, configured_subscription_runner, probe_subscription_account,
 )
+from app.modules.runtimes.workspace_runner_client import (
+    WORKSPACE_CHECK_INSTRUCTION, WORKSPACE_CHECK_SECONDS, configured_workspace_runner,
+)
 from app.modules.scheduling.scheduler_settings import SchedulerSettings, load_scheduler_settings
 from app.modules.tasks.command_outcome import CommandExecutionStatus, persist_command_outcome, persist_runtime_terminal
 from app.modules.tasks.command_repository import (
@@ -40,8 +45,18 @@ from app.modules.tasks.command_repository import (
     read_prerequisite_results, read_runtime_command_target,
 )
 from app.modules.tasks.command_runner import ClaimedCommandExecution, execute_claimed_command_task
+from app.modules.workspaces.workspace_store import WorkspaceOwner, WorkspaceSnapshot, read_workspace_snapshot
 from app.workers.model_execution import TaskModelRunner
 from app.workers.task_leases import TaskLeaseLostError
+
+
+@dataclass(frozen=True)
+class RunnerReadScope:
+    """승인 요청과 현재 고정 작업공간을 같은 저장소·범위에 연결"""
+
+    repo_id: int
+    description: str
+    snapshot: WorkspaceSnapshot | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +74,7 @@ class ClaimedRuntimeCommand:
     prerequisites: tuple[str, ...] = ()
     qa_evidence: PreparedQaEvidence | None = None
     choice: RuntimeCommandChoice | None = None
+    read_scope: RunnerReadScope | None = None
 
 
 def _project_repository(repo_id: int | None) -> AllowedRepository | None:
@@ -82,6 +98,40 @@ def _start_attempt(task: ClaimedCommandTask, run: RuntimeRun) -> RuntimeRun:
         if not append_runtime_event(connection, event, lease_token=task.lease_token):
             raise TaskLeaseLostError("현재 런타임 실행 시도를 시작할 수 없습니다.")
     return run.model_copy(update={"status": "running", "last_seq": event.seq})
+
+
+def _runner_read_scope(
+    task_id: str, repository: AllowedRepository, profile: RuntimeProfile, workspace: RuntimeWorkspace,
+    choice: RuntimeCommandChoice | None,
+) -> RunnerReadScope:
+    """프로젝트 파일은 봉인본이 있는 전용 검증 프로필에서만 허용"""
+    snapshot = None
+    if profile.runtime == "fixture":
+        if not repository.workspace_checkout or choice is None:
+            raise RuntimeProfileError("승인된 프로젝트의 봉인 작업공간 검증이 필요합니다.")
+        snapshot = read_workspace_snapshot(WorkspaceOwner(
+            project_id=repository.project_id, task_id=task_id, repo_id=repository.repo_id,
+            installation_id=repository.installation_id, workspace_id=workspace.workspace_id, base_sha=workspace.snapshot_sha,
+        ))
+    elif repository.workspace_checkout:
+        raise RuntimeProfileError("프로젝트의 고정 스냅샷은 전용 읽기 검증기에서만 열 수 있습니다.")
+    binding = snapshot.content_sha256 if snapshot is not None else (choice.runner_id if choice else None)
+    scope = (
+        f"읽기 전용 · {repository.project_id} / {repository.installation_id} / {profile.profile_id} / "
+        f"{workspace.workspace_id} / {workspace.snapshot_sha} / {binding or 'legacy'}"
+    )
+    return RunnerReadScope(repository.repo_id, scope, snapshot)
+
+
+def _approval_deadline(task: ClaimedCommandTask, scope: RunnerReadScope | None) -> int | None:
+    """외부 요청 직전에 만료된 승인과 저장소 범위가 바뀐 요청 거절"""
+    if not runner_read_requires_approval(task.permission_mode):
+        return None
+    with engine.connect() as connection:
+        expiry = runner_read_expiry(connection, task.task_id, scope.repo_id, scope.description) if scope else None
+    if expiry is None or expiry <= time():
+        raise RunnerRequestError("permission_denied")
+    return expiry
 
 
 def _check_subscription(runner: SubscriptionRunner, profile: RuntimeProfile) -> None:
@@ -126,7 +176,7 @@ def _finish_selected(
 
 def _execute_subscription(
     task: ClaimedCommandTask, role_id: str, run: RuntimeRun, profile: RuntimeProfile, workspace: RuntimeWorkspace,
-    runner: SubscriptionRunner | None, choice: RuntimeCommandChoice | None,
+    runner: SubscriptionRunner | None, choice: RuntimeCommandChoice | None, scope: RunnerReadScope | None,
 ) -> tuple[str, CommandExecutionStatus]:
     """구독 준비 실패를 저장하고 승인된 읽기 요청은 한 번만 전송"""
     attempt = RuntimeAttempt(task_id=task.task_id, run_id=run.run_id, attempt_id=run.attempt_id)
@@ -147,7 +197,9 @@ def _execute_subscription(
                 raise RunnerRequestError("configuration") from None
             if runner is None:
                 raise RunnerRequestError("configuration")
+        _approval_deadline(task, scope)
         _check_subscription(runner, profile)
+        expiry = _approval_deadline(task, scope)
     except RunnerRequestError as error:
         result = RuntimeResult(
             attempt=attempt, status="failed", error_code=error.code, quota_reset_at=error.quota_reset_at,
@@ -157,7 +209,7 @@ def _execute_subscription(
     run = _start_attempt(task, run)
     request = RuntimeRequest(
         attempt=attempt, profile=profile, workspace=workspace, instruction=task.instruction,
-        permission_profile="read-only", deadline=int(time()) + SUBSCRIPTION_TIMEOUT_SECONDS,
+        permission_profile="read-only", deadline=min(int(time()) + SUBSCRIPTION_TIMEOUT_SECONDS, expiry or 253402300799),
     )
     try:
         with trace_external_request(task.task_id, "agent_server", profile.runtime):
@@ -183,6 +235,35 @@ def _execute_subscription(
             )
 
     return _finish_selected(task, role_id, run, result)
+
+
+def _execute_mounted_check(claimed: ClaimedRuntimeCommand) -> tuple[str, CommandExecutionStatus]:
+    """봉인본 검증 Runner에는 고정 파일 읽기와 현재 작업의 범위만 전달"""
+    task, run, scope = claimed.task, claimed.run, claimed.read_scope
+    attempt = RuntimeAttempt(task_id=task.task_id, run_id=run.run_id, attempt_id=run.attempt_id)
+    try:
+        if scope is None or scope.snapshot is None or claimed.workspace is None or task.instruction != WORKSPACE_CHECK_INSTRUCTION:
+            raise RunnerRequestError("permission_denied")
+        snapshot = scope.snapshot
+        runner = configured_workspace_runner()
+        expiry = _approval_deadline(task, scope)
+        request = RuntimeRequest(
+            attempt=attempt, profile=claimed.profile, instruction=WORKSPACE_CHECK_INSTRUCTION, workspace=claimed.workspace,
+            permission_profile="read-only", deadline=min(int(time()) + WORKSPACE_CHECK_SECONDS, expiry or 253402300799),
+            mounted_grant=MountedWorkspaceGrant(
+                project_id=snapshot.project_id, repo_id=snapshot.repo_id, installation_id=snapshot.installation_id,
+                content_sha256=snapshot.content_sha256, mode=task.permission_mode, approved_until=expiry,
+            ),
+        )
+        run = _start_attempt(task, run)
+        result = runner.execute(request)
+        if result.attempt != attempt or (result.status == "completed" and (not (result.summary or "").strip() or result.error_code)):
+            raise RunnerRequestError("invalid_response")
+        if time() >= request.deadline:
+            raise RunnerRequestError("timeout")
+    except RunnerRequestError as error:
+        result = RuntimeResult(attempt=attempt, status="timed_out" if error.code == "timeout" else "failed", error_code=error.code)
+    return _finish_selected(task, claimed.role.role_id, run, result)
 
 
 def run_runtime_command_task(
@@ -236,6 +317,7 @@ def _claim_runtime_command(
         raise AgentSettingsError("작업의 역할을 오피스 설정에서 찾을 수 없습니다.")
     configuration_changed = False
     snapshot = None
+    read_scope = None
     try:
         repository = _project_repository(target.repo_id)
         project_id = repository.project_id if repository else None
@@ -252,9 +334,8 @@ def _claim_runtime_command(
         profile, workspace = select_runtime_profile(
             role.role_id, project_id=project_id, capability=capability, selection=selection, settings=settings,
         )
-        if repository is not None and repository.workspace_checkout and workspace is not None:
-            # 프로젝트 파일은 작업별 읽기 전용 마운트가 연결되기 전 기존 fixture 실행기에 전송 금지
-            raise RuntimeProfileError("작업별 읽기 전용 Runner 마운트가 아직 연결되지 않았습니다.")
+        if repository is not None and workspace is not None:
+            read_scope = _runner_read_scope(target.task_id, repository, profile, workspace, choice)
         # 자동 선택도 접수 시 확정하므로 정책 변경으로 다른 모델이나 스냅샷으로 바뀌는 호출 방지
         if choice is not None and (
             (profile.profile_id, profile.runtime, profile.antigravity, workspace) !=
@@ -283,6 +364,16 @@ def _claim_runtime_command(
         )
         if task is None:
             return None
+        if (
+            not configuration_changed and read_scope is not None and runner_read_requires_approval(task.permission_mode)
+            and not runner_read_expiry(connection, task.task_id, read_scope.repo_id, read_scope.description)
+        ):
+            if choice is None:
+                configuration_changed = True
+            else:
+                if not pause_runner_read(connection, task.task_id, task.lease_token, read_scope.repo_id, read_scope.description):
+                    raise TaskLeaseLostError("승인 대기로 전환할 작업 임대가 유효하지 않습니다.")
+                return None
         reservation = reserve_runtime_attempt(
             connection, task_id=task.task_id, lease_token=task.lease_token, profile=profile, selection=selection,
         )
@@ -299,7 +390,7 @@ def _claim_runtime_command(
                 configuration_changed = True
 
     return ClaimedRuntimeCommand(task, role, tuple(agents.roles), scheduler, reservation.run, profile, workspace,
-                                 configuration_changed, prerequisites, qa_evidence, choice)
+                                 configuration_changed, prerequisites, qa_evidence, choice, read_scope)
 
 
 def _execute_snapshot_qa(
@@ -348,5 +439,7 @@ def execute_claimed_runtime_command(
         command = ClaimedCommandExecution(role.role_id, role, claimed.roles, task, claimed.prerequisites, model_runner)
         return execute_claimed_command_task(command, runtime_run=started)
 
+    if profile.runtime == "fixture":
+        return _execute_mounted_check(claimed)
     assert claimed.workspace is not None
-    return _execute_subscription(task, role.role_id, run, profile, claimed.workspace, runner, claimed.choice)
+    return _execute_subscription(task, role.role_id, run, profile, claimed.workspace, runner, claimed.choice, claimed.read_scope)

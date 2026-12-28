@@ -90,7 +90,7 @@ P4-07 로컬 회귀는 임시 SQLite와 실제 구독 연결 API·통합 워커�
 - **Antigravity** 실계정 검증에서는 계정 소유자가 공식 CLI에서 유료 개인 플랜과 크레딧 차단을 확인한 뒤, 별도 승인된 고정 샘플 범위에서 준비·실행을 검증합니다. 로그아웃 뒤에는 준비 상태를 다시 확인하고, 새 계정의 플랜을 확인하기 전에는 사용 승인을 부여하지 않습니다. [계정 변경 및 개인 구독 PoC](#오피스의-google-로그인-확인과-계정-변경)
 - 실계정 동의·한도·과금과 Linux 컨테이너 격리 결과는 모의 회귀 결과와 분리해 기록합니다. 고정 패키지·도구 준비는 사용자가 직접 수행합니다. [Codex Linux 실행기 준비](#linux-실행기-준비) · [Antigravity 사용자 준비](#사용자-준비-및-직접-로그인)
 
-P5-01 프로젝트 checkout은 백엔드에서 봉인 스냅샷을 생성하고 임시 읽기 경로를 검증합니다. 기존 샘플 실행기는 고정 fixture 계약을 사용합니다. 프로젝트 checkout을 Runner에서 사용하려면 작업별 읽기 전용 마운트와 권한 연결을 검증해야 합니다. [Workspace 운영·검증](../docs/operations/DEPLOYMENT_GUIDE.md#프로젝트-workspace-checkout)
+`workspace_server.py`는 `workspace-check` 프로필과 작업별 봉인본을 사용하는 별도 검증기입니다. 비루트 Linux, 읽기 전용 루트와 단일 작업 마운트, 격리된 루프백 및 전용 토큰을 확인한 뒤 기동합니다. 검증에 성공하면 `workspace.txt`의 본문만 반환하며 작업 하나를 실행한 Runner는 새 인스턴스로 교체합니다. [Workspace 운영·검증](../docs/operations/DEPLOYMENT_GUIDE.md#작업별-runner-승인-검증)
 
 ## Codex CLI 실계정 읽기 검증
 
