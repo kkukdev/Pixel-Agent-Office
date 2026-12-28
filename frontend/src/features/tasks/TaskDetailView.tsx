@@ -6,6 +6,7 @@ import { TaskSnapshotQaCard } from './TaskSnapshotQaCard'
 import { ReviewChangePanel } from '../reviews/ReviewChangePanel'
 import { ReviewPermissionPanel } from '../reviews/ReviewPermissionPanel'
 import { ReviewPublicationCard } from '../reviews/ReviewPublicationCard'
+import { WorkspaceExplorer } from '../workspace'
 import { resolveReviewPublicationVisibility } from './taskDetailValidation'
 import { TaskDetailBreadcrumb, TaskDetailHeader } from './TaskDetailHeader'
 import { TaskPriorityCard } from './TaskPriorityCard'
@@ -109,6 +110,7 @@ export function TaskDetailView({
                     )}
 
                     {task.runtime && <TaskRuntimeCard runtime={task.runtime} />}
+                    {task.workspace_project_id && <WorkspaceExplorer projectId={task.workspace_project_id} taskId={task.task_id} />}
                     {task.snapshot_qa && (
                         <TaskSnapshotQaCard
                             key={`${taskId}-${task.snapshot_qa.review_task_id}-${task.snapshot_qa.status}`}

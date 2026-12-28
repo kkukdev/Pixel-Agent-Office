@@ -84,6 +84,7 @@ class WorkspaceFlowTests(runtime_ui.RuntimeScreenFixture):
     def test_project_boundary_read_checkout_and_idempotent_snapshot(self) -> None:
         """두 작업의 내용을 격리하고 다른 프로젝트·비허용 접근·구독 실행을 차단"""
         first, second = self._task(self.first), self._task(self.second)
+        self.assertEqual(self.client.get(f"/api/tasks/{first}").json()["workspace_project_id"], self.first.project_id)
         first_url, second_url = self._url(self.first, first), self._url(self.second, second)
         with patch.object(runtime_ui.app, "dependency_overrides", {}):
             self.assertEqual(self.client.get(first_url).status_code, 401)
@@ -127,6 +128,7 @@ class WorkspaceFlowTests(runtime_ui.RuntimeScreenFixture):
         self.command_permissions.return_value = self.repositories
         parent = self._enqueue(role_id="pm", routing_mode="orchestrated", project_id=self.first.project_id,
                                runtime=runtime_ui.AUTOMATIC_PLAN, snapshot_qa=True)
+        self.assertEqual(self.client.get(f"/api/tasks/{parent}").json()["workspace_project_id"], self.first.project_id)
         with self.engine.connect() as connection:
             with self.assertRaises(snapshot_qa_service.QaWorkflowConflict):
                 snapshot_qa_service._authorized_plan(connection, parent, self.repositories)

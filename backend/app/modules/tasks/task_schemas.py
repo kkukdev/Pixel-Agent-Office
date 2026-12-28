@@ -13,7 +13,7 @@ from app.modules.permissions.change_request_repository import ChangeDecision, Ch
 from app.modules.tasks.task_repository import CommandRoutingMode
 from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 from app.modules.research.search_trace import SearchStopReason, WebSearchMode, WebSearchPipelineStatus
-from app.modules.runtimes.contracts import RuntimeCommandInput, RuntimeErrorCode, RuntimeKind, RuntimeStatus, SelectionMode
+from app.modules.runtimes.contracts import ProfileId, RuntimeCommandInput, RuntimeErrorCode, RuntimeKind, RuntimeStatus, SelectionMode
 
 
 TaskKind = Literal["review", "command", "research", "task"]
@@ -222,6 +222,7 @@ class TaskDetail(TaskSummary):
     search_trace: TaskSearchTrace | None = None
     command: TaskCommand | None = None
     runtime: TaskRuntimeDetail | None = None
+    workspace_project_id: ProfileId | None = Field(default=None, exclude_if=lambda value: value is None)
     snapshot_qa: SnapshotQaStatus | None = None
     pending_permission_request: PendingPermissionRequest | None = None
     change_request: RequirementChangeRequest | None = None

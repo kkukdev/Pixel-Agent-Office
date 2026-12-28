@@ -78,6 +78,7 @@ export type TaskDetail = {
     web_search_mode?: WebSearchMode | null
     search_trace?: TaskSearchTrace | null
     runtime?: TaskRuntimeStatus | null
+    workspace_project_id?: string | null
     snapshot_qa?: SnapshotQaStatus | null
     task_kind?: TaskKind | null
     role_id?: string | null
@@ -268,6 +269,8 @@ export function isValidTaskDetail(value: unknown, expectedTaskId: string): value
         || !VALID_PERMISSION_MODES.has(task.permission_mode)
         || (task.web_search_mode != null && !VALID_WEB_SEARCH_MODES.has(task.web_search_mode))
         || (task.runtime != null && !isTaskRuntimeStatus(task.runtime))
+        || (task.workspace_project_id != null && (typeof task.workspace_project_id !== 'string'
+            || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(task.workspace_project_id)))
         || (task.snapshot_qa != null && !isSnapshotQaStatus(task.snapshot_qa))
         || (task.task_kind != null && !VALID_TASK_KINDS.has(task.task_kind))
         || (task.role_id != null && typeof task.role_id !== 'string')

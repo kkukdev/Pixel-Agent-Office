@@ -64,14 +64,20 @@ def get_task_detail(task_id: str) -> TaskDetail:
     if task["snapshot_qa_json"] is not None:
         detail.snapshot_qa = SnapshotQaStatus.model_validate_json(task["snapshot_qa_json"])
     detail.search_trace = parse_task_search_trace(task["search_trace_json"])
+    choice = RuntimeCommandChoice.model_validate_json(task["runtime_choice"]) if task["runtime_choice"] is not None else None
+    # Explorer로 연결할 프로젝트만 제공하고 파일 조회 권한은 Workspace API에서 재확인
+    if task["plan_workspace_project_id"] is not None:
+        if len(task["plan_workspace_sha"]) == 40:
+            detail.workspace_project_id = task["plan_workspace_project_id"]
+    elif choice is not None and choice.workspace is not None and len(choice.workspace.snapshot_sha) == 40:
+        detail.workspace_project_id = choice.project_id
     if task["runtime_status"] is not None:
         detail.runtime = TaskRuntimeDetail(
             mode=task["runtime_mode"], profile_id=task["runtime_profile_id"], runtime=task["runtime_kind"],
             status=task["runtime_status"], error_code=task["runtime_error_code"],
             quota_reset_at=task["runtime_quota_reset_at"],
         )
-    elif task["runtime_choice"] is not None:
-        choice = RuntimeCommandChoice.model_validate_json(task["runtime_choice"])
+    elif choice is not None:
         detail.runtime = TaskRuntimeDetail(
             mode=choice.selection.mode, profile_id=choice.profile.profile_id,
             runtime=choice.profile.runtime, status="queued",

@@ -38,8 +38,10 @@ def get_task(task_id: str) -> RowMapping | None:
                        run.status AS runtime_status,
                        run.error_code AS runtime_error_code,
                        run.quota_reset_at AS runtime_quota_reset_at,
+                       plan_snapshot.project_id AS plan_workspace_project_id,
+                       plan_snapshot.snapshot_sha AS plan_workspace_sha,
                        CASE WHEN qa.parent_task_id IS NOT NULL THEN json_object(
-                           'status', qa.status, 'snapshot_sha', qa_snapshot.snapshot_sha,
+                           'status', qa.status, 'snapshot_sha', plan_snapshot.snapshot_sha,
                            'source_task_id', qa.source_task_id, 'review_task_id', qa.review_task_id,
                            'rework_count', qa.rework_count, 'result', json(qa_review.result_json)
                        ) END AS snapshot_qa_json,
@@ -63,7 +65,7 @@ def get_task(task_id: str) -> RowMapping | None:
                 LEFT JOIN task_runtime_choices AS choice ON choice.task_id = t.task_id
                 LEFT JOIN runtime_runs AS run ON run.task_id = t.task_id
                 LEFT JOIN pm_snapshot_qa AS qa ON qa.parent_task_id = t.task_id
-                LEFT JOIN pm_plan_snapshots AS qa_snapshot ON qa_snapshot.parent_task_id = qa.parent_task_id
+                LEFT JOIN pm_plan_snapshots AS plan_snapshot ON plan_snapshot.parent_task_id = t.task_id
                 LEFT JOIN pm_snapshot_reviews AS qa_review ON qa_review.review_task_id = qa.review_task_id
                 LEFT JOIN permission_requests AS pending
                     ON t.status = 'waiting_approval'

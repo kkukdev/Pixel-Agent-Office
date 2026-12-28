@@ -354,7 +354,9 @@ class RuntimeScreenTests(RuntimeScreenFixture):
         with patch.object(command_runner, "complete_model_text", return_value="API 요약") as complete:
             self.assertEqual(self._run(task_id), (task_id, "completed"))
         self.assertEqual(complete.call_args.kwargs["max_tokens"], 256)
-        self.assertEqual(self.client.get(f"/api/tasks/{task_id}").json()["runtime"]["runtime"], "api")
+        detail = self.client.get(f"/api/tasks/{task_id}").json()
+        self.assertEqual(detail["runtime"]["runtime"], "api")
+        self.assertNotIn("workspace_project_id", detail)
         self.runner.readiness.assert_not_called()
 
     def test_policy_change_and_quota_reset_preserve_failure_without_rerouting(self) -> None:
