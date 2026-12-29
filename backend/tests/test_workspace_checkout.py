@@ -343,6 +343,33 @@ class WorkspaceFlowTests(runtime_ui.RuntimeScreenFixture):
         runtime_ui.app.dependency_overrides[get_reviewable_repositories] = lambda: {self.second.project_id: self.second}
         self.assertEqual(self.client.get(f"{url}/download", params=query).status_code, 404)
 
+    def test_preview_approval_requires_current_snapshot_and_project_builder(self) -> None:
+        """관리자 승인과 프로젝트의 이미지 ID 및 현재 봉인 체크섬 일치 확인"""
+        url, snapshot = self._seal_fixture(self.first, {"index.html": "<p>fixture</p>"})
+        endpoint = f"{url}/preview/approval"
+        body = {"profile": "vite-static-v1", "content_sha256": snapshot["content_sha256"]}
+        headers = {"X-Office-Action": "preview-build-approve"}
+        self.assertEqual(self.client.post(endpoint, json=body).status_code, 403)
+        self.assertEqual(self.client.post(endpoint, json=body, headers=headers).status_code, 404)
+        image_id = "sha256:" + "c" * 64
+        self.repositories[self.first.project_id] = self.first.model_copy(update={"preview_builder_image_id": image_id})
+        with patch.object(runtime_ui.app, "dependency_overrides", {}):
+            self.assertEqual(self.client.post(endpoint, json=body, headers=headers).status_code, 401)
+        self.assertEqual(self.client.post(endpoint, json={**body, "profile": "custom"}, headers=headers).status_code, 422)
+        self.assertEqual(self.client.post(endpoint, json={**body, "content_sha256": "b" * 64}, headers=headers).status_code, 409)
+        accepted = self.client.post(endpoint, json=body, headers=headers)
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(accepted.json()["builder_image_id"], image_id)
+        self.assertEqual(accepted.json()["task_id"], snapshot["task_id"])
+        self.assertEqual(accepted.json()["content_sha256"], snapshot["content_sha256"])
+        self.assertEqual(accepted.headers["cache-control"], "no-store")
+        prior = self.settings.projects[self.first.project_id]
+        self.settings.projects[self.first.project_id] = prior.model_copy(update={
+            "workspace": prior.workspace.model_copy(update={"snapshot_sha": SECOND_SHA}), "workspace_read_history": [SHA],
+        })
+        self.assertEqual(self.client.get(f"{url}/snapshots").status_code, 200)
+        self.assertEqual(self.client.post(endpoint, json=body, headers=headers).status_code, 409)
+
 
 class CheckoutIsolationTests(TestCase):
     """실제 파일시스템과 모의 GitHub 경계의 최소 권한 및 실패 복구 검증"""

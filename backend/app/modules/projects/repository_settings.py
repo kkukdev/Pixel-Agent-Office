@@ -76,6 +76,8 @@ class AllowedRepository(BaseModel):
     auto_review: AutoReviewPolicy = Field(default_factory=AutoReviewPolicy)
     review_publish_mode: ReviewPublishMode = "internal"
     workspace_checkout: bool = False
+    # 운영자가 준비한 로컬 이미지 ID가 있는 프로젝트만 정적 빌드 승인 가능
+    preview_builder_image_id: Annotated[str, Field(pattern=r"^sha256:[a-f0-9]{64}$")] | None = None
 
 
 _repository_list = TypeAdapter(list[AllowedRepository])

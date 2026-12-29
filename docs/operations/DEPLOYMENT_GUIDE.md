@@ -119,6 +119,32 @@ uv run --no-sync python -B -m unittest discover -s tests -p test_workspace_check
 
 봉인 대기 중 게시 알림이 오면 Explorer가 스냅샷을 조회합니다. 탐색 중에는 폴더·파일과 기준 스냅샷 선택을 유지합니다. 변경을 감지하면 새 스냅샷을 여는 동작을 표시합니다. 연결은 최대 30초마다 갱신되고 브라우저가 마지막 이벤트 ID로 재연결합니다. 기존 `/api/events` 작업 상태 스트림은 별도로 동작합니다. 파일 탭의 **파일 다운로드**는 현재 보고 있는 파일의 체크섬과 접근권을 서버에서 다시 확인합니다.
 
+### 격리 정적 Preview 빌드
+
+`vite-static-v1`은 루트의 `index.html`에서 상대 경로로 연결한 정적 HTML·CSS·JS와 에셋을 처리합니다. 저장소의 Vite·PostCSS 설정, `public/` 자동 복사, 환경 파일 및 설치 스크립트는 실행에 사용하지 않습니다. 별도 패키지가 필요한 웹 앱은 이 프로필의 지원 범위를 확인해야 합니다.
+
+1. Docker와 cgroup v2를 사용하는 Linux 운영 호스트에서 사용자가 저장소 루트의 [빌더 Dockerfile](../../preview-manager/Dockerfile)로 이미지를 준비합니다. 이미지 준비 단계에서만 Node 24·pnpm 12와 오피스 lockfile의 Vite를 사용합니다.
+
+   ```sh
+   docker build -f preview-manager/Dockerfile -t pixel-agent-office-preview:local .
+   docker image inspect --format '{{.Id}}' pixel-agent-office-preview:local
+   ```
+
+2. 결과 `sha256:…` 이미지 ID를 대상 저장소의 `preview_builder_image_id`에 지정합니다. `workspace_checkout`을 활성화하고 현재 승인 커밋의 작업별 봉인본을 생성합니다. [저장소 설정 예제](../../config/repos.example.yaml)
+3. 관리자 세션으로 `POST /api/projects/{project_id}/workspaces/{task_id}/preview/approval`에 `X-Office-Action: preview-build-approve` 헤더를 넣고 `{"profile":"vite-static-v1","content_sha256":"<봉인 SHA-256>"}`을 제출합니다. 반환된 JSON을 신뢰된 호스트에 저장하고 5분 이내에 기존 Python 3.13 환경에서 실행합니다. 빌더의 UID 1000 또는 호스트에서 매핑된 UID가 승인 파일과 해당 `sealed` 디렉터리를 읽을 수 있어야 합니다.
+
+   ```sh
+   python3 preview-manager/launch_preview.py --approval /path/approval.json --sealed /path/to/task/sealed
+   ```
+
+런처는 지정 이미지 ID를 로컬에서만 실행합니다. 빌더는 비루트 UID, capability 제거, 권한 상승 차단, 네트워크 없음, 읽기 전용 루트·입력, CPU 1개, 메모리 512 MiB·추가 스왑 0, PID 32개, 작업 tmpfs 96 MiB, 공유 메모리 8 MiB, Vite 90초를 적용합니다. 운영 DB·인증 홈·Docker 소켓은 마운트하지 않습니다. 산출물은 최대 512개·16 MiB이며 완료 응답은 체크섬·개수·용량을 제공합니다. 임시 산출물은 종료 시 회수됩니다. [Docker 자원 제한](https://docs.docker.com/engine/containers/resource_constraints/)
+
+Docker 없는 테스트는 `backend/`에서 `PREVIEW_TEST_NODE`에 설치된 Node 실행 파일의 절대 경로를 지정한 뒤 실행합니다. 이 검증은 합성 저장소만 설치된 Vite에 전달합니다.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_preview_build.py -v
+```
+
 ### 작업별 Runner 승인 검증
 
 1. 전용 검증 저장소의 고정 커밋에 결과에 표시해도 되는 4 KiB 이하 UTF-8 `workspace.txt`를 준비합니다. 프로젝트에 `workspace_checkout: true`를 지정하고 허용 프로필에 `workspace-check` (`runtime: fixture`)를 추가합니다.

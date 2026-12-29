@@ -16,6 +16,7 @@ from sqlalchemy import text
 from app.core import database
 from app.infrastructure.github.github_checkout import CheckoutSourceError, fetch_checkout
 from app.modules.auth.github_auth import require_github_session
+from app.modules.previews.approval import PreviewApprovalRequest, PreviewBuildApproval, issue_preview_approval
 from app.modules.projects.projects_router import ReviewableRepositories, get_reviewable_repositories
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.runtimes.contracts import ProfileId, RuntimeCommandChoice, RuntimeWorkspace
@@ -133,6 +134,25 @@ def read_workspace(
         raise HTTPException(status_code=503, detail="작업공간 설정 또는 저장소 상태를 확인해 주세요.") from None
     response.headers["Cache-Control"] = "no-store"
     return snapshot
+
+
+@workspace_router.post("/{task_id}/preview/approval", summary="현재 봉인 스냅샷의 정적 Preview 빌드 승인")
+def approve_preview_build(
+    project_id: ProfileId, task_id: UUID, request: PreviewApprovalRequest,
+    repositories: ReviewableRepositories, response: Response,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> PreviewBuildApproval:
+    """운영 호스트가 전달할 승인 자료만 발급하고 서버에서는 빌드를 시작하지 않음"""
+    if action != "preview-build-approve":
+        raise HTTPException(status_code=403, detail="Preview 빌드 승인을 확인할 수 없습니다.")
+    with _read_scope(project_id, repositories, response) as (repository, _):
+        if repository.preview_builder_image_id is None:
+            raise HTTPException(status_code=404, detail="정적 Preview 빌드가 승인된 프로젝트가 아닙니다.")
+        # 빌드 승인은 현재 고정 커밋에 한정하고 탐색용 이전 커밋 허용 목록은 적용하지 않음
+        snapshot = read_workspace_snapshot(_resolve_owner(repository, task_id))
+        if snapshot.content_sha256 != request.content_sha256:
+            raise WorkspaceConflict("빌드 승인에 지정한 봉인 체크섬이 일치하지 않습니다.")
+        return issue_preview_approval(snapshot, repository.preview_builder_image_id)
 
 
 @contextmanager
