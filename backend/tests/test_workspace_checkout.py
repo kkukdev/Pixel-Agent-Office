@@ -1,10 +1,11 @@
 """두 합성 프로젝트의 접근·수집 권한·동시 checkout·봉인 스냅샷 회귀 검증"""
 
 import json
+from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
-from os import environ
+from os import environ, link, stat_result
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -20,6 +21,7 @@ import test_runtime_ui as runtime_ui
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.infrastructure.github import github_checkout, github_client
+from app.modules.artifacts import artifact_store, artifacts_router, maintenance
 from app.modules.auth import access_auth
 from app.modules.orchestration import snapshot_qa_service
 from app.modules.previews import entry, lifecycle, manager_router
@@ -27,7 +29,7 @@ from app.modules.projects.projects_router import get_reviewable_repositories
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.runtimes.contracts import RuntimeWorkspace
 from app.modules.tasks import runtime_execution
-from app.modules.workspaces import workspace_read, workspace_router, workspace_store
+from app.modules.workspaces import workspace_access, workspace_read, workspace_router, workspace_store
 from app.modules.workspaces.checkout_archive import UnsafeCheckout
 from app.modules.workspaces.workspace_store import WorkspaceConflict, WorkspaceOwner
 from app.workers import unified_dispatch
@@ -65,6 +67,8 @@ class WorkspaceFlowTests(runtime_ui.RuntimeScreenFixture):
             update={"workspace": RuntimeWorkspace(workspace_id="second-approved", snapshot_sha=SECOND_SHA)},
         )
         self.enterContext(patch.object(workspace_router, "load_runtime_profiles", self.rules))
+        self.enterContext(patch.object(workspace_access, "load_runtime_profiles", self.rules))
+        self.enterContext(patch.object(artifacts_router, "load_runtime_profiles", self.rules))
         self.enterContext(patch.object(snapshot_qa_service, "load_runtime_profiles", self.rules))
         self.enterContext(patch.object(runtime_execution, "load_allowed_repositories", return_value=self.repositories))
         self.fetch = self.enterContext(patch.object(workspace_router, "fetch_checkout", side_effect=self._source))
@@ -217,6 +221,164 @@ class WorkspaceFlowTests(runtime_ui.RuntimeScreenFixture):
         self.assertEqual(self.client.get(f"{url}/diff", params={**params, "path": "long.txt"}).status_code, 413)
         rules.workspace_read_history.clear()
         self.assertEqual(self.client.get(f"{url}/diff", params=params).status_code, 409)
+
+    def _artifact_diff_fixture(self) -> tuple[str, str, dict[str, str]]:
+        """승인된 이전 커밋을 비교하는 두 합성 봉인본과 요청 구성"""
+        base_url, base = self._seal_fixture(self.first, {"main.txt": "old\n", ".env": "fixture"})
+        previous = self.settings.projects[self.first.project_id]
+        self.settings.projects[self.first.project_id] = previous.model_copy(update={
+            "workspace": previous.workspace.model_copy(update={"snapshot_sha": SECOND_SHA}), "workspace_read_history": [SHA],
+        })
+        url, head = self._seal_fixture(self.first, {"main.txt": "한글\n", "added.txt": "added", ".env": "fixture"})
+        return f"{url}/artifacts", f"{base_url}/artifacts", {
+            "content_sha256": head["content_sha256"], "base_task_id": base["task_id"],
+            "base_content_sha256": base["content_sha256"], "path": "main.txt",
+        }
+
+    def test_artifact_diff_download_rechecks_both_snapshots_and_file_integrity(self) -> None:
+        """동시 발행 멱등, 인증·소유권 회수, 경로·용량·파일 변조 거절"""
+        url, base_url, request = self._artifact_diff_fixture()
+        self.assertEqual(self.client.post(f"{url}/diff", json=request).status_code, 403)
+        headers = {"X-Office-Action": "artifact-export-diff"}
+        for path, code in (("../main.txt", 422), (".env", 404)):
+            self.assertEqual(self.client.post(f"{url}/diff", json={**request, "path": path}, headers=headers).status_code, code)
+        self.assertEqual(self.client.post(f"{url}/diff", json={**request, "base_content_sha256": "e" * 64}, headers=headers).status_code, 409)
+        with patch.object(artifact_store, "MAX_FILE_BYTES", 1):
+            self.assertEqual(self.client.post(f"{url}/diff", json=request, headers=headers).status_code, 413)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            requests = [executor.submit(self.client.post, f"{url}/diff", json=request, headers=headers) for _ in range(2)]
+            first, retry = (future.result() for future in requests)
+        self.assertEqual(first.status_code, 200, first.text)
+        meta = first.json()
+        self.assertEqual(retry.json(), meta)
+        self.assertEqual(meta["source"]["base_snapshot"]["content_sha256"], request["base_content_sha256"])
+        self.assertEqual(meta["source"]["snapshot"]["content_sha256"], request["content_sha256"])
+        self.assertEqual(meta["source"]["path"], request["path"])
+        artifact_id = meta["artifact_id"]
+        self.assertEqual(self.client.get(url).json(), [meta])
+        self.assertEqual(self.client.get(f"{url}/{artifact_id}").json(), meta)
+        download_url = f"{url}/{artifact_id}/download"
+        download = self.client.get(download_url)
+        self.assertEqual(download.status_code, 200, download.text)
+        self.assertEqual((sha256(download.content).hexdigest(), len(download.content)), (meta["sha256"], meta["size_bytes"]))
+        self.assertEqual(download.headers["content-digest"], f"sha-256=:{b64encode(sha256(download.content).digest()).decode()}:")
+        self.assertEqual(download.headers["content-disposition"], 'attachment; filename="workspace.diff"')
+        self.assertEqual(download.headers["cache-control"], "private, no-store")
+        self.assertEqual(download.headers["x-content-type-options"], "nosniff")
+        self.assertIn("+한글\n".encode(), download.content)
+        with patch.object(runtime_ui.app, "dependency_overrides", {}):
+            self.assertEqual(self.client.get(download_url).status_code, 401)
+        self.assertEqual(self.client.get(f"{base_url}/{artifact_id}/download").status_code, 404)
+        self.assertEqual(self.client.get(download_url.replace(f"/{self.first.project_id}/", f"/{self.second.project_id}/")).status_code, 404)
+
+        self.settings.projects[self.first.project_id].workspace_read_history.clear()
+        self.assertEqual(self.client.get(download_url).status_code, 404)
+        self.assertEqual(self.client.get(url).json(), [])
+        self.settings.projects[self.first.project_id].workspace_read_history.append(SHA)
+        blob = artifact_store._directory() / f"{artifact_id}.blob"
+        blob.write_bytes(b"x" * len(download.content))
+        self.assertEqual(self.client.get(download_url).status_code, 409)
+        outside = self.root / "external"
+        outside.write_bytes(download.content)
+        blob.unlink()
+        try:
+            link(outside, blob)
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 1314):
+                raise
+            blob.write_bytes(download.content)
+            original_lstat = Path.lstat
+
+            def linked_file(path: Path) -> stat_result:
+                """Windows 제한 환경에서 실제 파일의 링크 수 검사만 모의"""
+                info = original_lstat(path)
+                if path != blob:
+                    return info
+                values = list(info)
+                values[3] = 2
+                return stat_result(values)
+
+            with patch.object(Path, "lstat", linked_file):
+                self.assertEqual(self.client.get(download_url).status_code, 409)
+            blob.unlink()
+        else:
+            self.assertEqual(self.client.get(download_url).status_code, 409)
+        self.assertEqual(self.client.post(f"{url}/diff", json=request, headers=headers).json(), meta)
+        self.assertEqual(self.client.get(download_url).content, outside.read_bytes())
+        for limit, value in (("MAX_PER_TASK", 1), ("MAX_ARTIFACTS", 1), ("MAX_STORE_BYTES", meta["size_bytes"])):
+            with self.subTest(limit=limit), patch.object(artifact_store, limit, value):
+                self.assertEqual(self.client.post(f"{url}/diff", json={**request, "path": "added.txt"}, headers=headers).status_code, 409)
+
+    def test_artifact_expiry_and_cleanup_recover_interrupted_publish(self) -> None:
+        """DB 확정 전 중단·파일 정리 실패를 재시도하고 만료 직후 다운로드 거절"""
+        url, _, request = self._artifact_diff_fixture()
+        headers = {"X-Office-Action": "artifact-export-diff"}
+        original = artifact_store._write_blob
+
+        def interrupted(directory: Path, artifact_id: str, data: bytes) -> None:
+            """정상 파일 교체 뒤 DB 커밋 이전의 장애 재현"""
+            original(directory, artifact_id, data)
+            raise OSError("fixture")
+
+        with patch.object(artifact_store, "_write_blob", side_effect=interrupted):
+            self.assertEqual(self.client.post(f"{url}/diff", json=request, headers=headers).status_code, 503)
+        self.assertEqual(self.client.get(url).json(), [])
+        directory = artifact_store._directory()
+        leftovers = list(directory.glob("*.blob"))
+        self.assertEqual(len(leftovers), 1)
+        pending = directory / f"{uuid4()}.pending"
+        pending.write_bytes(b"partial")
+        unrelated = directory / "operator-notes.txt"
+        unrelated.write_text("preserve", encoding="utf-8")
+        cleanup = artifact_store.purge_expired()
+        self.assertEqual((cleanup.expired, cleanup.orphaned, cleanup.failed), (0, 2, 0))
+        self.assertTrue(unrelated.is_file())
+        meta = self.client.post(f"{url}/diff", json=request, headers=headers).json()
+        artifact_id = meta["artifact_id"]
+        blob = directory / f"{artifact_id}.blob"
+        download_url = f"{url}/{artifact_id}/download"
+        self.assertEqual(meta["expires_at"] - meta["created_at"], artifact_store.RETENTION_SECONDS)
+        with patch.object(artifact_store, "time", return_value=meta["expires_at"]):
+            self.assertEqual(self.client.get(download_url).status_code, 404)
+            self.assertTrue(blob.exists())
+            with patch.object(Path, "unlink", side_effect=PermissionError):
+                self.assertEqual(artifact_store.purge_expired().failed, 1)
+            self.assertTrue(blob.exists())
+            maintenance.ArtifactMaintenance().sweep_if_due()
+            self.assertFalse(blob.exists())
+            self.assertEqual(self.client.get(download_url).status_code, 404)
+            self.assertEqual(artifact_store.purge_expired().expired, 0)
+            regenerated = self.client.post(f"{url}/diff", json=request, headers=headers).json()
+            self.assertNotEqual(regenerated["artifact_id"], artifact_id)
+
+    def test_artifact_preview_report_uses_settled_metadata_only(self) -> None:
+        """같은 봉인본 실행의 정규화 상태 리포트만 발행·다운로드"""
+        url, snapshot = self._seal_fixture(self.first, {"index.html": "<p>report</p>"})
+        image_id = "sha256:" + "c" * 64
+        self.repositories[self.first.project_id] = self.first.model_copy(update={"preview_builder_image_id": image_id})
+        host = {"Authorization": "Bearer " + "p" * 32}
+        body = {"content_sha256": snapshot["content_sha256"]}
+        report = f"{url}/artifacts/preview-report"
+        headers = {"X-Office-Action": "artifact-export-preview-report"}
+        with patch.dict(environ, {"PREVIEW_MANAGER_TOKEN": "p" * 32}):
+            run = self.client.post(f"{url}/preview/runs", json={**body, "profile": "vite-static-v1"},
+                                   headers={"X-Office-Action": "preview-start"}).json()
+            request = {**body, "run_id": run["run_id"]}
+            self.assertEqual(self.client.post(report, headers=headers, json=request).status_code, 409)
+            self.client.post("/api/internal/preview/claim", headers=host)
+            proof = {**request, "builder_image_id": image_id}
+            for outcome in ("build_failed", "removed"):
+                self.assertEqual(self.client.post("/api/internal/preview/report", headers=host,
+                                                  json={**proof, "outcome": outcome}).status_code, 200)
+            self.assertEqual(self.client.post(report, headers=headers, json={**request, "content_sha256": "a" * 64}).status_code, 409)
+            exported = self.client.post(report, headers=headers, json=request)
+            self.assertEqual(exported.status_code, 200, exported.text)
+            meta = exported.json()
+            payload = self.client.get(f"{url}/artifacts/{meta['artifact_id']}/download").json()
+            self.assertEqual(meta["source"]["status"], "build_failed")
+            self.assertEqual((payload["status"], payload["run_id"]), ("build_failed", run["run_id"]))
+            self.assertNotIn("approval", payload)
+            self.assertEqual(self.client.post(report, headers=headers, json=request).json(), meta)
 
     def test_read_api_rechecks_access_and_rejects_archive_links(self) -> None:
         """실제 엔드포인트의 인증·프로젝트 격리와 링크 포함 봉인본 거절"""

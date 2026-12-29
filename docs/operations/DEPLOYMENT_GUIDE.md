@@ -188,6 +188,30 @@ python3 preview-manager/controller.py --api-origin http://127.0.0.1:8000 \
 
 게이트웨이는 HTML과 에셋마다 API에서 서명·AUD·관리자 및 현재 실행 승인을 확인합니다. 정적 파일은 컨테이너의 루프백에서 읽으며 요청 쿠키와 인증 헤더는 빌더에 전달하지 않습니다. 실제 운영 전에 로그아웃한 브라우저의 HTML·에셋 접근 거절, 승인된 새 탭 로드, 요청의 쿠키 범위, 중지 후 재조회 거절, 오피스 기존 경로를 확인합니다.
 
+### Workspace 산출물과 보관
+
+Alembic `0026`부터 산출물의 메타데이터는 SQLite에, 바이트는 기본 DB와 같은 볼륨의 `data/artifacts/`에 저장됩니다. API와 워커가 동일한 디렉터리에 접근하며 운영 계정만 읽고 쓸 수 있도록 디렉터리 `0700`과 파일 `0600`을 사용합니다.
+
+경로는 `/api/projects/{project_id}/workspaces/{task_id}/artifacts` 기준입니다. 모든 요청은 접근 권한이 있는 GitHub 관리자 세션을 사용합니다.
+
+| 요청 | 입력 및 결과 |
+| --- | --- |
+| `POST /diff` | `X-Office-Action: artifact-export-diff`. JSON의 `content_sha256`, `base_task_id`, `base_content_sha256`, `path`로 승인된 파일 한 건의 unified diff를 보관 |
+| `POST /preview-report` | `X-Office-Action: artifact-export-preview-report`. JSON의 `content_sha256`, `run_id`로 같은 스냅샷의 준비 또는 종료 상태 리포트를 보관 |
+| `GET` | 현재 권한으로 유효한 작업 산출물 목록 반환 |
+| `GET /{artifact_id}` | 단일 산출물의 원본 스냅샷, 크기, SHA-256, 만료 시각 반환 |
+| `GET /{artifact_id}/download` | 권한과 파일 무결성을 확인한 뒤 첨부 파일로 반환 |
+
+같은 원본과 상태에 대해 보관 요청을 다시 보내면 유효한 산출물 ID와 만료 시각을 재사용합니다. Preview 리포트에는 실행 상태·시각·체크섬이 포함됩니다. diff는 Workspace의 기존 파일 및 비교 크기 제한을 적용하며 비교 기준의 권한도 유지되어야 다운로드할 수 있습니다. 만료 또는 권한 회수는 `404`, 저장 파일 유실·변조는 `409`로 응답합니다. 다운로드는 `Content-Digest` 헤더와 메타데이터의 `sha256`으로 검증할 수 있습니다. [첨부 응답 동작](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Disposition) · [Content-Digest](https://www.rfc-editor.org/rfc/rfc9530.html#section-2)
+
+보관 기간은 발행 시점부터 7일입니다. 보관 한도는 파일당 1 MiB, 작업당 16건, 저장소 전체 1,024건 및 128 MiB입니다. 만료된 파일은 즉시 조회·다운로드 대상에서 제외되며 삭제를 확인하기 전까지 용량에 포함됩니다. 통합 워커는 시작 후 작업 점유를 확인할 때 5분마다 만료 파일과 중단된 발행의 정리를 시도합니다. 슬롯이 계속 차 있으면 정리는 다음 점유 확인까지 늦어질 수 있습니다. 워커가 정지해 있거나 별도 일정으로 실행할 경우 운영자가 같은 DB·파일 볼륨에서 아래 명령을 실행할 수 있습니다.
+
+```sh
+docker compose run --rm --no-deps worker python -m app.modules.artifacts.maintenance --purge-expired
+```
+
+같은 Python 환경과 DB를 직접 사용하는 운영에서는 `backend/`에서 `python -m app.modules.artifacts.maintenance --purge-expired`를 실행합니다. 백업 및 복원은 [수동 백업과 복원](BACKUP_AND_RECOVERY.md#백업-만들기)을 따릅니다.
+
 ### 작업별 Runner 승인 검증
 
 1. 전용 검증 저장소의 고정 커밋에 결과에 표시해도 되는 4 KiB 이하 UTF-8 `workspace.txt`를 준비합니다. 프로젝트에 `workspace_checkout: true`를 지정하고 허용 프로필에 `workspace-check` (`runtime: fixture`)를 추가합니다.

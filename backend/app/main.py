@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.modules.artifacts.artifacts_router import artifact_router
 from app.modules.auth.github_auth import github_auth_router
 from app.modules.reviews.github_webhook import github_webhook_router
 from app.modules.office.office_router import office_router
@@ -43,6 +44,7 @@ app.include_router(tasks_router)
 app.include_router(research_schedules_router)
 app.include_router(projects_router)
 app.include_router(workspace_router)
+app.include_router(artifact_router)
 app.include_router(preview_manager_router)
 app.include_router(provider_settings_router)
 app.include_router(search_settings_router)

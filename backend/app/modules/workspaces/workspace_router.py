@@ -11,7 +11,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from sqlalchemy import text
 
 from app.core import database
 from app.infrastructure.github.github_checkout import CheckoutSourceError, fetch_checkout
@@ -22,9 +21,10 @@ from app.modules.previews.lifecycle import PreviewConflict, PreviewRun, read_job
 from app.modules.previews.manager_router import manager_token
 from app.modules.projects.projects_router import ReviewableRepositories, get_reviewable_repositories
 from app.modules.projects.repository_settings import AllowedRepository
-from app.modules.runtimes.contracts import ProfileId, RuntimeCommandChoice, RuntimeWorkspace
-from app.modules.runtimes.runtime_profiles import RuntimeProfileSettings, load_runtime_profiles, require_project_snapshot
+from app.modules.runtimes.contracts import ProfileId
+from app.modules.runtimes.runtime_profiles import RuntimeProfileSettings, load_runtime_profiles
 from app.modules.workspaces.checkout_archive import UnsafeCheckout
+from app.modules.workspaces.workspace_access import approved_repository, resolve_owner
 from app.modules.workspaces.workspace_read import (
     WorkspaceContentLimit, WorkspaceFileDiff, WorkspaceTextFile, WorkspaceTree, WorkspaceUnsupportedText,
     read_workspace_diff, read_workspace_file, read_workspace_tree,
@@ -51,52 +51,6 @@ EVENT_WINDOW_SECONDS = 30
 EVENT_POLL_SECONDS = 2
 
 
-def _resolve_owner(
-    repository: AllowedRepository, task_id: UUID, *, read_policy: RuntimeProfileSettings | None = None,
-) -> WorkspaceOwner:
-    """작업이 접수할 때 고정한 프로젝트·저장소·스냅샷과 현행 승인 설정 대조"""
-    with database.engine.connect() as connection:
-        row = connection.execute(text("""
-            SELECT task.target_repo_id, choice.choice_json, plan.project_id, plan.workspace_id, plan.snapshot_sha
-            FROM tasks AS task
-            LEFT JOIN task_runtime_choices AS choice ON choice.task_id = task.task_id
-            LEFT JOIN pm_plan_snapshots AS plan ON plan.parent_task_id = task.task_id
-            WHERE task.task_id = :task_id
-        """), {"task_id": str(task_id)}).one_or_none()
-    if row is None or row.target_repo_id != repository.repo_id:
-        raise HTTPException(status_code=404, detail="접근 가능한 작업공간 대상을 찾을 수 없습니다.")
-    if row.project_id is not None:
-        pinned_project = row.project_id
-        pinned = RuntimeWorkspace(workspace_id=row.workspace_id, snapshot_sha=row.snapshot_sha)
-    elif row.choice_json is not None:
-        choice = RuntimeCommandChoice.model_validate_json(row.choice_json)
-        pinned_project, pinned = choice.project_id, choice.workspace
-    else:
-        raise WorkspaceConflict("접수 시 읽기 스냅샷을 고정한 작업이 필요합니다.")
-    if pinned_project != repository.project_id or pinned is None:
-        raise WorkspaceConflict("요청한 프로젝트·작업에 고정된 스냅샷이 없습니다.")
-    settings = read_policy if read_policy is not None else load_runtime_profiles()
-    approved = require_project_snapshot(settings, repository.project_id)
-    historical = (
-        read_policy is not None and pinned.workspace_id == approved.workspace_id
-        and pinned.snapshot_sha in settings.projects[repository.project_id].workspace_read_history
-    )
-    if len(pinned.snapshot_sha) != 40 or (pinned != approved and not historical):
-        raise WorkspaceConflict("현재 승인된 40자리 커밋 SHA와 작업의 고정 스냅샷을 확인해 주세요.")
-    return WorkspaceOwner(
-        project_id=repository.project_id, task_id=str(task_id), repo_id=repository.repo_id,
-        installation_id=repository.installation_id, workspace_id=pinned.workspace_id, base_sha=pinned.snapshot_sha,
-    )
-
-
-def _approved_repository(project_id: str, repositories: ReviewableRepositories) -> AllowedRepository:
-    """관리 세션의 설치·허용 목록 교집합에서 checkout이 활성화된 저장소만 수용"""
-    repository = repositories.get(project_id)
-    if repository is None or not repository.workspace_checkout:
-        raise HTTPException(status_code=404, detail="checkout이 승인된 프로젝트를 찾을 수 없습니다.")
-    return repository
-
-
 @workspace_router.post("/{task_id}", summary="승인된 작업의 읽기 전용 스냅샷 생성")
 def create_workspace(
     project_id: ProfileId, task_id: UUID, repositories: ReviewableRepositories, response: Response,
@@ -105,9 +59,9 @@ def create_workspace(
     """작업에 고정한 커밋의 파일을 한 번 수집하며 성공한 재호출은 기존 스냅샷 반환"""
     if action != "workspace-checkout":
         raise HTTPException(status_code=403, detail="작업공간 생성 승인을 확인할 수 없습니다.")
-    repository = _approved_repository(project_id, repositories)
+    repository = approved_repository(project_id, repositories)
     try:
-        owner = _resolve_owner(repository, task_id)
+        owner = resolve_owner(repository, task_id)
         snapshot = prepare_workspace_snapshot(owner, lambda: fetch_checkout(repository, owner.base_sha))
     except WorkspaceConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from None
@@ -126,9 +80,9 @@ def read_workspace(
     project_id: ProfileId, task_id: UUID, repositories: ReviewableRepositories, response: Response,
 ) -> WorkspaceSnapshot:
     """호스트 경로나 파일 본문을 공개하지 않고 작업과 스냅샷 체크섬만 반환"""
-    repository = _approved_repository(project_id, repositories)
+    repository = approved_repository(project_id, repositories)
     try:
-        snapshot = read_workspace_snapshot(_resolve_owner(repository, task_id))
+        snapshot = read_workspace_snapshot(resolve_owner(repository, task_id))
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="봉인된 작업 스냅샷을 찾을 수 없습니다.") from None
     except WorkspaceConflict as error:
@@ -156,11 +110,11 @@ def _preview_approval(
     repositories: ReviewableRepositories, response: Response,
 ) -> PreviewBuildApproval:
     """단건 빌드와 수명주기 요청에 동일한 현재 봉인본 승인 조건 적용"""
-    with _read_scope(project_id, repositories, response) as (repository, _):
+    with _read_scope(project_id, repositories, response) as (repository, policy):
         if repository.preview_builder_image_id is None:
             raise HTTPException(status_code=404, detail="정적 Preview 빌드가 승인된 프로젝트가 아닙니다.")
         # 빌드 승인은 현재 고정 커밋에 한정하고 탐색용 이전 커밋 허용 목록은 적용하지 않음
-        snapshot = read_workspace_snapshot(_resolve_owner(repository, task_id))
+        snapshot = read_workspace_snapshot(resolve_owner(repository, task_id, policy))
         if snapshot.content_sha256 != request.content_sha256:
             raise WorkspaceConflict("빌드 승인에 지정한 봉인 체크섬이 일치하지 않습니다.")
         return issue_preview_approval(snapshot, repository.preview_builder_image_id)
@@ -171,7 +125,7 @@ def _read_scope(
     project_id: str, repositories: ReviewableRepositories, response: Response | None = None,
 ) -> Iterator[tuple[AllowedRepository, RuntimeProfileSettings]]:
     """Explorer 읽기 요청의 공통 권한·오류·캐시 정책 적용"""
-    repository = _approved_repository(project_id, repositories)
+    repository = approved_repository(project_id, repositories)
     try:
         yield repository, load_runtime_profiles()
     except FileNotFoundError:
@@ -234,7 +188,7 @@ def preview_panel(
         can_start = False
         if manager_token() and repository.workspace_checkout and repository.preview_builder_image_id:
             try:
-                owner = _resolve_owner(repository, task_id)
+                owner = resolve_owner(repository, task_id)
                 can_start = read_workspace_manifest(owner).content_sha256 == content_sha256
             except (HTTPException, OSError, ValueError):
                 pass  # 이전 봉인본의 실행 상태와 중지 기능은 계속 제공
@@ -285,7 +239,7 @@ def list_snapshots(
 ) -> list[WorkspaceSnapshot]:
     """작업당 단일 봉인본의 체크섬과 커밋을 Explorer 탐색 참조로 반환"""
     with _read_scope(project_id, repositories, response) as (repository, policy):
-        owner = _resolve_owner(repository, task_id, read_policy=policy)
+        owner = resolve_owner(repository, task_id, policy, allow_history=True)
         return [read_workspace_snapshot(owner)]
 
 
@@ -296,7 +250,7 @@ def read_tree(
 ) -> WorkspaceTree:
     """체크섬과 상대 경로로 지정한 디렉터리의 즉시 하위 항목 조회"""
     with _read_scope(project_id, repositories, response) as (repository, policy):
-        return read_workspace_tree(_resolve_owner(repository, task_id, read_policy=policy), content_sha256, path)
+        return read_workspace_tree(resolve_owner(repository, task_id, policy, allow_history=True), content_sha256, path)
 
 
 @workspace_router.get("/{task_id}/file", summary="고정 스냅샷 UTF-8 파일 조회", responses=TEXT_ERRORS)
@@ -306,7 +260,7 @@ def read_file(
 ) -> WorkspaceTextFile:
     """체크섬으로 고정한 스냅샷의 일반 텍스트를 JSON으로 반환"""
     with _read_scope(project_id, repositories, response) as (repository, policy):
-        return read_workspace_file(_resolve_owner(repository, task_id, read_policy=policy), content_sha256, path)
+        return read_workspace_file(resolve_owner(repository, task_id, policy, allow_history=True), content_sha256, path)
 
 
 @workspace_router.get("/{task_id}/diff", summary="승인된 스냅샷 두 개의 파일 차이 조회", responses=TEXT_ERRORS)
@@ -316,8 +270,8 @@ def read_diff(
 ) -> WorkspaceFileDiff:
     """동일 프로젝트·설치·작업공간의 승인된 봉인본끼리만 비교"""
     with _read_scope(project_id, repositories, response) as (repository, policy):
-        owner = _resolve_owner(repository, task_id, read_policy=policy)
-        base = _resolve_owner(repository, base_task_id, read_policy=policy)
+        owner = resolve_owner(repository, task_id, policy, allow_history=True)
+        base = resolve_owner(repository, base_task_id, policy, allow_history=True)
         return read_workspace_diff(owner, content_sha256, base, base_content_sha256, path)
 
 
@@ -331,7 +285,7 @@ def download_file(
 ) -> Response:
     """보기에 사용한 동일 봉인본의 UTF-8 파일을 첨부 응답으로 제공"""
     with _read_scope(project_id, repositories) as (repository, policy):
-        file = read_workspace_file(_resolve_owner(repository, task_id, read_policy=policy), content_sha256, path)
+        file = read_workspace_file(resolve_owner(repository, task_id, policy, allow_history=True), content_sha256, path)
     filename = quote(file.path.rsplit("/", 1)[-1], safe="")
     return Response(file.content.encode("utf-8"), media_type="application/octet-stream", headers={
         "Content-Disposition": f"attachment; filename=workspace-file.txt; filename*=UTF-8''{filename}",
@@ -345,7 +299,7 @@ def _workspace_event_owner(
 ) -> WorkspaceOwner:
     """스트림을 열기 전에 관리 세션의 프로젝트와 고정 작업 참조 확인"""
     with _read_scope(project_id, repositories, response) as (repository, policy):
-        return _resolve_owner(repository, task_id, read_policy=policy)
+        return resolve_owner(repository, task_id, policy, allow_history=True)
 
 
 def _event_snapshot(request: Request, owner: WorkspaceOwner, cursor: str | None, *, recheck: bool) -> WorkspaceSnapshot | None:
@@ -359,7 +313,7 @@ def _event_snapshot(request: Request, owner: WorkspaceOwner, cursor: str | None,
         return None
     if recheck:
         with _read_scope(owner.project_id, get_reviewable_repositories(session)) as (repository, policy):
-            if _resolve_owner(repository, UUID(owner.task_id), read_policy=policy) != owner:
+            if resolve_owner(repository, UUID(owner.task_id), policy, allow_history=True) != owner:
                 raise WorkspaceConflict("작업공간의 승인 범위가 변경되었습니다.")
     return read_workspace_snapshot(owner)
 

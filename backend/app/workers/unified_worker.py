@@ -11,6 +11,7 @@ from app.modules.agents.agent_settings import AgentSettingsError, load_agent_set
 from app.infrastructure.llm.llm import LLMProviderError
 from app.infrastructure.llm.llm_providers import provider_has_key
 from app.core.operational_log import configure_worker_logging, log_event
+from app.modules.artifacts.maintenance import ArtifactMaintenance
 from app.modules.providers.provider_settings import ProviderSettingsError, resolve_role_models
 from app.modules.runtimes.contracts import RuntimeSelection
 from app.modules.runtimes.fixture_client import FIXTURE_PORT, FixtureRunnerClient
@@ -57,9 +58,16 @@ def watch_unified_tasks(
 ) -> int:
     """단일 스레드 풀에서 리뷰·전 역할 명령·정기 리서치를 상시 병렬 처리"""
     claimer = UnifiedTaskClaimer(roles=roles, include_reviews=include_reviews, model=model)
+    maintenance = ArtifactMaintenance()
+
+    def claim_with_maintenance() -> ClaimedUnifiedExecution | None:
+        """워커에 실행 여유가 있을 때 보관 기한 정리 후 다음 작업 점유"""
+        maintenance.sweep_if_due()
+        return claimer.claim_next()
+
     return watch_parallel_tasks(
         "unified",
-        claimer.claim_next,
+        claim_with_maintenance,
         execute_claimed_unified_task,
         max_workers=max_workers,
         poll_interval_seconds=poll_interval_seconds,

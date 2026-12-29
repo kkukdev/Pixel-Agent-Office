@@ -144,6 +144,36 @@ class RuntimeStorageTests(unittest.TestCase):
             self.assertEqual(connection.execute(text("SELECT * FROM tasks")).all(), before_tasks)
             self.assertEqual(connection.execute(text("SELECT * FROM task_status_history")).all(), before_history)
 
+    def test_artifact_migration_preserves_existing_workspace_and_preview_rows(self) -> None:
+        """0025 작업과 Preview 이력을 보존하고 데이터가 있는 0026 철회를 차단"""
+        command.upgrade(self.config, "0025")
+        with self.engine.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO preview_runs (run_id, task_id, project_id, approval_json, status, created_at, expires_at)
+                VALUES ('fixture-run', :task, 'fixture', '{}', 'stopped', 1, 2)
+            """), {"task": self.task_id})
+            baseline = connection.execute(text("SELECT * FROM tasks")).all()
+            preview_baseline = connection.execute(text("SELECT * FROM preview_runs")).all()
+            pre_upgrade_tables = set(inspect(connection).get_table_names())
+        command.upgrade(self.config, "0026")
+        self.assertEqual(set(inspect(self.engine).get_table_names()) - pre_upgrade_tables, {"workspace_artifacts"})
+        with self.engine.begin() as connection:
+            self.assertEqual(connection.execute(text("SELECT * FROM tasks")).all(), baseline)
+            self.assertEqual(connection.execute(text("SELECT * FROM preview_runs")).all(), preview_baseline)
+            connection.execute(text("""
+                INSERT INTO workspace_artifacts (artifact_id, project_id, task_id, source_key, source_json, sha256,
+                                                 size_bytes, created_at, expires_at)
+                VALUES ('fixture-artifact', 'fixture', :task, 'key', '{}', 'sha', 0, 1, 2)
+            """), {"task": self.task_id})
+        with self.assertRaisesRegex(RuntimeError, "산출물 이력"):
+            command.downgrade(self.config, "0025")
+        with self.engine.begin() as connection:
+            connection.execute(text("DELETE FROM workspace_artifacts"))
+        command.downgrade(self.config, "0025")
+        with self.engine.connect() as connection:
+            self.assertEqual(set(inspect(connection).get_table_names()), pre_upgrade_tables)
+            self.assertEqual(connection.execute(text("SELECT * FROM preview_runs")).all(), preview_baseline)
+
     def test_reservation_replays_by_sequence_and_blocks_stale_attempts(self) -> None:
         """동일 임대 예약 멱등, 재생 커서, 새 임대의 시도 추가와 이전 응답 거절 검증"""
         command.upgrade(self.config, "head")

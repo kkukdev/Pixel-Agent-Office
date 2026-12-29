@@ -182,6 +182,8 @@ P8-03의 게이트웨이는 실행마다 HTTPS 호스트를 분리한다. API가
 
 Artifact: diff, build log, test report, static dist, zip 등의 메타데이터와 checksum, size, snapshot SHA, retention. 다운로드 권한 검증, 로그 redaction, 경로 탈출 차단. SSE로 빌드 상태/로그 chunk 전달; xterm.js는 초기 read-only, interactive shell 제외. TTL 및 동시 preview 1~2개 제안, 실제 미니 PC 자원 확인 후 조정.
 
+P9-01은 승인된 Workspace diff와 정규화된 Preview 리포트의 스냅샷·크기·체크섬·보관 기한을 `workspace_artifacts`에 기록하고 파일은 SQLite와 같은 데이터 볼륨에 보관한다. 조회·다운로드에서 현재 설치와 함께 기준 스냅샷의 접근권도 다시 확인한다. 다운로드 직전에 파일 크기와 SHA-256을 검증하며, 만료된 건은 다운로드를 차단한 뒤 통합 워커나 운영 명령이 파일과 메타데이터를 회수한다. [Workspace 산출물과 보관](../operations/DEPLOYMENT_GUIDE.md#workspace-산출물과-보관)
+
 ## 10. 데이터 및 상태
 
 SQLite WAL, SQLAlchemy, Alembic을 유지한다. 대량 CLI/빌드 로그와 결과물은 파일시스템에 저장하고 DB에는 상태 및 메타데이터를 기록한다. PostgreSQL 전환은 측정된 쓰기 경합 또는 분산 운영 요구에 따른 별도 결정이다.
@@ -280,14 +282,15 @@ P4-01 [리비전 `0023`](../../backend/migrations/versions/0023_create_pm_handof
 | [`backend/app/modules/runtimes/`](../../backend/app/modules/runtimes/contracts.py) | P2-01 실행 계약·저장소 구현 | 프로필 해석, 내부 시도·이벤트 재생, 고정 샘플 루프백 호출. 일반 작업의 dispatch와 readiness 연동은 후속 단계 |
 | `backend/app/modules/workspaces/` | P7-01 | 프로젝트 권한, 봉인 스냅샷 및 트리·텍스트·diff 조회 |
 | `backend/app/modules/previews/` | P8-01~03 | 현재 봉인본 빌드 승인, 실행 상태, 전용 Access 인가 |
-| `backend/app/modules/artifacts/` | 미구현 | 산출물 메타데이터 및 다운로드 |
+| [산출물](../../backend/app/modules/artifacts/) | P9-01 메타데이터·권한 기반 다운로드·만료 정리 | 콘솔과 산출물 화면에서 조회 |
 | [PM 오케스트레이션](../../backend/app/modules/orchestration/) | DAG 계획 저장·진행·집계 | handoff |
 | [공급자 설정](../../backend/app/modules/providers/) | API 모델 설정 | Runtime 프로필 참조 검토 |
 | [워커](../../backend/app/workers/) | 점유·임대·레인 분배 및 실행 위임 | Runtime 준비 상태와 실행 분배 연결 |
 | [LLM 인프라](../../backend/app/infrastructure/llm/) | API 어댑터 | 기존 API 실행 경로 재사용 |
 | [agent-server/](../../agent-server/README.md) | P1-01~P1-03 구현 | 독립 테스트 서비스, 내부 인증, 고정 샘플 읽기, Codex CLI 어댑터 및 샘플 워커 연결 |
 | `preview-manager/` | P8-01~03 | 호스트 런처·컨트롤러·게이트웨이, Linux 격리, 고정 Vite 빌드와 내부 HTTP 중계 |
-| `frontend/src/features/` 하위 `workspace/`, `preview/`, `console/`, `artifacts/` | 미구현 | 신규 화면 및 기능 |
+| `frontend/src/features/` 하위 `workspace/`, `preview/` | P7-01~P8-03 Explorer와 Preview 실행·인증 진입 | 산출물 화면 연동 |
+| `frontend/src/features/` 하위 `console/`, `artifacts/` | P9-02 예정 | 읽기 전용 콘솔과 산출물 화면 |
 | `frontend/src/features/settings/runtime/` | 미구현 | Runtime 설정 화면 |
 
 신규 기능은 기존 모듈 공개 service/contract를 사용한다. Runner와 Preview Manager는 DB를 직접 읽거나 쓰지 않는다. 기존 SQLite 작업 큐와 lease가 작업 상태의 권위 있는 원천이다. Phase 1은 읽기 전용 PoC만 허용하며 쓰기 및 빌드는 Phase 5 격리 검증을 통과한 뒤 허용한다. R8 이후에도 실제 코드와 문서가 다르면 구현 전에 변경안을 제출한다.
