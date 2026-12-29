@@ -1,6 +1,6 @@
 /** 승인된 스냅샷의 메타데이터·트리·텍스트·diff 조회와 응답 경계 검증 */
 
-import { requestJson } from '../../shared/api/apiClient'
+import { apiFetch, createApiError, requestJson } from '../../shared/api/apiClient'
 
 export interface WorkspaceSnapshot {
     project_id: string
@@ -35,6 +35,24 @@ const errorMessages = {
 /** 프로젝트·작업 식별자의 URL 경로 범위 고정 */
 function workspacePath(projectId: string, taskId: string): string {
     return `/api/projects/${encodeURIComponent(projectId)}/workspaces/${encodeURIComponent(taskId)}`
+}
+
+/** 프로젝트와 작업으로 제한된 메타데이터 스트림의 상대 URL 생성 */
+export function workspaceEventsPath(projectId: string, taskId: string): string {
+    return `${workspacePath(projectId, taskId)}/events`
+}
+
+/** 브라우저 커서와 같은 작업·체크섬을 가진 게시 알림만 수용 */
+export function readWorkspaceEvent(event: MessageEvent<string>, projectId: string, taskId: string): string | null {
+    try {
+        const data: unknown = JSON.parse(event.data)
+        if (!isRecord(data) || data.project_id !== projectId || data.task_id !== taskId
+            || typeof data.content_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(data.content_sha256)
+            || data.content_sha256 !== event.lastEventId) return null
+        return data.content_sha256
+    } catch {
+        return null
+    }
 }
 
 /** JSON 객체의 필드 검증에 사용할 레코드 형태 확인 */
@@ -104,6 +122,18 @@ export async function readWorkspaceFile(snapshot: WorkspaceSnapshot, path: strin
     if (!isRecord(data) || !matchesSnapshot(data.snapshot, snapshot) || data.path !== path
         || typeof data.content !== 'string') throw invalidWorkspaceResponse()
     return data.content
+}
+
+/** 파일 보기와 같은 체크섬과 경로로 첨부 요청 및 응답 검증 */
+export async function downloadWorkspaceFile(snapshot: WorkspaceSnapshot, path: string, signal: AbortSignal): Promise<Blob> {
+    const query = new URLSearchParams({ content_sha256: snapshot.content_sha256, path })
+    const response = await apiFetch(`${workspacePath(snapshot.project_id, snapshot.task_id)}/download?${query}`, { signal })
+    if (!response.ok) throw await createApiError(response, '파일을 다운로드하지 못했습니다.', errorMessages)
+    if (response.headers.get('Content-Type') !== 'application/octet-stream'
+        || !response.headers.get('Content-Disposition')?.startsWith('attachment;')) throw invalidWorkspaceResponse()
+    const file = await response.blob()
+    if (file.size > 128 * 1024) throw invalidWorkspaceResponse()
+    return file
 }
 
 /** 현재·기준 스냅샷의 같은 경로를 비교하고 두 체크섬을 다시 확인 */

@@ -1,7 +1,8 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { getErrorMessage } from '../../shared/api/apiClient'
 import { AlertBanner, Badge, Button } from '../../shared/ui'
-import { readWorkspaceDiff, readWorkspaceFile, readWorkspaceTree, type WorkspaceDiff, type WorkspaceSnapshot } from './workspaceApi'
+import { downloadWorkspaceFile, readWorkspaceDiff, readWorkspaceFile, readWorkspaceTree, type WorkspaceDiff, type WorkspaceSnapshot } from './workspaceApi'
 import { useWorkspaceRead, type WorkspaceRead } from './useWorkspaceRead'
 
 /** 조회 중·실패 상태와 다시 요청할 수 있는 경우의 보조 동작 표시 */
@@ -56,8 +57,54 @@ export function WorkspaceFilePanel({ snapshot, path }: { snapshot: WorkspaceSnap
     const load = useCallback((signal: AbortSignal) => readWorkspaceFile(snapshot, path, signal), [snapshot, path])
     const { state, retry } = useWorkspaceRead(load)
     if (state.status !== 'ready') return <WorkspaceReadStatus state={state} loading="파일을 불러오는 중입니다." retry={retry} />
-    if (state.data.length === 0) return <p className="workspace-note">빈 파일입니다.</p>
-    return <pre className="workspace-code" tabIndex={0} aria-label="파일 본문"><code>{state.data}</code></pre>
+    return (
+        <>
+            <WorkspaceDownload key={`${snapshot.task_id}:${snapshot.content_sha256}:${path}`} snapshot={snapshot} path={path} />
+            {state.data.length === 0 ? <p className="workspace-note">빈 파일입니다.</p>
+                : <pre className="workspace-code" tabIndex={0} aria-label="파일 본문"><code>{state.data}</code></pre>}
+        </>
+    )
+}
+
+/** 읽기 가능한 파일의 다운로드 요청과 현재 파일에서만 유효한 오류 표시 */
+function WorkspaceDownload({ snapshot, path }: { snapshot: WorkspaceSnapshot; path: string }) {
+    const request = useRef<AbortController | null>(null)
+    const [downloading, setDownloading] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+    useEffect(() => () => request.current?.abort(), [])
+
+    /** 서버 승인 후 받은 첨부를 브라우저 다운로드로 전달 */
+    async function download() {
+        if (request.current) return
+        const controller = new AbortController()
+        request.current = controller
+        setDownloading(true)
+        setError(null)
+        try {
+            const file = await downloadWorkspaceFile(snapshot, path, controller.signal)
+            if (controller.signal.aborted) return
+            const url = URL.createObjectURL(file)
+            const link = document.createElement('a')
+            link.href = url
+            link.download = path.slice(path.lastIndexOf('/') + 1)
+            link.click()
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+        } catch (error) {
+            if (!controller.signal.aborted) setError(getErrorMessage(error, '파일을 다운로드하지 못했습니다.'))
+        } finally {
+            request.current = null
+            if (!controller.signal.aborted) setDownloading(false)
+        }
+    }
+
+    return (
+        <div>
+            <Button size="sm" isLoading={downloading} onClick={() => { void download() }}>
+                {downloading ? '다운로드 중' : '파일 다운로드'}
+            </Button>
+            {error && <AlertBanner tone="warning" compact>{error}</AlertBanner>}
+        </div>
+    )
 }
 
 const changeLabels: Record<WorkspaceDiff['change'], string> = {

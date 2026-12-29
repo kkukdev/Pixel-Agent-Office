@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { ApiError, getErrorMessage } from '../../shared/api/apiClient'
 
@@ -31,5 +31,6 @@ export function useWorkspaceRead<T>(load: WorkspaceLoader<T> | null) {
 
     const state: WorkspaceRead<T> = !load ? { status: 'idle' }
         : response?.load === load && response.revision === revision ? response.result : { status: 'loading' }
-    return { state, retry: () => setRevision((value) => value + 1) }
+    const retry = useCallback(() => setRevision((value) => value + 1), [])
+    return { state, retry }
 }

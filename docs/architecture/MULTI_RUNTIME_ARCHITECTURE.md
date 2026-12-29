@@ -166,7 +166,7 @@ Workspace를 활성화한 프로젝트의 PM QA는 봉인 스냅샷의 작업·�
 
 P7-01은 기존 인증과 프로젝트·작업 경로 아래 `snapshots`, `tree`, `file`, `diff` 읽기 API를 추가한다. 트리·파일·diff는 지정한 봉인 SHA-256을 확인한 파일 핸들에서 읽으며 ZIP을 풀지 않는다. 비교에는 같은 프로젝트·설치·작업공간의 승인된 두 봉인본이 필요하다. 현재 고정 커밋과 운영자가 `workspace_read_history`에 명시한 이전 커밋만 Explorer에서 읽을 수 있다. 이전 커밋 허용은 새 checkout이나 Runner 실행을 승인하지 않는다. [Workspace Explorer API](../operations/DEPLOYMENT_GUIDE.md#workspace-스냅샷-읽기-api)
 
-P7-02는 작업 상세의 프로젝트 참조를 사용해 기존 모달에 읽기 전용 Explorer를 연결한다. 비교 기준은 사용자가 제출한 작업 ID의 승인된 스냅샷이며, 파일과 unified diff는 텍스트로 렌더링한다. 파일 본문을 넣지 않는 SSE 갱신과 승인된 다운로드는 P7-03에서 다룬다.
+P7-02는 작업 상세의 프로젝트 참조를 사용해 기존 모달에 읽기 전용 Explorer를 연결한다. 비교 기준은 사용자가 제출한 작업 ID의 승인된 스냅샷이며, 파일과 unified diff는 텍스트로 렌더링한다. P7-03은 작업별 SSE에서 봉인 SHA-256을 독립 커서로 사용하고 현재 봉인본의 게시 메타데이터만 공개한다. Explorer는 재연결에도 선택한 체크섬을 유지하며, 첨부 다운로드는 파일 보기의 권한과 크기·인코딩 제한을 재사용한다.
 
 ## 9. Preview / Artifact
 
@@ -230,7 +230,7 @@ P4-01 [리비전 `0023`](../../backend/migrations/versions/0023_create_pm_handof
 
 ### Phase 7 — Workspace
 - [x] tree/file/diff API와 작업 상세의 읽기 전용 탐색기
-- [ ] SSE 갱신 및 snapshot 다운로드
+- [x] 작업별 봉인 스냅샷 SSE 갱신 및 승인 파일 다운로드
 - 완료: 사용자 브라우저에서 변경 전후 코드 확인.
 
 ### Phase 8 — Preview

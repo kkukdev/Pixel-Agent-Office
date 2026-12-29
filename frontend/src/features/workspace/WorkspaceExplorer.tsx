@@ -1,8 +1,9 @@
-import { useCallback, useId, useRef, useState, type SubmitEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 
 import { AlertBanner, Badge, Button, Panel, Tabs } from '../../shared/ui'
 import { readWorkspaceSnapshot, WORKSPACE_TASK_ID, type WorkspaceSnapshot } from './workspaceApi'
 import { useWorkspaceRead } from './useWorkspaceRead'
+import { useWorkspaceSnapshotEvents } from './useWorkspaceSnapshotEvents'
 import { WorkspaceDiffPanel, WorkspaceFilePanel, WorkspaceReadStatus, WorkspaceTreePanel } from './WorkspaceReadPanels'
 import './WorkspaceExplorer.css'
 
@@ -24,12 +25,30 @@ export function WorkspaceExplorer({ projectId, taskId }: { projectId: string; ta
 function CurrentWorkspace({ projectId, taskId }: { projectId: string; taskId: string }) {
     const load = useCallback((signal: AbortSignal) => readWorkspaceSnapshot(projectId, taskId, signal), [projectId, taskId])
     const { state, retry } = useWorkspaceRead(load)
+    const latest = useWorkspaceSnapshotEvents(projectId, taskId)
+    const handled = useRef<string | null>(null)
+    useEffect(() => {
+        if (!latest || handled.current === latest || state.status === 'loading') return
+        handled.current = latest
+        // 봉인본이 없던 작업만 자동으로 다시 읽고 탐색 중인 체크섬은 사용자 선택까지 유지
+        if ((state.status === 'error' && state.code === 404) || (state.status === 'ready' && !state.data)) retry()
+    }, [latest, state, retry])
+
     if (state.status === 'error' && state.code === 404) {
         return <AlertBanner compact action={<Button size="sm" onClick={retry}>다시 확인</Button>}>{state.message}</AlertBanner>
     }
     if (state.status !== 'ready') return <WorkspaceReadStatus state={state} loading="스냅샷을 불러오는 중입니다." retry={retry} />
     if (!state.data) return <p className="workspace-note">이 작업에 봉인된 스냅샷이 없습니다.</p>
-    return <WorkspaceBrowser snapshot={state.data} />
+    return (
+        <>
+            {latest && latest !== state.data.content_sha256 && (
+                <AlertBanner compact action={<Button size="sm" onClick={retry}>새 스냅샷 열기</Button>}>
+                    새 스냅샷이 있습니다. 현재 탐색은 선택한 스냅샷에 고정되어 있습니다.
+                </AlertBanner>
+            )}
+            <WorkspaceBrowser snapshot={state.data} />
+        </>
+    )
 }
 
 /** 대상 작업 ID를 명시적으로 제출하고 현재 작업의 재지정 방지 */

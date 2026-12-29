@@ -1,16 +1,22 @@
 """인증된 프로젝트 작업의 고정 checkout 및 봉인 스냅샷 읽기 API"""
 
-from collections.abc import Iterator
+from asyncio import sleep
+from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
+from time import monotonic
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 from sqlalchemy import text
 
 from app.core import database
 from app.infrastructure.github.github_checkout import CheckoutSourceError, fetch_checkout
-from app.modules.projects.projects_router import ReviewableRepositories
+from app.modules.auth.github_auth import require_github_session
+from app.modules.projects.projects_router import ReviewableRepositories, get_reviewable_repositories
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.runtimes.contracts import ProfileId, RuntimeCommandChoice, RuntimeWorkspace
 from app.modules.runtimes.runtime_profiles import RuntimeProfileSettings, load_runtime_profiles, require_project_snapshot
@@ -20,7 +26,8 @@ from app.modules.workspaces.workspace_read import (
     read_workspace_diff, read_workspace_file, read_workspace_tree,
 )
 from app.modules.workspaces.workspace_store import (
-    ContentSha, WorkspaceConflict, WorkspaceOwner, WorkspaceSnapshot, prepare_workspace_snapshot, read_workspace_snapshot,
+    ContentSha, WorkspaceConflict, WorkspaceOwner, WorkspaceSnapshot, prepare_workspace_snapshot,
+    read_workspace_manifest, read_workspace_snapshot,
 )
 
 
@@ -36,6 +43,8 @@ TEXT_ERRORS = {
     **READ_ERRORS, 413: {"description": "파일 또는 비교 응답 한도 초과"},
     415: {"description": "지원하지 않는 텍스트 파일"},
 }
+EVENT_WINDOW_SECONDS = 30
+EVENT_POLL_SECONDS = 2
 
 
 def _resolve_owner(
@@ -128,7 +137,7 @@ def read_workspace(
 
 @contextmanager
 def _read_scope(
-    project_id: str, repositories: ReviewableRepositories, response: Response,
+    project_id: str, repositories: ReviewableRepositories, response: Response | None = None,
 ) -> Iterator[tuple[AllowedRepository, RuntimeProfileSettings]]:
     """Explorer 읽기 요청의 공통 권한·오류·캐시 정책 적용"""
     repository = _approved_repository(project_id, repositories)
@@ -146,7 +155,8 @@ def _read_scope(
         raise HTTPException(status_code=422, detail=str(error)) from None
     except (OSError, ValueError):
         raise HTTPException(status_code=503, detail="작업공간 설정 또는 저장소 상태를 확인해 주세요.") from None
-    response.headers["Cache-Control"] = "no-store"
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
 
 
 @workspace_router.get("/{task_id}/snapshots", summary="작업의 승인된 스냅샷 목록 조회", responses=READ_ERRORS)
@@ -189,3 +199,71 @@ def read_diff(
         owner = _resolve_owner(repository, task_id, read_policy=policy)
         base = _resolve_owner(repository, base_task_id, read_policy=policy)
         return read_workspace_diff(owner, content_sha256, base, base_content_sha256, path)
+
+
+@workspace_router.get(
+    "/{task_id}/download", response_class=Response, summary="승인된 스냅샷 파일 다운로드",
+    responses={**TEXT_ERRORS, 200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+def download_file(
+    project_id: ProfileId, task_id: UUID, content_sha256: ContentSha, path: FilePathQuery,
+    repositories: ReviewableRepositories,
+) -> Response:
+    """보기에 사용한 동일 봉인본의 UTF-8 파일을 첨부 응답으로 제공"""
+    with _read_scope(project_id, repositories) as (repository, policy):
+        file = read_workspace_file(_resolve_owner(repository, task_id, read_policy=policy), content_sha256, path)
+    filename = quote(file.path.rsplit("/", 1)[-1], safe="")
+    return Response(file.content.encode("utf-8"), media_type="application/octet-stream", headers={
+        "Content-Disposition": f"attachment; filename=workspace-file.txt; filename*=UTF-8''{filename}",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+def _workspace_event_owner(
+    project_id: ProfileId, task_id: UUID, repositories: ReviewableRepositories, response: Response,
+) -> WorkspaceOwner:
+    """스트림을 열기 전에 관리 세션의 프로젝트와 고정 작업 참조 확인"""
+    with _read_scope(project_id, repositories, response) as (repository, policy):
+        return _resolve_owner(repository, task_id, read_policy=policy)
+
+
+def _event_snapshot(request: Request, owner: WorkspaceOwner, cursor: str | None, *, recheck: bool) -> WorkspaceSnapshot | None:
+    """세션 확인 후 체크섬이 바뀐 경우에만 권한과 봉인 ZIP 검증"""
+    session = require_github_session(request)
+    try:
+        candidate = read_workspace_manifest(owner)
+    except FileNotFoundError:
+        return None
+    if candidate.content_sha256 == cursor:
+        return None
+    if recheck:
+        with _read_scope(owner.project_id, get_reviewable_repositories(session)) as (repository, policy):
+            if _resolve_owner(repository, UUID(owner.task_id), read_policy=policy) != owner:
+                raise WorkspaceConflict("작업공간의 승인 범위가 변경되었습니다.")
+    return read_workspace_snapshot(owner)
+
+
+@workspace_router.get("/{task_id}/events", response_class=EventSourceResponse,
+                      summary="작업 스냅샷 갱신 구독", responses=READ_ERRORS)
+async def stream_workspace_events(
+    request: Request, owner: Annotated[WorkspaceOwner, Depends(_workspace_event_owner)],
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID", pattern=r"^[a-f0-9]{64}$")] = None,
+) -> AsyncIterator[ServerSentEvent]:
+    """독립 체크섬 커서로 작업별 봉인 이벤트를 한 번만 전송"""
+    cursor = last_event_id
+    deadline = monotonic() + EVENT_WINDOW_SECONDS
+    recheck = False
+    while monotonic() < deadline:
+        try:
+            snapshot = await run_in_threadpool(_event_snapshot, request, owner, cursor, recheck=recheck)
+        except (HTTPException, OSError, ValueError):
+            return
+        if snapshot is not None:
+            cursor = snapshot.content_sha256
+            yield ServerSentEvent(event="workspace_snapshot_changed", id=cursor, data={
+                "project_id": snapshot.project_id, "task_id": snapshot.task_id,
+                "base_sha": snapshot.base_sha, "content_sha256": cursor,
+            })
+        recheck = True
+        await sleep(EVENT_POLL_SECONDS)

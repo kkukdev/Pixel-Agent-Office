@@ -268,6 +268,81 @@ class WorkspaceFlowTests(runtime_ui.RuntimeScreenFixture):
         self.assertEqual(fields, {"content_sha256", "base_task_id", "base_content_sha256", "path"})
         self.assertTrue({"200", "401", "404", "409", "413", "415", "422"} <= diff["responses"].keys())
 
+    def test_snapshot_events_wait_for_publication_and_resume_by_digest(self) -> None:
+        """봉인 전 구독의 게시 알림과 재연결 커서 중복 방지 검증"""
+        task = self._task(self.first)
+        url = self._url(self.first, task)
+        runtime_ui.app.dependency_overrides[get_reviewable_repositories] = lambda: self.repositories
+        waiting = Event()
+        read_manifest = workspace_store.read_workspace_manifest
+
+        def observe(owner: WorkspaceOwner) -> workspace_store.WorkspaceSnapshot:
+            """아직 게시되지 않은 상태를 읽은 시점에만 테스트 작성자 시작"""
+            try:
+                return read_manifest(owner)
+            except FileNotFoundError:
+                waiting.set()
+                raise
+
+        with (
+            patch.object(workspace_router, "require_github_session", side_effect=lambda _: self._session()),
+            patch.object(workspace_router, "get_reviewable_repositories", return_value=self.repositories) as authorized,
+            patch.object(workspace_router, "read_workspace_manifest", side_effect=observe),
+            patch.object(workspace_router, "EVENT_POLL_SECONDS", 0.02),
+            patch.object(workspace_router, "EVENT_WINDOW_SECONDS", 1.0),
+            ThreadPoolExecutor() as workers,
+        ):
+            stream = workers.submit(self.client.get, f"{url}/events")
+            self.assertTrue(waiting.wait(2))
+            posted = self.client.post(url, headers=ACTION).json()
+            initial = stream.result(timeout=3)
+            authorized.assert_called_once()
+            self.assertEqual(initial.status_code, 200, initial.text)
+            self.assertIn("no-store", initial.headers["cache-control"].split(", "))
+            self.assertEqual(initial.text.count("event: workspace_snapshot_changed"), 1)
+            self.assertIn(f"id: {posted['content_sha256']}", initial.text)
+            payload = next(row.removeprefix("data: ") for row in initial.text.splitlines() if row.startswith("data: "))
+            self.assertEqual(json.loads(payload), {key: posted[key] for key in ("project_id", "task_id", "base_sha", "content_sha256")})
+            resumed = self.client.get(f"{url}/events", headers={"Last-Event-ID": posted["content_sha256"]})
+            self.assertNotIn("workspace_snapshot_changed", resumed.text)
+            missed = self.client.get(f"{url}/events", headers={"Last-Event-ID": "f" * 64})
+            self.assertEqual(missed.text.count("workspace_snapshot_changed"), 1)
+            self.assertEqual(self.client.get(f"{url}/events", headers={"Last-Event-ID": "123"}).status_code, 422)
+
+            # 연결 이후 저장소 권한을 잃으면 새 봉인본이 생겨도 알림 미전송
+            waiting.clear()
+            revoked = self._url(self.first, self._task(self.first))
+            authorized.return_value = {}
+            refused = workers.submit(self.client.get, f"{revoked}/events")
+            self.assertTrue(waiting.wait(2))
+            self.assertEqual(self.client.post(revoked, headers=ACTION).status_code, 200)
+            self.assertNotIn("workspace_snapshot_changed", refused.result(timeout=3).text)
+        with patch.object(runtime_ui.app, "dependency_overrides", {}):
+            self.assertEqual(self.client.get(f"{url}/events").status_code, 401)
+        runtime_ui.app.dependency_overrides[get_reviewable_repositories] = lambda: {}
+        self.assertEqual(self.client.get(f"{url}/events").status_code, 404)
+
+    def test_download_is_bound_to_readable_snapshot_and_file_limits(self) -> None:
+        """다운로드의 원본 바이트·안전 헤더 및 동일 스냅샷 승인 검사"""
+        content = "한글\r\n"
+        url, snapshot = self._seal_fixture(self.first, {"src/한글.txt": content, "bin.txt": b"\0", "config/keys.env": "excluded",
+                                                       "large.txt": "x" * (workspace_read.MAX_TEXT_BYTES + 1)})
+        query = {"content_sha256": snapshot["content_sha256"], "path": "src/한글.txt"}
+        response = self.client.get(f"{url}/download", params=query)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.content, content.encode("utf-8"))
+        self.assertEqual(response.headers["content-type"], "application/octet-stream")
+        self.assertEqual(response.headers["content-disposition"], "attachment; filename=workspace-file.txt; filename*=UTF-8''%ED%95%9C%EA%B8%80.txt")
+        self.assertEqual((response.headers["cache-control"], response.headers["x-content-type-options"]), ("no-store", "nosniff"))
+        for path, status in (("bin.txt", 415), ("config/keys.env", 404), ("large.txt", 413), ("../exit.txt", 422)):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(f"{url}/download", params={**query, "path": path}).status_code, status)
+        wrong = self.client.get(f"{url}/download", params={**query, "content_sha256": "f" * 64})
+        self.assertEqual(wrong.status_code, 409)
+        self.assertNotIn("content-disposition", wrong.headers)
+        runtime_ui.app.dependency_overrides[get_reviewable_repositories] = lambda: {self.second.project_id: self.second}
+        self.assertEqual(self.client.get(f"{url}/download", params=query).status_code, 404)
+
 
 class CheckoutIsolationTests(TestCase):
     """실제 파일시스템과 모의 GitHub 경계의 최소 권한 및 실패 복구 검증"""

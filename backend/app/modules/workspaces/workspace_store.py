@@ -113,14 +113,25 @@ def _stream_digest(stream: BinaryIO) -> str:
     return file_digest(stream, "sha256").hexdigest()
 
 
-@contextmanager
-def open_workspace_archive(owner: WorkspaceOwner) -> Iterator[tuple[WorkspaceSnapshot, BinaryIO]]:
-    """소유권·체크섬을 확인한 동일한 읽기 전용 파일 핸들 제공"""
-    published = _safe_dir(_task_dir(owner) / "sealed")
+def _verified_manifest(owner: WorkspaceOwner, published: Path) -> WorkspaceSnapshot:
+    """게시된 메타데이터의 작업·저장소·설치·커밋 소유권 확인"""
     with _ordinary_file(published / "manifest.json").open("rb") as metadata:
         snapshot = WorkspaceSnapshot.model_validate_json(metadata.read(4097))
     if any(getattr(snapshot, key) != value for key, value in owner.model_dump().items()):
         raise WorkspaceConflict("봉인된 스냅샷의 작업이나 커밋이 일치하지 않습니다.")
+    return snapshot
+
+
+def read_workspace_manifest(owner: WorkspaceOwner) -> WorkspaceSnapshot:
+    """변경 후보만 빠르게 확인하며 API로 반환하기 전 봉인본 검증 필요"""
+    return _verified_manifest(owner, _safe_dir(_task_dir(owner) / "sealed"))
+
+
+@contextmanager
+def open_workspace_archive(owner: WorkspaceOwner) -> Iterator[tuple[WorkspaceSnapshot, BinaryIO]]:
+    """소유권·체크섬을 확인한 동일한 읽기 전용 파일 핸들 제공"""
+    published = _safe_dir(_task_dir(owner) / "sealed")
+    snapshot = _verified_manifest(owner, published)
     with _ordinary_file(published / "files.zip").open("rb") as stream:
         if _stream_digest(stream) != snapshot.content_sha256:
             raise WorkspaceConflict("봉인된 스냅샷의 내용이 변경되었습니다.")
