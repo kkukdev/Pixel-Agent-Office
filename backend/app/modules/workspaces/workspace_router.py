@@ -17,6 +17,8 @@ from app.core import database
 from app.infrastructure.github.github_checkout import CheckoutSourceError, fetch_checkout
 from app.modules.auth.github_auth import require_github_session
 from app.modules.previews.approval import PreviewApprovalRequest, PreviewBuildApproval, issue_preview_approval
+from app.modules.previews.lifecycle import PreviewConflict, PreviewRun, read_job_for_repository, start_run, stop_run
+from app.modules.previews.manager_router import manager_token
 from app.modules.projects.projects_router import ReviewableRepositories, get_reviewable_repositories
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.runtimes.contracts import ProfileId, RuntimeCommandChoice, RuntimeWorkspace
@@ -145,6 +147,14 @@ def approve_preview_build(
     """운영 호스트가 전달할 승인 자료만 발급하고 서버에서는 빌드를 시작하지 않음"""
     if action != "preview-build-approve":
         raise HTTPException(status_code=403, detail="Preview 빌드 승인을 확인할 수 없습니다.")
+    return _preview_approval(project_id, task_id, request, repositories, response)
+
+
+def _preview_approval(
+    project_id: str, task_id: UUID, request: PreviewApprovalRequest,
+    repositories: ReviewableRepositories, response: Response,
+) -> PreviewBuildApproval:
+    """단건 빌드와 수명주기 요청에 동일한 현재 봉인본 승인 조건 적용"""
     with _read_scope(project_id, repositories, response) as (repository, _):
         if repository.preview_builder_image_id is None:
             raise HTTPException(status_code=404, detail="정적 Preview 빌드가 승인된 프로젝트가 아닙니다.")
@@ -177,6 +187,68 @@ def _read_scope(
         raise HTTPException(status_code=503, detail="작업공간 설정 또는 저장소 상태를 확인해 주세요.") from None
     if response is not None:
         response.headers["Cache-Control"] = "no-store"
+
+
+@workspace_router.post("/{task_id}/preview/runs", summary="Preview 시작 또는 동일 스냅샷 재빌드 예약")
+def schedule_preview(
+    project_id: ProfileId, task_id: UUID, request: PreviewApprovalRequest, repositories: ReviewableRepositories,
+    response: Response, previous_run_id: UUID | None = None,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> PreviewRun:
+    """승인된 현재 봉인 SHA와 이미지에 한정해 새 실행 또는 재빌드 등록"""
+    if action != ("preview-rebuild" if previous_run_id else "preview-start"):
+        raise HTTPException(status_code=403, detail="Preview 실행 승인을 확인할 수 없습니다.")
+    approval = _preview_approval(project_id, task_id, request, repositories, response)
+    if manager_token() is None:
+        raise HTTPException(status_code=503, detail="Preview Manager 연결 설정을 확인해 주세요.")
+    with _preview_repository_scope(project_id, repositories, response):
+        with database.engine.begin() as connection:
+            return start_run(connection, approval, str(previous_run_id) if previous_run_id else None)
+
+
+@workspace_router.get("/{task_id}/preview/runs", summary="작업의 최신 Preview 실행 상태 조회")
+def read_preview(
+    project_id: ProfileId, task_id: UUID, repositories: ReviewableRepositories, response: Response, run_id: UUID | None = None,
+) -> PreviewRun:
+    """작업 범위에서 최신 또는 지정 Preview 실행의 빌드와 health 상태 반환"""
+    with _preview_repository_scope(project_id, repositories, response) as repository:
+        with database.engine.begin() as connection:
+            return read_job_for_repository(connection, task_id=str(task_id), project_id=project_id,
+                                           repo_id=repository.repo_id, installation_id=repository.installation_id,
+                                           run_id=str(run_id) if run_id else None).run
+
+
+@workspace_router.post("/{task_id}/preview/runs/{run_id}/stop", summary="Preview 중지 요청")
+def stop_preview(
+    project_id: ProfileId, task_id: UUID, run_id: UUID, repositories: ReviewableRepositories, response: Response,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> PreviewRun:
+    """동일 작업 실행의 중지 요청을 기록하고 호스트 정리 확인까지 대기"""
+    if action != "preview-stop":
+        raise HTTPException(status_code=403, detail="Preview 중지 요청을 확인할 수 없습니다.")
+    with _preview_repository_scope(project_id, repositories, response) as repository:
+        with database.engine.begin() as connection:
+            job = read_job_for_repository(connection, task_id=str(task_id), project_id=project_id,
+                                          repo_id=repository.repo_id, installation_id=repository.installation_id, run_id=str(run_id))
+            owner = WorkspaceOwner.model_validate(job.approval.model_dump(include=set(WorkspaceOwner.model_fields)))
+            return stop_run(connection, owner, str(run_id))
+
+
+@contextmanager
+def _preview_repository_scope(
+    project_id: str, repositories: ReviewableRepositories, response: Response,
+) -> Iterator[AllowedRepository]:
+    """Preview API의 저장소 범위·상태 오류·캐시 정책 적용"""
+    repository = repositories.get(project_id)
+    if repository is None:
+        raise HTTPException(status_code=404, detail="접근 가능한 프로젝트가 아닙니다.")
+    try:
+        yield repository
+    except PreviewConflict:
+        raise HTTPException(status_code=409, detail="Preview 슬롯이 사용 중이거나 재빌드의 스냅샷·이미지가 일치하지 않습니다.") from None
+    except LookupError:
+        raise HTTPException(status_code=404, detail="승인된 Preview 실행을 찾을 수 없습니다.") from None
+    response.headers["Cache-Control"] = "no-store"
 
 
 @workspace_router.get("/{task_id}/snapshots", summary="작업의 승인된 스냅샷 목록 조회", responses=READ_ERRORS)

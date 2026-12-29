@@ -145,6 +145,30 @@ Docker 없는 테스트는 `backend/`에서 `PREVIEW_TEST_NODE`에 설치된 Nod
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_preview_build.py -v
 ```
 
+### Preview 수명주기 운영
+
+Preview 수명주기를 사용하려면 운영 API에 Alembic 리비전 `0025`를 적용하고 `serve_static.py`가 포함된 빌더 이미지 ID를 저장소 설정에 지정합니다. API와 신뢰된 Linux 호스트 컨트롤러의 환경에 동일한 전용 `PREVIEW_MANAGER_TOKEN`을 설정합니다. 토큰에 허용되는 문자는 영문자, 숫자, 밑줄, 하이픈이며 길이는 32~128자입니다. Compose에서는 API가 읽는 운영 `.env` 파일에 설정합니다.
+
+컨트롤러는 같은 Linux 호스트에서 로컬 Docker 데몬과 오피스의 `data/workspaces` 디렉터리를 사용합니다. API에는 호스트에서 접근 가능한 루프백 HTTP 또는 전용 HTTPS로 연결합니다. 기본 Compose는 API 포트를 호스트에 노출하지 않으므로 루프백 연결이 필요하면 운영 Compose 오버라이드에서 API의 `ports`에 `127.0.0.1:8000:8000`을 추가합니다. 웹 진입점에서는 호스트 제어 채널을 차단합니다. 저장소 루트에서 컨트롤러를 실행합니다.
+
+```sh
+python3 preview-manager/controller.py --api-origin http://127.0.0.1:8000 \
+  --workspaces /path/to/data/workspaces --lock /path/to/preview-manager.lock
+```
+
+한 API 배포에 한 호스트 컨트롤러를 연결하고 재시작 시 같은 Docker 데몬과 잠금 경로를 사용합니다. 실행이 이미 시작된 경우 컨트롤러가 실행 ID와 이미지 ID를 확인한 뒤 상태 확인을 이어갑니다. Preview 서버는 컨테이너 내부의 루프백에만 바인딩하고 포트를 게시하지 않습니다. [Docker none 네트워크](https://docs.docker.com/engine/network/drivers/none/)
+
+관리 API 경로는 `/api/projects/{project_id}/workspaces/{task_id}/preview/runs` 기준입니다.
+
+| 요청 | 입력 | 동작 |
+| --- | --- | --- |
+| `POST` | `X-Office-Action: preview-start`, JSON의 `profile`과 `content_sha256` | 현재 승인된 봉인본과 이미지로 실행 등록. 동일한 실행이 활성 상태면 기존 ID 반환 |
+| `POST ?previous_run_id=…` | 동일 입력, `X-Office-Action: preview-rebuild` | 같은 봉인본과 이미지로 새 실행 예약. 이전 실행 정리 뒤 시작 |
+| `GET` | 선택 `run_id` 쿼리 | 지정 실행 또는 최신 실행 조회 |
+| `POST /{run_id}/stop` | `X-Office-Action: preview-stop` | 예약 취소 또는 실제 컨테이너 정리 요청 |
+
+`building`에서 산출물 체크섬이 기록되면 `checking`으로 전환하고 내부 `HEAD /` 성공 후 `ready`가 됩니다. 빌드 실패와 HTTP 실패는 각각 `build_failed`와 `health_failed`로 남습니다. 실행은 등록 후 최대 15분이며, 예약은 5분 안에 시작해야 합니다. 전역 실행 슬롯 하나를 사용하며 컨테이너 정리를 확인하기까지 `stopping`으로 유지합니다. 상태와 체크섬은 SQLite에 남고 산출물은 실행 컨테이너의 임시 저장소에서 회수됩니다. 브라우저 진입은 P8-03 범위입니다.
+
 ### 작업별 Runner 승인 검증
 
 1. 전용 검증 저장소의 고정 커밋에 결과에 표시해도 되는 4 KiB 이하 UTF-8 `workspace.txt`를 준비합니다. 프로젝트에 `workspace_checkout: true`를 지정하고 허용 프로필에 `workspace-check` (`runtime: fixture`)를 추가합니다.

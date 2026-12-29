@@ -3,12 +3,15 @@
 import os
 import subprocess
 import sys
+from functools import partial
 from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
+from time import time
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from test_workspace_checkout import archive
@@ -32,6 +35,8 @@ class PreviewBuildTests(TestCase):
             cls.launcher = import_module("launch_preview")
             cls.inputs = import_module("preview_input")
             cls.isolation = import_module("preview_isolation")
+            cls.controller = import_module("controller")
+            cls.server = import_module("serve_static")
 
     def setUp(self) -> None:
         """현행 저장소가 생성한 합성 봉인본과 관리 API 승인 형식 준비"""
@@ -61,6 +66,65 @@ class PreviewBuildTests(TestCase):
         self.assertNotIn("docker.sock", " ".join(args))
         self.assertIn("noexec", args[args.index("--tmpfs") + 1])
         self.assertEqual(args[args.index("--env") + 1], f"PREVIEW_APPROVED_IMAGE_ID={IMAGE_ID}")
+        run_id = str(uuid4())
+        detached = self.launcher.docker_build_command(
+            approval, self.approval, self.sealed, run_id=run_id, expires_at=int(time()) + 900,
+        )
+        self.assertIn("--detach", detached)
+        self.assertNotIn("--rm", detached)
+        self.assertNotIn("--publish", detached)
+        self.assertIn(f"org.pixelagent.preview.run={run_id}", detached)
+
+    def test_controller_recovers_observations_and_confirms_cleanup(self) -> None:
+        """재시작 뒤 동일 컨테이너를 채택하고 실제 정리 명령 성공 뒤에만 슬롯 반환"""
+        run = {"run_id": str(uuid4()), "content_sha256": self.snapshot.content_sha256, "builder_image_id": IMAGE_ID,
+               "task_id": self.snapshot.task_id, "started_at": int(time()), "status": "building"}
+        result = {**run, "output_sha256": "e" * 64}
+        api = Mock()
+        api.post.return_value = {"run": run}
+        controller = self.controller
+        with (patch.object(controller, "inspect_run", return_value=True),
+              patch.object(controller, "probe_container", return_value={"built": result, "healthy": True}),
+              patch.object(controller, "start_container") as start,
+              patch.object(controller, "docker") as docker):
+            controller.reconcile(api, self.root)
+            self.assertEqual(api.post.call_args.args[1]["outcome"], "built")
+            run.update(status="checking", built_at=int(time()))
+            controller.reconcile(api, self.root)
+            self.assertEqual(api.post.call_args.args[1]["outcome"], "healthy")
+            result["builder_image_id"] = "sha256:" + "f" * 64
+            controller.reconcile(api, self.root)
+            self.assertEqual(api.post.call_args.args[1]["outcome"], "health_failed")
+            start.assert_not_called()
+
+            run["status"] = "stopping"
+            docker.side_effect = controller.ControllerError
+            with self.assertRaises(controller.ControllerError):
+                controller.reconcile(api, self.root)
+            self.assertEqual(api.post.call_args.args[0], "claim")
+            docker.side_effect = None
+            controller.reconcile(api, self.root)
+            docker.assert_called_with("rm", "--force", f"pao-preview-{run['run_id']}")
+            self.assertEqual(api.post.call_args.args[1]["outcome"], "removed")
+
+    def test_static_probe_separates_build_result_from_http_health(self) -> None:
+        """로컬 루프백 HEAD로 빌드 증거와 정적 인덱스 준비 상태를 개별 확인"""
+        marker = self.root / "result.json"
+        marker.write_text('{"output_sha256": "fixture"}', encoding="utf-8")
+        preview = self.server
+        output = self.root / "dist"
+        output.mkdir()
+        with preview.PreviewHttpServer(("127.0.0.1", 0), partial(preview.StaticPreview, directory=str(output))) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with (patch.object(preview, "PORT", server.server_port), patch.object(preview, "RESULT", marker)):
+                    self.assertEqual(preview.probe(), {"built": {"output_sha256": "fixture"}, "healthy": False})
+                    (output / "index.html").write_text("<p>ready</p>", encoding="utf-8")
+                    self.assertEqual(preview.probe(), {"built": {"output_sha256": "fixture"}, "healthy": True})
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_stage_rejects_wrong_sha_image_and_expired_approval(self) -> None:
         """민감 경로 제외, 고정 봉인 ZIP 검증 및 만료·이미지 불일치 시 빌드 금지"""

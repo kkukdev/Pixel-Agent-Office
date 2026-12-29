@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
+from os import environ
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -17,6 +18,7 @@ import test_runtime_ui as runtime_ui
 
 from app.infrastructure.github import github_checkout, github_client
 from app.modules.orchestration import snapshot_qa_service
+from app.modules.previews import lifecycle
 from app.modules.projects.projects_router import get_reviewable_repositories
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.runtimes.contracts import RuntimeWorkspace
@@ -369,6 +371,90 @@ class WorkspaceFlowTests(runtime_ui.RuntimeScreenFixture):
         })
         self.assertEqual(self.client.get(f"{url}/snapshots").status_code, 200)
         self.assertEqual(self.client.post(endpoint, json=body, headers=headers).status_code, 409)
+
+    def test_preview_lifecycle_recovers_and_rebuilds_on_same_snapshot(self) -> None:
+        """실제 관리 API로 중복 시작·재빌드·정리 확인과 단계별 실패 검증"""
+        url, snapshot = self._seal_fixture(self.first, {"index.html": "<p>preview</p>"})
+        endpoint = f"{url}/preview/runs"
+        image_id = "sha256:" + "c" * 64
+        self.repositories[self.first.project_id] = self.first.model_copy(update={"preview_builder_image_id": image_id})
+        body = {"profile": "vite-static-v1", "content_sha256": snapshot["content_sha256"]}
+        host = {"Authorization": "Bearer " + "p" * 32}
+        with patch.dict(environ, {"PREVIEW_MANAGER_TOKEN": "p" * 32}):
+            self.assertEqual(self.client.post("/api/internal/preview/claim").status_code, 401)
+            queued = self.client.post(endpoint, json=body, headers={"X-Office-Action": "preview-start"})
+            self.assertEqual(queued.status_code, 200, queued.text)
+            run = queued.json()
+            self.assertEqual(self.client.post(endpoint, json=body, headers={"X-Office-Action": "preview-start"}).json(), run)
+            claim = self.client.post("/api/internal/preview/claim", headers=host).json()
+            self.assertEqual(claim["run"]["status"], "building")
+            self.assertEqual(self.client.post("/api/internal/preview/claim", headers=host).json(), claim)
+            proof = {"run_id": run["run_id"], "content_sha256": snapshot["content_sha256"], "builder_image_id": image_id}
+
+            def report(outcome: str, **changes):
+                """모의 호스트가 상태와 이미지·스냅샷 증거를 제출"""
+                return self.client.post("/api/internal/preview/report", headers=host, json={**proof, "outcome": outcome, **changes})
+
+            self.assertEqual(report("built", builder_image_id="sha256:" + "d" * 64, output_sha256="a" * 64).status_code, 409)
+            checked = report("built", output_sha256="a" * 64).json()
+            self.assertEqual(checked["status"], "checking")
+            self.assertIsNone(checked["ready_at"])
+            self.assertEqual(report("healthy", output_sha256="b" * 64).status_code, 409)
+            self.assertEqual(report("healthy", output_sha256="a" * 64).json()["status"], "ready")
+            rebuild = self.client.post(endpoint, params={"previous_run_id": run["run_id"]}, json=body,
+                                       headers={"X-Office-Action": "preview-rebuild"}).json()
+            self.assertEqual((rebuild["status"], rebuild["previous_run_id"]), ("queued", run["run_id"]))
+            self.assertEqual(self.client.post(endpoint, params={"previous_run_id": run["run_id"]}, json=body,
+                                              headers={"X-Office-Action": "preview-rebuild"}).json(), rebuild)
+            self.assertEqual(self.client.post("/api/internal/preview/claim", headers=host).json()["run"]["status"], "stopping")
+            self.assertEqual(report("removed").json()["status"], "stopped")
+            self.assertEqual(self.client.post("/api/internal/preview/claim", headers=host).json()["run"]["run_id"], rebuild["run_id"])
+            proof["run_id"] = rebuild["run_id"]
+            self.assertEqual(report("built", output_sha256="c" * 64).json()["status"], "checking")
+            self.assertEqual(report("health_failed").json()["status"], "stopping")
+            self.assertEqual(report("removed").json()["status"], "health_failed")
+            failed = self.client.get(endpoint).json()
+            self.assertEqual((failed["status"], failed["output_sha256"], failed["ready_at"]), ("health_failed", "c" * 64, None))
+            retry = self.client.post(endpoint, json=body, headers={"X-Office-Action": "preview-start"}).json()
+            self.client.post("/api/internal/preview/claim", headers=host)
+            proof["run_id"] = retry["run_id"]
+            self.assertEqual(report("build_failed").json()["status"], "stopping")
+            failed = report("removed").json()
+            self.assertEqual((failed["status"], failed["built_at"], failed["output_sha256"]), ("build_failed", None, None))
+
+    def test_preview_expiry_reserves_slot_until_cleanup_and_stop_is_idempotent(self) -> None:
+        """TTL 도래 뒤 컨테이너 정리를 확인하기 전까지 다른 실행을 차단"""
+        original, snapshot = self._seal_fixture(self.first, {"index.html": "<p>one</p>"})
+        second, other = self._seal_fixture(self.first, {"index.html": "<p>two</p>"})
+        image_id = "sha256:" + "c" * 64
+        self.repositories[self.first.project_id] = self.first.model_copy(update={"preview_builder_image_id": image_id})
+        host = {"Authorization": "Bearer " + "p" * 32}
+        with patch.dict(environ, {"PREVIEW_MANAGER_TOKEN": "p" * 32}):
+            def start(url, content):
+                """같은 프로젝트의 별도 작업을 관리 경로로 등록"""
+                return self.client.post(f"{url}/preview/runs", headers={"X-Office-Action": "preview-start"},
+                                        json={"profile": "vite-static-v1", "content_sha256": content["content_sha256"]})
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                first = executor.submit(start, original, snapshot)
+                duplicate = executor.submit(start, original, snapshot)
+                one = first.result().json()
+                self.assertEqual(duplicate.result().json(), one)
+            self.client.post("/api/internal/preview/claim", headers=host)
+            self.assertEqual(start(second, other).status_code, 409)
+            with patch.object(lifecycle, "time", return_value=one["expires_at"]):
+                pending = self.client.post("/api/internal/preview/claim", headers=host).json()["run"]
+                self.assertEqual(pending["status"], "stopping")
+                self.assertEqual(start(second, other).status_code, 409)
+                stop = self.client.post(f"{original}/preview/runs/{one['run_id']}/stop", headers={"X-Office-Action": "preview-stop"})
+                self.assertEqual(stop.json()["status"], "stopping")
+                payload = {key: one[key] for key in ("run_id", "content_sha256", "builder_image_id")}
+                for _ in range(2):
+                    removed = self.client.post("/api/internal/preview/report", headers=host, json={**payload, "outcome": "removed"})
+                    self.assertEqual(removed.json()["status"], "expired")
+            two = start(second, other).json()
+            stop = self.client.post(f"{second}/preview/runs/{two['run_id']}/stop", headers={"X-Office-Action": "preview-stop"})
+            self.assertEqual(stop.json()["status"], "stopped")
 
 
 class CheckoutIsolationTests(TestCase):

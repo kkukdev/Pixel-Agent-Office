@@ -11,5 +11,5 @@ COPY --from=toolchain /usr/local/bin/node /usr/local/bin/node
 COPY --from=toolchain /opt/preview-toolchain/node_modules /opt/preview-toolchain/node_modules
 WORKDIR /app
 COPY backend/app/modules/workspaces/checkout_archive.py ./
-COPY preview-manager/build_static.py preview-manager/preview_input.py preview-manager/preview_isolation.py preview-manager/vite-static.config.mjs ./
+COPY preview-manager/build_static.py preview-manager/serve_static.py preview-manager/preview_input.py preview-manager/preview_isolation.py preview-manager/vite-static.config.mjs ./
 USER 1000:1000

@@ -4,6 +4,8 @@ import json
 import os
 import signal
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -74,8 +76,9 @@ def summarize_output(output: Path) -> dict[str, int | str]:
     return {"output_sha256": digest.hexdigest(), "output_bytes": size, "output_files": count}
 
 
-def build_approved(approval_file: Path, sealed: Path, scratch: Path, image_id: str) -> dict:
-    """격리 확인 뒤 승인을 읽고 고정 스냅샷의 정적 산출물을 검증"""
+@contextmanager
+def prepared_build(approval_file: Path, sealed: Path, scratch: Path, image_id: str) -> Iterator[tuple[Path, dict]]:
+    """검증된 정적 산출물을 사용 동안만 임시 경로에 유지"""
     try:
         require_isolation()
     except (OSError, ValueError):
@@ -91,11 +94,17 @@ def build_approved(approval_file: Path, sealed: Path, scratch: Path, image_id: s
         if time() >= approval.expires_at:
             raise InvalidPreviewInput
         run_vite(source, output, working)
-        return {
+        yield output, {
             "status": "built", "profile": PROFILE, "task_id": approval.identity["task_id"],
             "content_sha256": approval.identity["content_sha256"], "builder_image_id": approval.builder_image_id,
             **summarize_output(output),
         }
+
+
+def build_approved(approval_file: Path, sealed: Path, scratch: Path, image_id: str) -> dict:
+    """단건 검증 빌드 결과를 반환하고 산출물 임시 경로 회수"""
+    with prepared_build(approval_file, sealed, scratch, image_id) as (_, result):
+        return result
 
 
 def main() -> int:

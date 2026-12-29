@@ -10,6 +10,7 @@
 !preview-manager/
 !preview-manager/Dockerfile
 !preview-manager/build_static.py
+!preview-manager/serve_static.py
 !preview-manager/preview_input.py
 !preview-manager/preview_isolation.py
 !preview-manager/vite-static.config.mjs
