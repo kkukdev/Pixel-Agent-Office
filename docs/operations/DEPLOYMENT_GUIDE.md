@@ -167,7 +167,26 @@ python3 preview-manager/controller.py --api-origin http://127.0.0.1:8000 \
 | `GET` | 선택 `run_id` 쿼리 | 지정 실행 또는 최신 실행 조회 |
 | `POST /{run_id}/stop` | `X-Office-Action: preview-stop` | 예약 취소 또는 실제 컨테이너 정리 요청 |
 
-`building`에서 산출물 체크섬이 기록되면 `checking`으로 전환하고 내부 `HEAD /` 성공 후 `ready`가 됩니다. 빌드 실패와 HTTP 실패는 각각 `build_failed`와 `health_failed`로 남습니다. 실행은 등록 후 최대 15분이며, 예약은 5분 안에 시작해야 합니다. 전역 실행 슬롯 하나를 사용하며 컨테이너 정리를 확인하기까지 `stopping`으로 유지합니다. 상태와 체크섬은 SQLite에 남고 산출물은 실행 컨테이너의 임시 저장소에서 회수됩니다. 브라우저 진입은 P8-03 범위입니다.
+`building`에서 산출물 체크섬이 기록되면 `checking`으로 전환하고 내부 `HEAD /` 성공 후 `ready`가 됩니다. 빌드 실패와 HTTP 실패는 각각 `build_failed`와 `health_failed`로 남습니다. 실행은 등록 후 최대 15분이며, 예약은 5분 안에 시작해야 합니다. 전역 실행 슬롯 하나를 사용하며 컨테이너 정리를 확인하기까지 `stopping`으로 유지합니다. 상태와 체크섬은 SQLite에 남고 산출물은 실행 컨테이너의 임시 저장소에서 회수됩니다.
+
+### 인증된 Preview 진입
+
+**Workspace Explorer → Live Preview**에서 현재 봉인본을 실행하고, 상태를 확인한 뒤 **새 탭에서 열기**를 선택합니다. 같은 스냅샷으로 재빌드하면 새 실행 ID와 새 주소가 할당됩니다. 만료하거나 중지를 요청하면 이전 주소의 후속 요청이 거절됩니다. 오피스 GitHub 쿠키의 적용 범위는 오피스 호스트이고, Preview 페이지와 에셋은 별도 Access 애플리케이션으로 인증합니다.
+
+아래 설정은 테스트용 도메인과 Linux 호스트에서 운영자가 직접 적용합니다.
+
+1. 오피스와 다른 등록 가능 도메인에 Preview 실행용 와일드카드 DNS와 TLS를 준비합니다. 예를 들어 오피스가 `office.example.org`이면 Preview 기본 도메인을 `preview-example.net`으로 정하고 `*.preview-example.net`을 사용합니다. 실행 주소는 `https://<run-id>.preview-example.net/`입니다. [Cloudflare Access 와일드카드 범위](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/#wildcards)
+2. 같은 Cloudflare 팀에 와일드카드 호스트 전체를 보호하는 별도 Access Self-hosted 애플리케이션을 만들고 오피스와 같은 관리자 이메일에만 **Allow**를 적용합니다. 해당 Tunnel 라우트에서 **Protect with Access**를 켜고 Preview 애플리케이션의 AUD를 사용합니다. 모든 Preview 요청에 원래 호스트와 `Cf-Access-Jwt-Assertion` 헤더가 전달되어야 합니다. [Cloudflare JWT 검증](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) · [Tunnel Access 옵션](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#access-settings)
+3. 운영 API 환경에 `PREVIEW_BASE_DOMAIN=preview-example.net`, `PREVIEW_ACCESS_AUDIENCE=<Preview 앱 AUD>`를 설정합니다. API는 `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_ADMIN_EMAIL`을 재사용하고 오피스의 `CF_ACCESS_AUDIENCE`와 같은 값은 거절합니다. `GITHUB_AUTH_REDIRECT_URI`에는 실제 오피스 호스트를 사용합니다. 기존 빌더 이미지에 [고정 정적 중계 코드](../../preview-manager/serve_static.py)가 포함되도록 갱신하고 새 이미지 ID를 저장소 설정에 반영합니다.
+4. 기존 컨트롤러와 같은 Linux Docker 호스트에서 동일한 `PREVIEW_MANAGER_TOKEN`을 사용해 [게이트웨이](../../preview-manager/gateway.py)를 실행합니다. `--bind`에는 Tunnel 커넥터만 접근할 수 있도록 제한한 호스트 인터페이스 주소를 지정합니다. Tunnel 커넥터가 호스트에서 실행 중이면 `127.0.0.1`을 사용할 수 있습니다.
+
+   ```sh
+   python3 preview-manager/gateway.py --api-origin http://127.0.0.1:8000 --bind 127.0.0.1 --port 8079
+   ```
+
+5. Preview Tunnel의 원본을 커넥터에서 도달 가능한 게이트웨이 주소로 지정합니다. 위 루프백 예제에서는 `http://127.0.0.1:8079`입니다. 커넥터가 컨테이너에서 실행되면 그 컨테이너에서 접근 가능한 전용 호스트 인터페이스를 사용합니다. 오피스 Nginx 라우트는 기존 설정대로 운영합니다. Preview 응답에 Cloudflare 캐시 우회 규칙을 사용합니다.
+
+게이트웨이는 HTML과 에셋마다 API에서 서명·AUD·관리자 및 현재 실행 승인을 확인합니다. 정적 파일은 컨테이너의 루프백에서 읽으며 요청 쿠키와 인증 헤더는 빌더에 전달하지 않습니다. 실제 운영 전에 로그아웃한 브라우저의 HTML·에셋 접근 거절, 승인된 새 탭 로드, 요청의 쿠키 범위, 중지 후 재조회 거절, 오피스 기존 경로를 확인합니다.
 
 ### 작업별 Runner 승인 검증
 

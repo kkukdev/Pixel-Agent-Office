@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 
 import { AlertBanner, Badge, Button, Panel, Tabs } from '../../shared/ui'
+import { PreviewControls } from '../preview'
 import { readWorkspaceSnapshot, WORKSPACE_TASK_ID, type WorkspaceSnapshot } from './workspaceApi'
 import { useWorkspaceRead } from './useWorkspaceRead'
 import { useWorkspaceSnapshotEvents } from './useWorkspaceSnapshotEvents'
@@ -46,6 +47,8 @@ function CurrentWorkspace({ projectId, taskId }: { projectId: string; taskId: st
                     새 스냅샷이 있습니다. 현재 탐색은 선택한 스냅샷에 고정되어 있습니다.
                 </AlertBanner>
             )}
+            <PreviewControls key={state.data.content_sha256} projectId={projectId} taskId={taskId}
+                contentSha256={state.data.content_sha256} />
             <WorkspaceBrowser snapshot={state.data} />
         </>
     )

@@ -4,7 +4,9 @@ import os
 import subprocess
 import sys
 from functools import partial
+from http.client import HTTPConnection
 from importlib import import_module
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -37,6 +39,7 @@ class PreviewBuildTests(TestCase):
             cls.isolation = import_module("preview_isolation")
             cls.controller = import_module("controller")
             cls.server = import_module("serve_static")
+            cls.gateway = import_module("gateway")
 
     def setUp(self) -> None:
         """현행 저장소가 생성한 합성 봉인본과 관리 API 승인 형식 준비"""
@@ -122,6 +125,78 @@ class PreviewBuildTests(TestCase):
                     self.assertEqual(preview.probe(), {"built": {"output_sha256": "fixture"}, "healthy": False})
                     (output / "index.html").write_text("<p>ready</p>", encoding="utf-8")
                     self.assertEqual(preview.probe(), {"built": {"output_sha256": "fixture"}, "healthy": True})
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_gateway_requires_access_for_documents_and_assets(self) -> None:
+        """실제 루프백 경계에서 인증 확인과 정적 응답·쿠키 제외 검증"""
+        gateway = self.gateway
+        api = Mock()
+        run = str(uuid4())
+        host = f"{run}.preview.example.net"
+        api.post.return_value = {"run_id": run, "expires_at": int(time()) + 30}
+        handler = partial(gateway.PreviewGateway, api=api)
+        with (gateway.PreviewHttpServer(("127.0.0.1", 0), handler) as server,
+              patch.object(gateway, "read_asset", return_value=("text/html", 8, b"<p>1</p>")) as relay):
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+
+            def request(method: str, path: str, token: str | None = None) -> tuple[int, dict, bytes]:
+                """테스트 전용 호스트와 합성 인증 헤더로 로컬 HTTP 호출"""
+                client = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                headers = {"Host": host, "Cookie": "office_github_session=fixture"}
+                if token:
+                    headers["Cf-Access-Jwt-Assertion"] = token
+                try:
+                    client.request(method, path, headers=headers)
+                    reply = client.getresponse()
+                    return reply.status, dict(reply.getheaders()), reply.read()
+                finally:
+                    client.close()
+
+            try:
+                self.assertEqual(request("GET", "/")[0], 401)
+                self.assertEqual(request("GET", "/assets/a.js")[0], 401)
+                self.assertEqual(request("GET", "/a/%2e%2e/b", "test.token.fixture")[0], 404)
+                api.post.assert_not_called()
+                relay.assert_not_called()
+                status, headers, body = request("GET", "/", "test.token.fixture")
+                self.assertEqual((status, body), (200, b"<p>1</p>"))
+                self.assertIn("no-store", headers["Cache-Control"])
+                self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+                self.assertNotIn("Set-Cookie", headers)
+                api.post.assert_called_once_with("access", {"run_id": run, "host": host}, assertion="test.token.fixture")
+                self.assertEqual(request("HEAD", "/assets/a.js", "test.token.fixture")[2], b"")
+                self.assertEqual(relay.call_args.args[1:], ("HEAD", "/assets/a.js"))
+                api.post.side_effect = gateway.ApiRejected(403)
+                self.assertEqual(request("GET", "/", "test.token.fixture")[0], 403)
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_asset_relay_reads_only_matching_output(self) -> None:
+        """고정 산출물 증거가 일치할 때만 내부 서버의 바이트 반환"""
+        preview = self.server
+        output = self.root / "relay"
+        output.mkdir()
+        index = b"<p>preview</p>"
+        (output / "index.html").write_bytes(index)
+        marker = self.root / "result.json"
+        marker.write_text(
+            '{"task_id":"fixture","content_sha256":"snapshot","builder_image_id":"image","output_sha256":"output"}',
+            encoding="utf-8",
+        )
+        with preview.PreviewHttpServer(("127.0.0.1", 0), partial(preview.StaticPreview, directory=str(output))) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with (patch.object(preview, "PORT", server.server_port), patch.object(preview, "RESULT", marker),
+                      patch.object(preview, "stdout", SimpleNamespace(buffer=BytesIO()))):
+                    self.assertEqual(preview.relay_asset("GET", "/", "fixture", "snapshot", "image", "wrong"), 1)
+                    self.assertEqual(preview.stdout.buffer.getvalue(), b"")
+                    self.assertEqual(preview.relay_asset("GET", "/", "fixture", "snapshot", "image", "output"), 0)
+                    self.assertEqual(preview.stdout.buffer.getvalue().partition(b"\n")[2], index)
             finally:
                 server.shutdown()
                 thread.join()

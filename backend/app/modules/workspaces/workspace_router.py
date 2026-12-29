@@ -17,6 +17,7 @@ from app.core import database
 from app.infrastructure.github.github_checkout import CheckoutSourceError, fetch_checkout
 from app.modules.auth.github_auth import require_github_session
 from app.modules.previews.approval import PreviewApprovalRequest, PreviewBuildApproval, issue_preview_approval
+from app.modules.previews.entry import PreviewPanelState, load_preview_entry, matches_current_preview
 from app.modules.previews.lifecycle import PreviewConflict, PreviewRun, read_job_for_repository, start_run, stop_run
 from app.modules.previews.manager_router import manager_token
 from app.modules.projects.projects_router import ReviewableRepositories, get_reviewable_repositories
@@ -216,6 +217,33 @@ def read_preview(
             return read_job_for_repository(connection, task_id=str(task_id), project_id=project_id,
                                            repo_id=repository.repo_id, installation_id=repository.installation_id,
                                            run_id=str(run_id) if run_id else None).run
+
+
+@workspace_router.get("/{task_id}/preview", summary="선택한 스냅샷의 Preview 제어와 진입 주소")
+def preview_panel(
+    project_id: ProfileId, task_id: UUID, content_sha256: ContentSha, repositories: ReviewableRepositories, response: Response,
+) -> PreviewPanelState:
+    """관리 세션의 현재 스냅샷에만 시작과 새 탭 링크 제공"""
+    with _preview_repository_scope(project_id, repositories, response) as repository:
+        with database.engine.begin() as connection:
+            try:
+                job = read_job_for_repository(connection, task_id=str(task_id), project_id=project_id,
+                                              repo_id=repository.repo_id, installation_id=repository.installation_id)
+            except LookupError:
+                job = None
+        can_start = False
+        if manager_token() and repository.workspace_checkout and repository.preview_builder_image_id:
+            try:
+                owner = _resolve_owner(repository, task_id)
+                can_start = read_workspace_manifest(owner).content_sha256 == content_sha256
+            except (HTTPException, OSError, ValueError):
+                pass  # 이전 봉인본의 실행 상태와 중지 기능은 계속 제공
+        entry = load_preview_entry()
+        url = None
+        if can_start and entry and job and job.run.status == "ready" and job.run.content_sha256 == content_sha256:
+            if matches_current_preview(job, repository):
+                url = f"https://{entry.host(job.run.run_id)}/"
+        return PreviewPanelState(can_start=can_start, run=job.run if job else None, open_url=url)
 
 
 @workspace_router.post("/{task_id}/preview/runs/{run_id}/stop", summary="Preview 중지 요청")

@@ -8,17 +8,21 @@ from os import environ
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from time import time
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 from zipfile import ZipFile, ZipInfo
 
 import httpx2
+import jwt
 import test_runtime_ui as runtime_ui
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.infrastructure.github import github_checkout, github_client
+from app.modules.auth import access_auth
 from app.modules.orchestration import snapshot_qa_service
-from app.modules.previews import lifecycle
+from app.modules.previews import entry, lifecycle, manager_router
 from app.modules.projects.projects_router import get_reviewable_repositories
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.runtimes.contracts import RuntimeWorkspace
@@ -455,6 +459,67 @@ class WorkspaceFlowTests(runtime_ui.RuntimeScreenFixture):
             two = start(second, other).json()
             stop = self.client.post(f"{second}/preview/runs/{two['run_id']}/stop", headers={"X-Office-Action": "preview-stop"})
             self.assertEqual(stop.json()["status"], "stopped")
+
+    def test_preview_entry_requires_separate_access_and_current_ready_snapshot(self) -> None:
+        """별도 Access AUD·관리자·호스트와 같은 현재 준비 실행만 허용"""
+        url, snapshot = self._seal_fixture(self.first, {"index.html": "<p>entry</p>"})
+        image = "sha256:" + "c" * 64
+        self.repositories[self.first.project_id] = self.first.model_copy(update={"preview_builder_image_id": image})
+        access = "/api/internal/preview/access"
+        origin = "preview-fixture.example.net"
+        token = "p" * 32
+        host_auth = {"Authorization": f"Bearer {token}"}
+        environment = {
+            "GITHUB_AUTH_REDIRECT_URI": "https://office.example.org/api/auth/github/callback",
+            "CF_ACCESS_TEAM_DOMAIN": "fixture.cloudflareaccess.com", "CF_ACCESS_ADMIN_EMAIL": "admin@example.org",
+            "CF_ACCESS_AUDIENCE": "office-audience", "PREVIEW_ACCESS_AUDIENCE": "preview-audience",
+            "PREVIEW_BASE_DOMAIN": origin, "PREVIEW_MANAGER_TOKEN": token,
+        }
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+        def signed(**overrides: str | int) -> dict[str, str]:
+            """외부 통신 없이 실제 JWT 라이브러리로 합성 사용자 토큰 발급"""
+            now = int(time())
+            claims = {"aud": "preview-audience", "iss": "https://fixture.cloudflareaccess.com", "email": "admin@example.org",
+                      "type": "app", "exp": now + 60, "iat": now, "nbf": now}
+            value = jwt.encode({**claims, **overrides}, key, algorithm="RS256", headers={"kid": "fixture"})
+            return {**host_auth, "Cf-Access-Jwt-Assertion": value}
+
+        query = {"content_sha256": snapshot["content_sha256"]}
+        with (patch.dict(environ, environment), patch.object(entry, "load_runtime_profiles", self.rules),
+              patch.object(manager_router, "load_allowed_repositories", return_value=self.repositories),
+              patch.object(access_auth, "_jwks_client") as jwks):
+            jwks.return_value.get_signing_key.return_value = key.public_key()
+            started = self.client.post(f"{url}/preview/runs", headers={"X-Office-Action": "preview-start"},
+                                       json={"profile": "vite-static-v1", **query}).json()
+            run_id = started["run_id"]
+            hostname = f"{run_id}.{origin}"
+            payload = {"run_id": run_id, "host": hostname}
+            self.assertIsNone(self.client.get(f"{url}/preview", params=query).json()["open_url"])
+            self.assertEqual(self.client.post(access, json=payload, headers=signed()).status_code, 404)
+            self.client.post("/api/internal/preview/claim", headers=host_auth)
+            proof = {**query, "run_id": run_id, "builder_image_id": image, "output_sha256": "1" * 64}
+            for outcome in ("built", "healthy"):
+                self.assertEqual(self.client.post("/api/internal/preview/report", headers=host_auth,
+                                                  json={**proof, "outcome": outcome}).status_code, 200)
+            self.assertEqual(self.client.get(f"{url}/preview", params=query).json()["open_url"], f"https://{hostname}/")
+            self.assertIsNone(self.client.get(f"{url}/preview", params={"content_sha256": "2" * 64}).json()["open_url"])
+            self.assertEqual(self.client.post(access, json=payload, headers={**host_auth, "Cookie": "office_github_session=fixture"}).status_code, 401)
+            self.assertEqual(self.client.post(access, json=payload, headers=signed(aud="office-audience")).status_code, 401)
+            self.assertEqual(self.client.post(access, json=payload, headers=signed(exp=int(time()) - 1)).status_code, 401)
+            self.assertEqual(self.client.post(access, json=payload, headers=signed(email="other@example.org")).status_code, 403)
+            self.assertEqual(self.client.post(access, json={**payload, "host": "office.example.org"}, headers=signed()).status_code, 404)
+            granted = self.client.post(access, json=payload, headers=signed())
+            self.assertEqual(granted.status_code, 200, granted.text)
+            self.assertEqual(granted.json()["output_sha256"], proof["output_sha256"])
+
+            with patch.object(lifecycle, "time", return_value=started["expires_at"]):
+                self.assertEqual(self.client.post(access, json=payload, headers=signed()).status_code, 404)
+            self.repositories[self.first.project_id] = self.first.model_copy(update={"preview_builder_image_id": "sha256:" + "d" * 64})
+            self.assertEqual(self.client.post(access, json=payload, headers=signed()).status_code, 404)
+            self.repositories[self.first.project_id] = self.first.model_copy(update={"preview_builder_image_id": image})
+            self.client.post(f"{url}/preview/runs/{run_id}/stop", headers={"X-Office-Action": "preview-stop"})
+            self.assertEqual(self.client.post(access, json=payload, headers=signed()).status_code, 404)
 
 
 class CheckoutIsolationTests(TestCase):

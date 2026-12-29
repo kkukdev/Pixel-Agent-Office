@@ -7,9 +7,10 @@ from http.client import HTTPConnection, HTTPException
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from socket import socket
+from sys import stdout
 from time import sleep, time
 
-from build_static import prepared_build
+from build_static import OUTPUT_BYTES, prepared_build
 
 
 SCRATCH = Path("/scratch")
@@ -50,6 +51,33 @@ def probe() -> dict:
         return {"built": built, "healthy": client.getresponse().status == 200}
     except (OSError, HTTPException):
         return {"built": built, "healthy": False}
+    finally:
+        client.close()
+
+
+def relay_asset(method: str, path: str, task_id: str, snapshot: str, image: str, output: str) -> int:
+    """호스트가 승인한 산출물에서 GET·HEAD 응답만 고정 루프백으로 조회"""
+    built = json.loads(RESULT.read_text(encoding="utf-8"))
+    if (method not in ("GET", "HEAD") or
+        tuple(built[key] for key in ("task_id", "content_sha256", "builder_image_id", "output_sha256"))
+        != (task_id, snapshot, image, output)):
+        return 1
+    client = HTTPConnection("127.0.0.1", PORT, timeout=3)
+    try:
+        client.request(method, path)
+        response = client.getresponse()
+        if response.status != 200:
+            stdout.buffer.write(b"null\n")
+            return 0
+        length = int(response.getheader("Content-Length", "-1"))
+        if not 0 <= length <= OUTPUT_BYTES:
+            return 1
+        body = response.read(length + 1) if method == "GET" else b""
+        if method == "GET" and len(body) != length:
+            return 1
+        headers = {"length": length, "type": response.getheader("Content-Type", "application/octet-stream")}
+        stdout.buffer.write(json.dumps(headers).encode("ascii") + b"\n" + body)
+        return 0
     finally:
         client.close()
 

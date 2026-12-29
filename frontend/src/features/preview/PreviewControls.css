@@ -1,0 +1,14 @@
+.workspace-live-preview {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
+}
+
+/* 모바일 상세 패널에서 상태와 동작을 줄 단위로 배치 */
+.workspace-live-preview-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}

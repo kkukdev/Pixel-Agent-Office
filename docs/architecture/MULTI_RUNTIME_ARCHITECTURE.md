@@ -176,7 +176,9 @@ Preview profile: project_id, snapshot_sha, approved image/build recipe, build co
 
 P8-01은 관리자가 현재 봉인 작업의 SHA-256과 `vite-static-v1`을 제출하면 프로젝트에 명시한 로컬 빌더 이미지 ID와 5분 만료 시각을 담은 승인 자료를 발급한다. 운영자가 해당 파일을 호스트 런처에 직접 전달한다. 호스트는 승인된 이미지 ID를 고정하고 네트워크 없는 단건 빌더에 봉인 디렉터리와 승인 파일만 읽기 전용으로 연결한다. 빌더는 Linux cgroup v2와 마운트·권한·자원 제약을 검사한 뒤 이미지에 준비된 Vite를 고정 설정으로 실행한다. 표준 출력에는 결과 코드와 산출물 체크섬·개수·용량만 남는다. [격리 정적 Preview 빌드](../operations/DEPLOYMENT_GUIDE.md#격리-정적-preview-빌드)
 
-P8-02는 시작·중지·재빌드를 `preview_runs`에 기록한다. API는 컨트롤러에 전용 인증 채널로 작업을 반환하고, 컨트롤러는 재시작하면 동일 실행 ID의 컨테이너와 고정 이미지 ID를 대조한다. 빌드 체크섬과 내부 HTTP 응답을 분리해 기록한다. 활성 실행은 전역 한 개로 제한하며 중지·만료·실패 뒤 정리가 확인될 때까지 슬롯을 유지한다. 인증 진입은 P8-03에서 다룬다. [Preview 수명주기 운영](../operations/DEPLOYMENT_GUIDE.md#preview-수명주기-운영)
+P8-02는 시작·중지·재빌드를 `preview_runs`에 기록한다. API는 컨트롤러에 전용 인증 채널로 작업을 반환하고, 컨트롤러는 재시작하면 동일 실행 ID의 컨테이너와 고정 이미지 ID를 대조한다. 빌드 체크섬과 내부 HTTP 응답을 분리해 기록한다. 활성 실행은 전역 한 개로 제한하며 중지·만료·실패 뒤 정리가 확인될 때까지 슬롯을 유지한다. [Preview 수명주기 운영](../operations/DEPLOYMENT_GUIDE.md#preview-수명주기-운영)
+
+P8-03의 게이트웨이는 실행마다 HTTPS 호스트를 분리한다. API가 Preview 전용 Access JWT의 발급자·대상·관리자와 현재 프로젝트·스냅샷·이미지·실행 상태를 대조한다. 호스트가 고정 Docker 명령으로 컨테이너 내부 HTTP의 정적 응답만 중계한다. 오피스 쿠키와 Access 토큰은 컨테이너에 전달하지 않는다. [인증된 Preview 진입](../operations/DEPLOYMENT_GUIDE.md#인증된-preview-진입)
 
 Artifact: diff, build log, test report, static dist, zip 등의 메타데이터와 checksum, size, snapshot SHA, retention. 다운로드 권한 검증, 로그 redaction, 경로 탈출 차단. SSE로 빌드 상태/로그 chunk 전달; xterm.js는 초기 read-only, interactive shell 제외. TTL 및 동시 preview 1~2개 제안, 실제 미니 PC 자원 확인 후 조정.
 
@@ -277,14 +279,14 @@ P4-01 [리비전 `0023`](../../backend/migrations/versions/0023_create_pm_handof
 | --- | --- | --- |
 | [`backend/app/modules/runtimes/`](../../backend/app/modules/runtimes/contracts.py) | P2-01 실행 계약·저장소 구현 | 프로필 해석, 내부 시도·이벤트 재생, 고정 샘플 루프백 호출. 일반 작업의 dispatch와 readiness 연동은 후속 단계 |
 | `backend/app/modules/workspaces/` | P7-01 | 프로젝트 권한, 봉인 스냅샷 및 트리·텍스트·diff 조회 |
-| `backend/app/modules/previews/` | P8-01 · P8-02 | 현재 봉인본 빌드 승인, 실행 상태와 호스트 제어 API |
+| `backend/app/modules/previews/` | P8-01~03 | 현재 봉인본 빌드 승인, 실행 상태, 전용 Access 인가 |
 | `backend/app/modules/artifacts/` | 미구현 | 산출물 메타데이터 및 다운로드 |
 | [PM 오케스트레이션](../../backend/app/modules/orchestration/) | DAG 계획 저장·진행·집계 | handoff |
 | [공급자 설정](../../backend/app/modules/providers/) | API 모델 설정 | Runtime 프로필 참조 검토 |
 | [워커](../../backend/app/workers/) | 점유·임대·레인 분배 및 실행 위임 | Runtime 준비 상태와 실행 분배 연결 |
 | [LLM 인프라](../../backend/app/infrastructure/llm/) | API 어댑터 | 기존 API 실행 경로 재사용 |
 | [agent-server/](../../agent-server/README.md) | P1-01~P1-03 구현 | 독립 테스트 서비스, 내부 인증, 고정 샘플 읽기, Codex CLI 어댑터 및 샘플 워커 연결 |
-| `preview-manager/` | P8-01 · P8-02 | 호스트 런처·컨트롤러, Linux 격리 점검, 고정 Vite 빌드와 내부 HTTP 확인 |
+| `preview-manager/` | P8-01~03 | 호스트 런처·컨트롤러·게이트웨이, Linux 격리, 고정 Vite 빌드와 내부 HTTP 중계 |
 | `frontend/src/features/` 하위 `workspace/`, `preview/`, `console/`, `artifacts/` | 미구현 | 신규 화면 및 기능 |
 | `frontend/src/features/settings/runtime/` | 미구현 | Runtime 설정 화면 |
 

@@ -20,6 +20,14 @@ class ControllerError(RuntimeError):
     """호스트 연결 실패 또는 정규화된 컨테이너 관측 오류"""
 
 
+class ApiRejected(ControllerError):
+    """호스트 API의 거절 상태와 민감 원문을 분리"""
+
+    def __init__(self, status: int) -> None:
+        """게이트웨이에서 사용할 상태 코드 보관"""
+        self.status = status
+
+
 class ManagerApi:
     """호스트 전용 자격 증명으로 API의 고정 Preview 작업 채널 호출"""
 
@@ -33,18 +41,21 @@ class ManagerApi:
         self.host, self.port, self.token = url.hostname, url.port, token
         self.connection = HTTPSConnection if url.scheme == "https" else HTTPConnection
 
-    def post(self, action: str, payload: dict) -> dict | None:
+    def post(self, action: str, payload: dict, *, assertion: str | None = None) -> dict | None:
         """크기가 제한된 상태 응답만 읽고 호스트 자격 증명 원문 제외"""
         client = self.connection(self.host, self.port, timeout=5)
         try:
-            client.request("POST", f"/api/internal/preview/{action}", json.dumps(payload), {
+            headers = {
                 "Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
-            })
+            }
+            if assertion is not None:
+                headers["Cf-Access-Jwt-Assertion"] = assertion
+            client.request("POST", f"/api/internal/preview/{action}", json.dumps(payload), headers)
             response = client.getresponse()
             if response.status == 409:  # 중지·TTL이 호스트 상태 확인보다 먼저 확정된 경우 다음 폴에서 재조정
                 return None
             if response.status != 200:
-                raise ControllerError
+                raise ApiRejected(response.status)
             raw = response.read(16385)
             if len(raw) > 16384:
                 raise ControllerError

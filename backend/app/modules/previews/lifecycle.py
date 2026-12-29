@@ -78,6 +78,14 @@ def _get(connection: Connection, run_id: str) -> RowMapping:
     return row
 
 
+def read_ready_job(connection: Connection, run_id: str) -> PreviewJob:
+    """정지 요청·만료·오류 상태에 대한 산출물 접근 거절"""
+    job = _job(_get(connection, run_id))
+    if job.run.status != "ready" or job.run.expires_at <= time() or job.run.output_sha256 is None:
+        raise LookupError
+    return job
+
+
 def _job(row: RowMapping) -> PreviewJob:
     """승인 정보에서 동일 스냅샷과 이미지 참조를 공개 상태에 연결"""
     approval = PreviewBuildApproval.model_validate_json(row.approval_json)
