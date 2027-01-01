@@ -1,4 +1,4 @@
-"""인증된 실행기 등록·공급자 식별·기존 모델 설정의 루프백 통합 검증"""
+"""임시 DB와 루프백을 사용하는 실행기 등록·공급자 식별·모델 설정 통합 검증"""
 
 import json
 import os
@@ -10,10 +10,14 @@ from threading import Thread
 from unittest.mock import patch
 from uuid import uuid4
 
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
+from sqlalchemy import create_engine, event
 
+from app.core import database
 from app.modules.auth.github_auth import require_github_session
 from app.modules.runtimes import runtime_profiles, runtime_router as runtime_routes
 from app.modules.runtimes.contracts import AntigravityModelCatalog, CodexModelCatalog
@@ -31,11 +35,20 @@ CODEX_TOKEN = "b" * 32
 
 
 class RunnerRegistrationTests(unittest.TestCase):
-    """임시 YAML과 독립 HTTP 실행기로 관리 API와 라우팅 경계 검증"""
+    """임시 DB·YAML과 독립 HTTP 실행기로 관리 API와 라우팅 경계 검증"""
 
     def setUp(self) -> None:
-        """운영자 허용 목록, 관리 세션과 공급자별 모의 실행기 준비"""
+        """사용량 이력용 임시 DB와 공급자별 모의 실행기 준비"""
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        url = f"sqlite:///{(root / 'runtime.sqlite3').as_posix()}"
+        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        config.set_main_option("sqlalchemy.url", url)
+        command.upgrade(config, "head")
+        engine = create_engine(url, connect_args={"autocommit": False})
+        event.listen(engine, "connect", database.enable_foreign_keys)
+        self.addCleanup(engine.dispose)
+        # 프로필 저장 응답의 준비 상태 조회도 테스트 DB에서 사용량 이력을 확인
+        self.enterContext(patch.object(database, "engine", engine))
         self.path = root / "runtime-profiles.yaml"
         self.enterContext(patch.object(runtime_profiles, "RUNTIME_PROFILES_PATH", self.path))
         self.requests: list[tuple[str, str, str | None, dict]] = []
