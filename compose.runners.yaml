@@ -1,0 +1,112 @@
+# 운영 Compose에 공식 로그인 실행기를 연결하는 선택 구성
+services:
+  api:
+    environment: &runner-tokens
+      AGENT_SERVER_RUNNER_CODEX_COMPOSE_TOKEN: ${AGENT_SERVER_RUNNER_CODEX_COMPOSE_TOKEN:?Codex 내부 토큰 필요}
+      AGENT_SERVER_RUNNER_ANTIGRAVITY_COMPOSE_TOKEN: ${AGENT_SERVER_RUNNER_ANTIGRAVITY_COMPOSE_TOKEN:?Antigravity 내부 토큰 필요}
+    networks:
+      runners: {}
+  worker:
+    environment: *runner-tokens
+    networks: [default, runners]
+
+  codex-account:
+    image: pixel-agent-office-agent-server-poc:local
+    build: ./agent-server
+    pull_policy: never
+    platform: linux/amd64
+    entrypoint: ["python", "codex_server.py"]
+    command: ["--compose-network"]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    tmpfs: ["/tmp:size=32m,mode=1777,nosuid,nodev"]
+    # App Server의 컨테이너 루프백 콜백을 서버의 루프백에만 게시
+    ports: ["127.0.0.1:1455:2455", "127.0.0.1:1457:2457"]
+    volumes:
+      - type: bind
+        source: ${AGENT_SERVER_CODEX_PACKAGE:?공식 Codex 패키지 디렉터리 필요}
+        target: /opt/codex
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${AGENT_SERVER_CODEX_HOME:?전용 Codex 인증 디렉터리 필요}
+        target: /codex-home
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./agent-server/fixtures
+        target: /workspace
+        read_only: true
+        bind: {create_host_path: false}
+    secrets:
+      - source: codex_runner_token
+        target: agent_server_runtime_token
+    networks:
+      runners:
+        aliases: [pao-codex-internal]
+      codex-egress: {}
+
+  antigravity-read:
+    image: pixel-agent-office-agent-server-poc:local
+    pull_policy: never
+    platform: linux/amd64
+    entrypoint: ["python", "antigravity_server.py"]
+    command: ["--compose-network"]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 1g
+    cpus: 1.0
+    stop_grace_period: 20s
+    tmpfs: ["/tmp:size=64m,mode=1777,nosuid,nodev"]
+    environment:
+      HOME: /agy-home
+    volumes:
+      - type: bind
+        source: ${AGENT_SERVER_AGY_PACKAGE:?공식 Antigravity 패키지 디렉터리 필요}
+        target: /opt/agy
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${AGENT_SERVER_AGY_HOME:?전용 Antigravity 인증 홈 필요}
+        target: /agy-home
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./agent-server/fixtures/workspace.txt
+        target: /workspace/workspace.txt
+        read_only: true
+        bind: {create_host_path: false}
+    secrets:
+      - source: antigravity_runner_token
+        target: agent_server_runtime_token
+    networks:
+      runners:
+        aliases: [pao-antigravity-internal]
+      antigravity-egress: {}
+
+secrets:
+  codex_runner_token:
+    file: ${AGENT_SERVER_CODEX_TOKEN_FILE:?Codex 내부 토큰 파일 필요}
+  antigravity_runner_token:
+    file: ${AGENT_SERVER_AGY_TOKEN_FILE:?Antigravity 내부 토큰 파일 필요}
+
+networks:
+  runners:
+    internal: true
+  # 운영자가 공급자 통신 범위를 관리하는 전용 송신 네트워크
+  codex-egress:
+    external: true
+    name: ${AGENT_SERVER_CODEX_NETWORK:?Codex 송신 네트워크 필요}
+  antigravity-egress:
+    external: true
+    name: ${AGENT_SERVER_AGY_NETWORK:?Antigravity 송신 네트워크 필요}

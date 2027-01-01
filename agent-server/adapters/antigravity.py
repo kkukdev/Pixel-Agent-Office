@@ -125,7 +125,7 @@ def _check_local_settings() -> None:
                 raise AgyError("configuration")
 
 
-def _stop(process: subprocess.Popen[bytes]) -> None:
+def stop_process(process: subprocess.Popen[bytes]) -> None:
     """같은 Linux 프로세스 그룹을 종료하고 부모 프로세스 회수"""
     try:
         with suppress(ProcessLookupError):
@@ -139,17 +139,20 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
         raise AgyError("cleanup_failed") from None
 
 
+def cli_environment() -> dict[str, str]:
+    """전용 인증 홈만 설정하고 API 키와 Office 내부 토큰 상속 차단"""
+    return {"HOME": str(AGY_HOME), "TMPDIR": "/tmp", "PATH": os.defpath, "LANG": "C.UTF-8"}
+
+
 def invoke(arguments: tuple[str, ...], deadline: float, cancelled: Event) -> tuple[int, bytes, bytes]:
     """고정 바이너리의 stdout과 stderr를 제한하며 종료 뒤 자식 그룹 정리"""
     if cancelled.is_set():
         raise AgyError("cancelled")
     if deadline <= monotonic():
         raise AgyError("timeout")
-    # API 키, ADC와 백엔드 토큰이 자식 환경에 상속되지 않도록 필수 변수만 구성
-    env = {"HOME": str(AGY_HOME), "TMPDIR": "/tmp", "PATH": os.defpath, "LANG": "C.UTF-8"}
     with TemporaryFile(dir="/tmp") as output, TemporaryFile(dir="/tmp") as errors:
         process = subprocess.Popen(
-            (str(AGY_BINARY), *arguments), cwd=FIXTURE_FILE.parent, env=env,
+            (str(AGY_BINARY), *arguments), cwd=FIXTURE_FILE.parent, env=cli_environment(),
             stdin=subprocess.DEVNULL, stdout=output, stderr=errors, start_new_session=True,
         )
         try:
@@ -163,7 +166,7 @@ def invoke(arguments: tuple[str, ...], deadline: float, cancelled: Event) -> tup
                     raise AgyError("invalid_response")
                 cancelled.wait(min(remaining, 0.05))
         finally:
-            _stop(process)
+            stop_process(process)
         if cancelled.is_set():
             raise AgyError("cancelled")
         if monotonic() >= deadline:
@@ -220,11 +223,16 @@ def _future_reset(bucket: dict, now: float) -> int | None:
     return None
 
 
-def login_status(deadline: float, cancelled: Event) -> int:
-    """고정 CLI 버전을 확인하고 공식 로그인 상태 명령의 종료 코드 반환"""
+def require_version(deadline: float, cancelled: Event) -> None:
+    """허용된 고정 버전의 공식 CLI인지 확인"""
     code, version, _ = invoke(("--version",), deadline, cancelled)
     if code or re.fullmatch(rb"(?:(?:agy(?: version)?|Antigravity CLI)[ \t]+)?v?" + re.escape(AGY_VERSION.encode()), version.strip()) is None:
         raise AgyError("configuration")
+
+
+def login_status(deadline: float, cancelled: Event) -> int:
+    """고정 CLI 버전을 확인하고 공식 로그인 상태 명령의 종료 코드 반환"""
+    require_version(deadline, cancelled)
     code, _, _ = invoke((*SESSION_FLAGS, "login", "--status"), deadline, cancelled)
     return code
 

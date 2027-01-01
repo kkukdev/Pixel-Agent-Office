@@ -23,7 +23,7 @@ from app.modules.runtimes import runtime_profiles, runtime_router as runtime_rou
 from app.modules.runtimes.contracts import AntigravityModelCatalog, CodexModelCatalog
 from app.modules.runtimes.runner_transport import RunnerRequestError
 from app.modules.runtimes.runtime_router import runtime_router
-from app.modules.runtimes.subscription_client import configured_subscription_runner
+from app.modules.runtimes.subscription_client import configured_subscription_runner, runner_link
 
 
 ACTION = {"X-Office-Action": "runtime-runner-update"}
@@ -54,6 +54,7 @@ class RunnerRegistrationTests(unittest.TestCase):
         self.requests: list[tuple[str, str, str | None, dict]] = []
         self.sessions = {AGY: "login_required", CODEX: "authenticated"}
         self.codex_account: dict = {"state": "login_required"}
+        self.agy_account: dict = {"state": "failed"}
         self.codex_models: dict = {"models": [{"model_id": "codex-test", "efforts": ["minimal", "high"]}]}
         agy_port = self._listen(AGY, AGY_TOKEN)
         codex_port = self._listen(CODEX, CODEX_TOKEN)
@@ -106,6 +107,8 @@ runners:
                     result = fixture.codex_models
                 elif self.path.endswith("/codex/account") and runtime == CODEX:
                     result = fixture.codex_account
+                elif self.path.endswith("/antigravity/account") and runtime == AGY:
+                    result = fixture.agy_account
                 elif self.path.endswith("/readiness") and runtime == CODEX:
                     result = {"ready": False, "error_code": "credits_not_blocked"}
                 else:
@@ -210,6 +213,58 @@ runners:
         self.assertEqual(self.client.get(path, params=params).status_code, 409)
         self.assertEqual(self.client.get(path, params={"runner_id": "agy-wrong"}).json(), {"status": "connection_error"})
         self.assertEqual(self.requests[-1], (CODEX, "/internal/runtime/status", f"Bearer {CODEX_TOKEN}", {}))
+
+    def test_antigravity_login_validates_session_target_and_google_url(self) -> None:
+        """공식 Google 동의·승인 코드를 현재 공급자와 로그인 ID에만 전달"""
+        path = f"{BASE_URL}/antigravity/account"
+        header = {"X-Office-Action": "runtime-antigravity-account"}
+        start = {"runner_id": "agy-local", "action": "start"}
+        self.assertEqual(self._make_client(authorized=False).post(path, headers=header, json=start).status_code, 401)
+        self.assertEqual(self.client.post(path, json=start).status_code, 403)
+        self.assertEqual(self.client.post(path, headers=header, json=start).status_code, 409)
+        self.assertEqual(self._put(AGY, "agy-local", None).status_code, 204)
+        login_id = str(uuid4())
+        url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture"
+        self.agy_account = {"state": "pending", "login_id": login_id, "auth_url": url}
+        response = self.client.post(path, headers=header, json=start)
+        self.assertEqual(response.json(), self.agy_account)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.requests[-2:], [
+            (AGY, "/internal/runtime/status", f"Bearer {AGY_TOKEN}", {"check_account": False}),
+            (AGY, "/internal/runtime/antigravity/account", f"Bearer {AGY_TOKEN}", {"action": "start"}),
+        ])
+        status = {**start, "action": "status", "login_id": login_id}
+        self.assertEqual(self.client.post(path, headers=header, json=status).json(), self.agy_account)
+        self.assertEqual(self.client.post(path, headers=header, json={**status, "login_id": str(uuid4())}).status_code, 503)
+        submit = {**status, "action": "submit", "code": "fixture/one-time+code"}
+        self.agy_account = {"state": "authenticated"}
+        response = self.client.post(path, headers=header, json=submit)
+        self.assertEqual(response.json(), {"state": "authenticated"})
+        self.assertEqual(self.requests[-1][3], {key: submit[key] for key in ("action", "login_id", "code")})
+        response = self.client.post(path, headers=header, json={**submit, "code": "secret\nfixture"})
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn("secret", response.text)
+        self.agy_account = {"state": "pending", "login_id": login_id, "auth_url": url.replace("accounts.google.com", "example.test")}
+        self.assertEqual(self.client.post(path, headers=header, json=start).status_code, 503)
+
+    def test_compose_endpoints_are_paired_with_provider_and_fixed_port(self) -> None:
+        """운영 설정의 고정 내부 주소와 토큰을 사용하고 임의 호스트 차단"""
+        settings = runtime_profiles.RuntimeProfileSettings.model_validate({
+            "runners": {
+                "codex-compose": {"runtime": CODEX, "host": "pao-codex-internal", "port": 8081},
+                "antigravity-compose": {"runtime": AGY, "host": "pao-antigravity-internal", "port": 8080},
+            },
+        })
+        with patch.dict(os.environ, {"AGENT_SERVER_RUNNER_CODEX_COMPOSE_TOKEN": CODEX_TOKEN}):
+            runner = runner_link(settings, CODEX, "codex-compose")
+            with patch("app.modules.runtimes.runner_transport.HTTPConnection") as connection:
+                connection.return_value.getresponse.return_value.status = 503
+                with self.assertRaises(RunnerRequestError):
+                    runner.account_status(CODEX)
+                connection.assert_called_once_with("pao-codex-internal", 8081, timeout=5)
+        for host, port in (("https://example.test", 8081), ("pao-codex-internal", 8080), ("pao-antigravity-internal", 8081)):
+            with self.assertRaises(ValueError):
+                runtime_profiles.RuntimeRunnerDefinition(runtime=CODEX, host=host, port=port)
 
     def test_codex_account_actions_require_session_header_and_current_binding(self) -> None:
         """관리 세션, 변경 헤더, 요청 형식과 등록된 실행기 일치 검증"""

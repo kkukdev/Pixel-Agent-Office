@@ -161,7 +161,7 @@ uv run --no-sync python -B -m app.tasks.unified_worker --runtime-task-id "$CLI_T
 
 ### 공급자별 실행기 등록
 
-운영자는 [프로필 예제](../config/runtime-profiles.example.yaml)를 참고해 로컬 `config/runtime-profiles.yaml`의 `runners` 아래에 실행기 ID, 공급자(`codex_cli` 또는 `antigravity_cli`), 루프백 포트를 선언합니다. 예를 들어 `antigravity-local`의 내부 토큰은 API·워커 프로세스의 `AGENT_SERVER_RUNNER_ANTIGRAVITY_LOCAL_TOKEN`에 같은 값으로 설정합니다. 토큰 이름은 실행기 ID의 영문을 대문자로 바꾸고 하이픈을 밑줄로 바꿔 구성합니다. 실행기는 API·워커가 각자 접근할 수 있는 같은 루프백에 있어야 합니다.
+운영자는 [프로필 예제](../config/runtime-profiles.example.yaml)를 참고해 로컬 `config/runtime-profiles.yaml`의 `runners` 아래에 실행기 ID, 공급자(`codex_cli` 또는 `antigravity_cli`), 포트를 선언합니다. 예를 들어 `antigravity-local`의 내부 토큰은 API·워커 프로세스의 `AGENT_SERVER_RUNNER_ANTIGRAVITY_LOCAL_TOKEN`에 같은 값으로 설정합니다. 토큰 이름은 실행기 ID의 영문을 대문자로 바꾸고 하이픈을 밑줄로 바꿔 구성합니다. 독립 실행기는 API·워커와 루프백을 공유합니다. 운영 Compose에서는 공급자별 내부 DNS로 연결합니다. [운영 실행기 구성](../docs/operations/DEPLOYMENT_GUIDE.md#구독-실행기와-오피스-로그인)
 
 `모델 설정 → 런타임 → 구독 실행기`에서 허용 실행기를 등록하거나 변경·해제합니다. 선택은 같은 설정 파일의 `runner_bindings`에 저장됩니다. 공급자의 선택 항목이 생기기 전에는 기존 `AGENT_SERVER_RUNTIME_PORT`·`AGENT_SERVER_RUNTIME_TOKEN` 단일 연결을 계속 사용할 수 있습니다. 등록 해제는 `null`로 저장되어 기존 단일 연결로 자동 복귀하지 않습니다. 기존 단일 연결을 다시 사용하려면 해당 공급자의 `runner_bindings` 항목을 운영자가 제거합니다.
 
@@ -234,7 +234,7 @@ docker compose -f compose.antigravity.yaml run --rm --entrypoint /opt/agy/agy an
 
 ### 오피스의 Google 로그인 확인과 계정 변경
 
-`모델 설정 → 런타임 → 구독 실행기`에서 Antigravity 실행기를 등록하고 **Google 로그인 안내**를 엽니다. 위와 같은 전용 홈을 사용합니다. 브라우저를 직접 열 수 있는 환경에서는 공식 CLI의 `agy login`을 사용합니다. SSH나 위 Compose의 터미널에서는 `login --no-browser`로 출력된 공식 링크를 열고 승인 코드를 같은 CLI 프롬프트에 직접 입력합니다. 고정 버전 `1.6.4`에서는 P4-05의 터미널 경로를 사용합니다. [공식 CLI 명령](https://antigravity.google/docs/cli/reference/) · [공식 ACP 안내](https://antigravity.google/docs/ide/extensions/acp/)
+`모델 설정 → 런타임 → 구독 실행기`에서 Antigravity 실행기를 등록한 뒤 **Google로 로그인**을 누르면 전용 홈에서 공식 `agy login --no-browser` 세션이 시작됩니다. 화면에서 공식 동의 페이지를 열고 Google이 제공하는 일회용 승인 코드를 입력합니다. 실행기는 같은 CLI 세션에 코드를 전달하고 `agy login --status`로 결과를 확인합니다. [운영 Compose 로그인 절차](../docs/operations/DEPLOYMENT_GUIDE.md#구독-실행기와-오피스-로그인) · [공식 CLI 명령](https://antigravity.google/docs/cli/reference/)
 
 계정을 바꾸거나 로그아웃하려면 실행 중인 Antigravity 서버를 먼저 중지합니다. 위 준비 환경의 `agent-server/` 터미널에서 아래 명령으로 **같은 전용 홈**의 공식 CLI를 로그아웃합니다. 계정을 바꿀 때는 이어서 위의 로그인 명령을 다시 실행합니다.
 
@@ -242,7 +242,7 @@ docker compose -f compose.antigravity.yaml run --rm --entrypoint /opt/agy/agy an
 docker compose -f compose.antigravity.yaml run --rm --entrypoint /opt/agy/agy antigravity-read logout
 ```
 
-같은 루프백의 오피스에서 상태만 확인하려면 아래와 같이 플랜 확인 플래그 없이 실행기를 시작한 뒤 **로그인 결과 확인**을 누릅니다. 서버는 `agy login --status`의 종료 코드만 로그인 여부로 정규화합니다. **안내 취소**는 오피스의 안내를 닫고, 터미널의 CLI는 사용자 본인이 종료합니다.
+같은 루프백의 오피스에서 터미널 로그아웃 결과를 확인하려면 아래와 같이 플랜 확인 플래그 없이 실행기를 시작한 뒤 **Google 연결 확인**을 누릅니다. 서버는 `agy login --status`의 종료 코드를 로그인 여부로 정규화합니다.
 
 ```bash
 docker compose -f compose.antigravity.yaml run --rm --name pixel-office-antigravity-account antigravity-read

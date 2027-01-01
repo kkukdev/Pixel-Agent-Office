@@ -136,13 +136,13 @@ class SubscriptionRunnerClient(LoopbackRunner):
 
 
 def runner_link(settings: RuntimeProfileSettings, runtime: SubscriptionKind, runner_id: str) -> SubscriptionRunnerClient:
-    """운영자 포트와 프로세스 환경의 토큰으로 루프백 연결 구성"""
+    """운영자가 허용한 주소와 프로세스 환경의 토큰으로 내부 연결 구성"""
     if runner_id != LEGACY_RUNNER_ID:
         definition = settings.runners.get(runner_id)
         if definition is None or definition.runtime != runtime:
             raise RunnerRequestError("configuration")
         token = getenv(f"AGENT_SERVER_RUNNER_{runner_id.upper().replace('-', '_')}_TOKEN")
-        return SubscriptionRunnerClient(port=definition.port, token=token or "")
+        return SubscriptionRunnerClient(port=definition.port, token=token or "", host=definition.host)
 
     port = getenv("AGENT_SERVER_RUNTIME_PORT")
     token = getenv("AGENT_SERVER_RUNTIME_TOKEN")

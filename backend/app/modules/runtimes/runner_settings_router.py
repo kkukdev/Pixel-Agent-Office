@@ -3,10 +3,11 @@
 from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Response
 from pydantic import Field, model_validator
 
 from app.modules.auth.github_auth import require_github_session
+from app.modules.runtimes.antigravity_account import AntigravityLoginRequest, AntigravityLoginResponse
 from app.modules.runtimes.contracts import ExecutionId, ProfileId, RuntimeContract, SubscriptionKind
 from app.modules.runtimes.runner_transport import RunnerRequestError
 from app.modules.runtimes.runtime_profiles import (
@@ -142,6 +143,39 @@ def read_antigravity_account(
 
     response.headers["Cache-Control"] = "no-store"
     return AntigravityAccountStatus(status=_connected_account_status(settings, runtime, runner_id))
+
+
+@runner_settings_router.post("/antigravity/account", response_model_exclude_none=True, summary="등록된 Antigravity의 공식 Google 로그인")
+def manage_antigravity_account(
+    payload: Annotated[object, Body()], response: Response,
+    action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
+) -> AntigravityLoginResponse:
+    """관리 세션과 현재 실행기를 확인한 뒤 같은 공식 CLI 세션에만 요청 전달"""
+    if action != "runtime-antigravity-account":
+        raise HTTPException(status_code=403, detail="Antigravity 계정 조작 요청을 확인할 수 없습니다.")
+    try:
+        request = AntigravityLoginRequest.model_validate(payload)
+    except ValueError:
+        # 검증 응답에 승인 코드나 잘못 보낸 다른 인증 정보가 포함되지 않도록 정규화
+        raise HTTPException(status_code=422, detail="Antigravity 로그인 요청을 확인해 주세요.") from None
+    try:
+        settings = load_runtime_profiles()
+        runtime = "antigravity_cli"
+        current = active_runner_id(settings, runtime)
+        if current in (None, LEGACY_RUNNER_ID) or current != request.runner_id:
+            raise HTTPException(status_code=409, detail="현재 등록된 Antigravity 실행기를 다시 확인해 주세요.")
+        runner = runner_link(settings, runtime, request.runner_id)
+        runner.account_status(runtime, check_account=False)
+        data = request.model_dump(exclude={"runner_id"}, exclude_none=True)
+        result = AntigravityLoginResponse.model_validate(runner.post("/internal/runtime/antigravity/account", data, timeout=5))
+        if (request.login_id and result.login_id and request.login_id != result.login_id) or (
+            result.auth_url is not None and request.action not in ("start", "status")
+        ):
+            raise ValueError
+    except (ValueError, RunnerRequestError, RuntimeProfileError):
+        raise HTTPException(status_code=503, detail="등록된 Antigravity 실행기의 공식 로그인을 확인할 수 없습니다.") from None
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @runner_settings_router.post("/codex/account", response_model_exclude_none=True, summary="등록된 Codex의 공식 계정 연결 관리")

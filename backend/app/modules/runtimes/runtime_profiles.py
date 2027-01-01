@@ -81,6 +81,15 @@ class RuntimeRunnerDefinition(RuntimeContract):
 
     runtime: SubscriptionKind
     port: Annotated[int, Field(ge=1, le=65535)]
+    host: Literal["127.0.0.1", "pao-codex-internal", "pao-antigravity-internal"] = "127.0.0.1"
+
+    @model_validator(mode="after")
+    def check_compose_endpoint(self) -> "RuntimeRunnerDefinition":
+        """운영 Compose에서는 공급자별 내부 DNS와 고정 포트만 선택 허용"""
+        endpoints = {"codex_cli": ("pao-codex-internal", 8081), "antigravity_cli": ("pao-antigravity-internal", 8080)}
+        if self.host != "127.0.0.1" and (self.host, self.port) != endpoints[self.runtime]:
+            raise ValueError("공급자에 지정된 내부 실행기 주소를 확인해 주세요.")
+        return self
 
 
 class RuntimeProfileSettings(RuntimeContract):

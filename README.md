@@ -212,6 +212,8 @@ Pixel-Agent-Office/
 
 Linux `linux/amd64` 서버에서 Docker Compose의 **4개 서비스(`migrate` 일회성, `api`, `worker`, `web`)**와 Cloudflare Tunnel·Access로 운영합니다. 최초 기동, 업데이트 순서, 롤백은 [서버 배포 가이드](docs/operations/DEPLOYMENT_GUIDE.md)를 따릅니다. 업데이트 전 백업과 시험 복원은 [백업 및 복구 가이드](docs/operations/BACKUP_AND_RECOVERY.md)에서 확인할 수 있습니다.
 
+오피스 화면에서 Codex·Antigravity 공식 로그인을 시작하려면 운영 실행기 구성을 추가합니다. [구독 실행기와 오피스 로그인](docs/operations/DEPLOYMENT_GUIDE.md#구독-실행기와-오피스-로그인)
+
 ## 문서
 
 [문서 색인](docs/README.md)에서 운영 가이드, 개발 규칙, UI 설계·검증 자료와 후속 확장 계획을 찾아볼 수 있습니다.

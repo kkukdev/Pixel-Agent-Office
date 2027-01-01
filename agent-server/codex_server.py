@@ -17,6 +17,7 @@ from uuid import UUID
 
 from adapters.codex import CODEX_HOME
 from adapters.codex_app_server import AppServerError, CodexAccount
+from compose_connection import codex_callback_relays, runner_host
 from server import ActiveAttempt, FIXTURE_FILE, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler, attempt_status, parse_attempt, read_fixture_bytes
 
 
@@ -43,9 +44,10 @@ class CodexRunner(ThreadingHTTPServer):
 
     def __init__(
         self, address: tuple[str, int], token: str, account: CodexAccount, fixture: Path, *, fixture_only: bool = False,
+        compose_network: bool = False,
     ) -> None:
         """운영자가 마운트한 고정 샘플의 초기 해시와 내부 인증 구성"""
-        if address[0] != "127.0.0.1" or re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) is None:
+        if (not compose_network and address[0] != "127.0.0.1") or re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) is None:
             raise ValueError
         self.authorization = f"Bearer {token}"
         self.account = account
@@ -214,6 +216,7 @@ def main() -> None:
     """비루트 읽기 전용 환경과 전용 홈을 확인한 뒤 서버 시작"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-only", action="store_true")
+    parser.add_argument("--compose-network", action="store_true")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="codex-runner-", dir="/tmp") as scratch:
         try:
@@ -227,12 +230,14 @@ def main() -> None:
                 raise ValueError
             token = TOKEN_FILE.read_text(encoding="ascii").strip()
             account = CodexAccount(Path(scratch))
-            server = CodexRunner(("127.0.0.1", 8081), token, account, FIXTURE_FILE, fixture_only=args.fixture_only)
+            host = runner_host("pao-codex-internal", compose_network=args.compose_network)
+            server = CodexRunner((host, 8081), token, account, FIXTURE_FILE, fixture_only=args.fixture_only,
+                                 compose_network=args.compose_network)
         except (OSError, ValueError):
             raise SystemExit("Codex 실행기의 Linux 격리, 전용 홈 및 내부 토큰 설정을 확인해 주세요.") from None
         for stop_signal in (signal.SIGINT, signal.SIGTERM):
             signal.signal(stop_signal, lambda *_: server.stopping.set())
-        with server:
+        with server, codex_callback_relays(enabled=args.compose_network):
             while not server.stopping.is_set():
                 server.handle_request()
                 if server.account_lock.acquire(blocking=False):
