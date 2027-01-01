@@ -1,0 +1,78 @@
+.runtime-profile-list {
+    display: grid;
+    gap: var(--space-3);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.runtime-profile-list li {
+    min-width: 0;
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    overflow-wrap: anywhere;
+}
+
+.runtime-profile-form {
+    display: grid;
+    gap: var(--space-3);
+    padding-block-start: var(--space-2);
+}
+
+.runtime-profile-fields {
+    display: grid;
+    gap: var(--space-2);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+
+.runtime-profile-fields select {
+    min-width: 0;
+    width: 100%;
+}
+
+.runtime-subscription-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    margin: var(--space-1) 0;
+}
+
+.runtime-subscription-checks div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+}
+
+.runtime-subscription-checks dd {
+    margin: 0;
+    font-weight: 600;
+}
+
+.runtime-profile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+.runtime-runner-settings .ui-panel-body {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.runtime-profile-actions.runtime-runner-actions {
+    align-items: flex-end;
+}
+
+.runtime-runner-field {
+    flex: 1 1 12rem;
+    min-width: 0;
+    max-width: 24rem;
+}
+
+.runtime-runner-field select {
+    min-width: 0;
+    max-width: 100%;
+}

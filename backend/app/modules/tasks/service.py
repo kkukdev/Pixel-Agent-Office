@@ -5,7 +5,12 @@ from uuid import UUID
 
 from app.core.operational_log import log_event
 from app.modules.agents.agent_settings import load_agent_settings
+from app.modules.orchestration.handoff_repository import PlanSnapshot
+from app.modules.orchestration.snapshot_qa_repository import SnapshotQaStatus
 from app.modules.projects.repository_settings import AllowedRepository
+from app.modules.runtimes.contracts import RuntimeCommandChoice, RuntimeSelection
+from app.modules.runtimes.runtime_profiles import load_runtime_profiles, pin_runtime_choice, require_project_snapshot
+from app.modules.tasks.command_repository import FIXTURE_COMMAND_INSTRUCTION
 from app.modules.tasks.task_query_repository import get_task, list_tasks
 from app.modules.tasks.task_repository import create_command_task, update_queued_task_priority
 from app.modules.tasks.task_schemas import (
@@ -15,6 +20,7 @@ from app.modules.tasks.task_schemas import (
     ReviewPublication,
     TaskCommand,
     TaskDetail,
+    TaskRuntimeDetail,
     TaskSummary,
     _extract_task_summary_fields,
     _task_summary_from_row,
@@ -55,7 +61,27 @@ def get_task_detail(task_id: str) -> TaskDetail:
         raise TaskNotFoundError("작업을 찾을 수 없습니다.")
 
     detail = TaskDetail.model_validate({**task, **_extract_task_summary_fields(task)})
+    if task["snapshot_qa_json"] is not None:
+        detail.snapshot_qa = SnapshotQaStatus.model_validate_json(task["snapshot_qa_json"])
     detail.search_trace = parse_task_search_trace(task["search_trace_json"])
+    choice = RuntimeCommandChoice.model_validate_json(task["runtime_choice"]) if task["runtime_choice"] is not None else None
+    # Explorer로 연결할 프로젝트만 제공하고 파일 조회 권한은 Workspace API에서 재확인
+    if task["plan_workspace_project_id"] is not None:
+        if len(task["plan_workspace_sha"]) == 40:
+            detail.workspace_project_id = task["plan_workspace_project_id"]
+    elif choice is not None and choice.workspace is not None and len(choice.workspace.snapshot_sha) == 40:
+        detail.workspace_project_id = choice.project_id
+    if task["runtime_status"] is not None:
+        detail.runtime = TaskRuntimeDetail(
+            mode=task["runtime_mode"], profile_id=task["runtime_profile_id"], runtime=task["runtime_kind"],
+            status=task["runtime_status"], error_code=task["runtime_error_code"],
+            quota_reset_at=task["runtime_quota_reset_at"],
+        )
+    elif choice is not None:
+        detail.runtime = TaskRuntimeDetail(
+            mode=choice.selection.mode, profile_id=choice.profile.profile_id,
+            runtime=choice.profile.runtime, status="queued",
+        )
     if task["review_publish_mode"] is not None:
         detail.review_publication = ReviewPublication(
             mode=task["review_publish_mode"],
@@ -147,6 +173,17 @@ def enqueue_command(
 
     if all(role.role_id != role_id for role in agents.roles):
         raise InvalidCommandError("오피스에 설정된 에이전트 역할을 지정해 주세요.")
+    automatic_plan = routing_mode == "orchestrated" and request.runtime is not None
+    if request.snapshot_qa and not automatic_plan:
+        raise InvalidCommandError("스냅샷 QA는 자동 런타임을 지정한 PM 계획에서 사용할 수 있습니다.")
+    if automatic_plan and (
+        request.runtime.mode != "automatic" or request.runtime.capability != "text" or request.project_id is None
+    ):
+        raise InvalidCommandError("PM 자동 런타임 계획에는 프로젝트와 자동 텍스트 모드를 지정해 주세요.")
+    if request.runtime is not None and not automatic_plan and (
+        role_id == "pm" or instruction == FIXTURE_COMMAND_INSTRUCTION
+    ):
+        raise InvalidCommandError("이 명령에는 런타임 선택을 적용할 수 없습니다.")
 
     target_repo_id = None
     # 명령·역할 검증을 마친 프로젝트 지정 요청에만 저장소 접근 범위 조회
@@ -156,6 +193,21 @@ def enqueue_command(
             raise CommandProjectNotFoundError("접근 가능한 프로젝트를 찾을 수 없습니다.")
         target_repo_id = repository.repo_id
 
+    runtime_choice = None
+    plan_snapshot = None
+    if request.runtime is not None:
+        try:
+            if automatic_plan and request.project_id is not None:
+                workspace = require_project_snapshot(load_runtime_profiles(), request.project_id)
+                plan_snapshot = PlanSnapshot(project_id=request.project_id, **workspace.model_dump())
+            else:
+                runtime_choice = pin_runtime_choice(
+                    role_id, project_id=request.project_id, capability=request.runtime.capability,
+                    selection=RuntimeSelection(mode=request.runtime.mode, profile_id=request.runtime.profile_id),
+                )
+        except (OSError, ValueError):
+            raise InvalidCommandError("선택한 런타임과 프로젝트 설정을 확인해 주세요.") from None
+
     task_id = create_command_task(
         role_id=role_id,
         routing_mode=routing_mode,
@@ -163,6 +215,9 @@ def enqueue_command(
         target_repo_id=target_repo_id,
         permission_mode=request.permission_mode,
         web_search_mode=request.web_search_mode,
+        runtime_choice=runtime_choice,
+        plan_snapshot=plan_snapshot,
+        snapshot_qa=request.snapshot_qa,
     )
     log_event(
         "command_task_created",

@@ -1,0 +1,30 @@
+.preview-console {
+    min-width: 0;
+    padding: var(--space-2);
+    border: var(--border-width) solid var(--border-subtle);
+}
+
+.preview-console > summary {
+    cursor: pointer;
+    min-height: 2rem;
+}
+
+.preview-console dl {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2);
+}
+
+.preview-console dd {
+    margin-inline: 0;
+}
+
+.preview-console-log {
+    max-height: 14rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding-inline-start: var(--space-5);
+    font: var(--text-xs) var(--font-mono);
+}
+

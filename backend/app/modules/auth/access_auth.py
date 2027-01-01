@@ -12,7 +12,7 @@ from jwt.exceptions import (
     PyJWKSetError,
 )
 
-from app.modules.auth.access_settings import load_access_settings
+from app.modules.auth.access_settings import AccessSettings, load_access_settings
 
 
 @lru_cache(maxsize=1)
@@ -33,10 +33,16 @@ def _jwks_client(issuer: str) -> PyJWKClient:
 
 
 def require_admin(request: Request) -> None:
+    """오피스 Access 애플리케이션의 관리자 인증"""
+    verify_access_admin(request)
+
+
+def verify_access_admin(request: Request, settings: AccessSettings | None = None) -> None:
     """Cloudflare Access JWT 서명·클레임·관리자 이메일 검증
 
     Args:
         request: `Cf-Access-Jwt-Assertion` 헤더를 포함한 요청 객체
+        settings: 별도 Access 앱 설정. 생략 시 오피스 설정 사용
 
     Raises:
         HTTPException: 토큰 누락·유효하지 않은 토큰(`401`), 관리자 불일치(`403`),
@@ -46,10 +52,11 @@ def require_admin(request: Request) -> None:
     if len(tokens) != 1 or not tokens[0].strip():
         raise HTTPException(status_code=401, detail="Access 토큰이 필요합니다.")
 
-    try:
-        settings = load_access_settings()
-    except RuntimeError:
-        raise HTTPException(status_code=503, detail="Access 인증 설정을 확인해 주세요.") from None
+    if settings is None:
+        try:
+            settings = load_access_settings()
+        except RuntimeError:
+            raise HTTPException(status_code=503, detail="Access 인증 설정을 확인해 주세요.") from None
 
     token = tokens[0].strip()
     try:

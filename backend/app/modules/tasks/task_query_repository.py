@@ -9,7 +9,7 @@ from app.core import database as app_database
 
 
 def get_task(task_id: str) -> RowMapping | None:
-    """작업 ID로 작업 본체·리뷰·명령·대기 권한 요청·최신 변경 요청 통합 조회
+    """작업 ID로 작업 본체·리뷰·명령·권한 요청·변경 요청·스냅샷 QA 통합 조회
 
     Args:
         task_id: 조회할 작업 ID
@@ -31,6 +31,20 @@ def get_task(task_id: str) -> RowMapping | None:
                        command.role_id AS command_role_id,
                        command.routing_mode AS command_routing_mode,
                        command.instruction AS command_instruction,
+                       choice.choice_json AS runtime_choice,
+                       run.profile_id AS runtime_profile_id,
+                       run.runtime AS runtime_kind,
+                       run.selection_mode AS runtime_mode,
+                       run.status AS runtime_status,
+                       run.error_code AS runtime_error_code,
+                       run.quota_reset_at AS runtime_quota_reset_at,
+                       plan_snapshot.project_id AS plan_workspace_project_id,
+                       plan_snapshot.snapshot_sha AS plan_workspace_sha,
+                       CASE WHEN qa.parent_task_id IS NOT NULL THEN json_object(
+                           'status', qa.status, 'snapshot_sha', plan_snapshot.snapshot_sha,
+                           'source_task_id', qa.source_task_id, 'review_task_id', qa.review_task_id,
+                           'rework_count', qa.rework_count, 'result', json(qa_review.result_json)
+                       ) END AS snapshot_qa_json,
                        pending.request_id AS permission_request_id,
                        pending.tool_action AS permission_tool_action,
                        pending.resource_repo_id AS permission_resource_repo_id,
@@ -48,6 +62,11 @@ def get_task(task_id: str) -> RowMapping | None:
                 LEFT JOIN research_schedule_runs AS schedule_run ON schedule_run.task_id = t.task_id
                 LEFT JOIN github_review_publications AS publication ON publication.task_id = t.task_id
                 LEFT JOIN task_commands AS command ON command.task_id = t.task_id
+                LEFT JOIN task_runtime_choices AS choice ON choice.task_id = t.task_id
+                LEFT JOIN runtime_runs AS run ON run.task_id = t.task_id
+                LEFT JOIN pm_snapshot_qa AS qa ON qa.parent_task_id = t.task_id
+                LEFT JOIN pm_plan_snapshots AS plan_snapshot ON plan_snapshot.parent_task_id = t.task_id
+                LEFT JOIN pm_snapshot_reviews AS qa_review ON qa_review.review_task_id = qa.review_task_id
                 LEFT JOIN permission_requests AS pending
                     ON t.status = 'waiting_approval'
                     AND pending.request_id = (

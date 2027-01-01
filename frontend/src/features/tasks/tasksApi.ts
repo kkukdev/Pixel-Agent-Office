@@ -1,7 +1,9 @@
 /** 작업 목록·요약·PM 계획 조회 및 역할 명령 등록 API 계약 모듈 */
 
 import { requestJson, requestVoid } from '../../shared/api/apiClient'
+import type { RuntimeCommandInput } from '../settings/runtime/runtimeApi'
 import type { PermissionMode } from './PermissionModeSelector'
+import type { SnapshotQaDecision } from './snapshotQa'
 import { isValidTaskDetail, type TaskDetail } from './taskDetailValidation'
 import type { TaskSummary } from './taskSummary'
 import type { WebSearchMode } from './webSearchMode'
@@ -13,11 +15,17 @@ export const TASK_SUMMARY_LIMIT = 100
 
 export type TaskCommandRoutingMode = 'orchestrated' | 'direct'
 
+export interface CommandRuntimeChoice {
+    projectId?: string
+    runtime: RuntimeCommandInput
+}
+
 export interface CreateTaskCommandInput {
     instruction: string
     roleId: string
     permissionMode: PermissionMode
     webSearchMode?: WebSearchMode
+    runtimeChoice?: CommandRuntimeChoice
 }
 
 export interface CreateTaskCommandPayload {
@@ -26,6 +34,8 @@ export interface CreateTaskCommandPayload {
     routing_mode: TaskCommandRoutingMode
     permission_mode: PermissionMode
     web_search_mode?: WebSearchMode
+    project_id?: string
+    runtime?: RuntimeCommandInput
 }
 
 export interface PlannedTask {
@@ -52,6 +62,16 @@ export function buildTaskDetailPath(taskId: string): string {
     return `${TASKS_API_PATH}/${encodeURIComponent(taskId)}`
 }
 
+/** 현재 검토 ID에 한정된 스냅샷 QA 승인·거절 요청 전달 */
+export async function submitSnapshotQaDecision(
+    taskId: string, reviewTaskId: string, decision: SnapshotQaDecision, signal: AbortSignal,
+): Promise<void> {
+    await requestVoid(`${buildTaskDetailPath(taskId)}/snapshot-qa/decision`, {
+        method: 'POST', action: 'snapshot-qa-decide', jsonBody: { review_task_id: reviewTaskId, decision }, signal,
+        fallbackMessage: 'QA 결정을 저장하지 못했습니다.',
+    })
+}
+
 /** 역할 ID에 따른 라우팅 모드(PM 자동 계획 또는 직접 실행) 반환 */
 export function resolveCommandRoutingMode(roleId: string): TaskCommandRoutingMode {
     return roleId === 'pm' ? 'orchestrated' : 'direct'
@@ -65,6 +85,8 @@ export function buildTaskCommandPayload(input: CreateTaskCommandInput): CreateTa
         routing_mode: resolveCommandRoutingMode(input.roleId),
         permission_mode: input.permissionMode,
         ...(input.webSearchMode ? { web_search_mode: input.webSearchMode } : {}),
+        ...(input.runtimeChoice?.projectId ? { project_id: input.runtimeChoice.projectId } : {}),
+        ...(input.runtimeChoice ? { runtime: input.runtimeChoice.runtime } : {}),
     }
 }
 

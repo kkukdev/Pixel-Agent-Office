@@ -8,10 +8,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.modules.projects.repository_settings import ReviewPublishMode
+from app.modules.orchestration.snapshot_qa_repository import SnapshotQaStatus
 from app.modules.permissions.change_request_repository import ChangeDecision, ChangeFollowUp
 from app.modules.tasks.task_repository import CommandRoutingMode
 from app.modules.permissions.tool_permissions import DEFAULT_PERMISSION_MODE, PermissionMode
 from app.modules.research.search_trace import SearchStopReason, WebSearchMode, WebSearchPipelineStatus
+from app.modules.runtimes.contracts import ProfileId, RuntimeCommandInput, RuntimeErrorCode, RuntimeKind, RuntimeStatus, SelectionMode
 
 
 TaskKind = Literal["review", "command", "research", "task"]
@@ -34,6 +36,8 @@ class CommandRequest(BaseModel):
         description="직접 실행 또는 PM 자동 계획. 생략하면 역할 지정에 따라 결정",
     )
     project_id: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    runtime: RuntimeCommandInput | None = None
+    snapshot_qa: bool = Field(default=False, strict=True, description="스냅샷이 고정된 PM 자동 계획에 구조화된 QA 추가")
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
     web_search_mode: WebSearchMode | None = Field(
         default=None,
@@ -197,6 +201,17 @@ def parse_task_search_trace(raw: str | None) -> TaskSearchTrace | None:
         return None
 
 
+class TaskRuntimeDetail(BaseModel):
+    """선택 방식과 실제 런타임의 공개 상태, 인증정보와 작업 공간 식별자 제외"""
+
+    mode: SelectionMode
+    profile_id: str
+    runtime: RuntimeKind
+    status: RuntimeStatus | Literal["queued"]
+    error_code: RuntimeErrorCode | None = None
+    quota_reset_at: int | None = None
+
+
 class TaskDetail(TaskSummary):
     """작업 상세 조회 응답 스키마"""
 
@@ -206,6 +221,9 @@ class TaskDetail(TaskSummary):
     web_search_mode: WebSearchMode | None = None
     search_trace: TaskSearchTrace | None = None
     command: TaskCommand | None = None
+    runtime: TaskRuntimeDetail | None = None
+    workspace_project_id: ProfileId | None = Field(default=None, exclude_if=lambda value: value is None)
+    snapshot_qa: SnapshotQaStatus | None = None
     pending_permission_request: PendingPermissionRequest | None = None
     change_request: RequirementChangeRequest | None = None
     review_publication: ReviewPublication | None = None

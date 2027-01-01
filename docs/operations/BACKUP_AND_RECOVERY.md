@@ -5,13 +5,18 @@ Linux 배포 서버에서 SQLite 작업 기록과 운영 설정을 같은 시점
 | 백업 대상 | 내용 |
 | --- | --- |
 | `data/pixel-agent-office.sqlite` | 작업·상태 이력·승인·예약·리뷰 게시 기록 |
-| `config/` | 저장소, 역할·좌석, 스케줄러, 공급자와 모델 설정 |
+| `data/artifacts/` | Workspace diff와 Preview 리포트. SQLite의 산출물 메타데이터와 함께 복원 |
+| `config/` | 저장소, 역할·좌석, 스케줄러, 공급자와 모델 설정, 선택적 런타임 프로필 |
 | `.env`, `secrets/` | 배포 환경 변수, GitHub App 개인 키, 모델 API 키 |
 | `git-revision` | 복원할 소스 커밋 SHA |
 
 백업 파일은 암호화되지 않으며 운영 자격 증명과 작업 결과를 담습니다. 접근 권한을 운영 계정으로 제한하고, 서버 밖에 보관할 때는 암호화된 저장소를 사용합니다. Cloudflare Tunnel·Access와 GitHub App 설치·웹훅 설정은 각 서비스에서 별도로 관리합니다. API가 메모리에 보관한 로그인 세션은 재기동 뒤 GitHub에 다시 로그인해 갱신합니다.
 
 ## 백업 만들기
+
+아래 표준 백업 명령은 P5-01의 `data/workspaces/`를 포함하지 않습니다. Workspace를 활성화한 프로젝트에서 봉인본을 보존하려면 API와 워커를 정지한 뒤 프로젝트·작업 폴더 아래 `sealed/`만 승인된 저장소 자료로 별도 보관합니다. 복원 시 동일한 프로젝트·작업 경로와 서비스 계정 권한을 적용하고 Workspace 조회로 커밋·체크섬을 확인합니다. `.prepare-*`, `.read-*`와 잠금 파일은 복원 대상에서 제외합니다. [Workspace 운영 범위](DEPLOYMENT_GUIDE.md#프로젝트-workspace-checkout)
+
+산출물을 복원하여 내려받으려면 해당 산출물의 원본 봉인본과 diff 비교 기준도 함께 보관합니다. 보관 기간은 원래 발행 시각을 기준으로 유지됩니다. 운영 DB에서 만료된 파일도 백업에 남을 수 있으므로 백업 파일 자체의 보관 기간과 접근 권한은 별도로 관리합니다. [산출물 보관 정책](DEPLOYMENT_GUIDE.md#workspace-산출물과-보관)
 
 실제 배포에 사용한 소스 커밋과 배포 디렉터리의 `git rev-parse HEAD`가 같은지 확인합니다. 실행 중인 작업을 마치고 새 작업 요청을 잠시 보류한 뒤, 파일을 소유한 운영 계정으로 아래 명령을 실행합니다. Docker에 `sudo`가 필요한 서버는 `docker compose` 명령에만 `sudo`를 붙입니다. 오피스 접속과 워커 실행은 백업하는 동안 잠시 중단됩니다.
 
@@ -55,9 +60,13 @@ with closing(sqlite3.connect(source, uri=True)) as database:
             raise SystemExit("백업 DB를 단일 파일로 정리할 수 없습니다.")
 PY
 
-  tar -czf "$snapshot/snapshot.tar.gz" \
+  payloads=(.env config secrets)
+  if [[ -d data/artifacts ]]; then
+    payloads+=(data/artifacts)
+  fi
+  tar --exclude='data/artifacts/*.pending' -czf "$snapshot/snapshot.tar.gz" \
     -C "$snapshot" data/pixel-agent-office.sqlite git-revision \
-    -C "$PWD" .env config secrets
+    -C "$PWD" "${payloads[@]}"
   rm -- "$snapshot/data/pixel-agent-office.sqlite" "$snapshot/git-revision"
   rmdir "$snapshot/data"
   (cd "$snapshot" && sha256sum snapshot.tar.gz > SHA256SUMS)
@@ -71,6 +80,14 @@ PY
 Compose를 중지해 API와 워커의 DB·설정 쓰기를 함께 멈춥니다. 애플리케이션은 SQLite WAL 모드를 사용하므로 커밋된 데이터가 `-wal`에 남을 수 있습니다. SQLite 백업 API가 WAL에 남은 커밋까지 읽어 일관된 복사본을 만듭니다. 백업본은 저널을 정리해 `snapshot.tar.gz` 안에 단일 DB 파일로 저장합니다. 운영용 연결은 기동 시 WAL을 설정합니다. [DB 연결 설정](../../backend/app/core/database.py) · [SQLite 백업 API](https://docs.python.org/3/library/sqlite3.html#sqlite3.Connection.backup) · [SQLite WAL](https://www.sqlite.org/wal.html)
 
 백업에 성공하면 출력 경로에 `snapshot.tar.gz`와 `SHA256SUMS`가 생성됩니다. 평상시 백업을 마친 뒤에는 `docker compose up -d web`으로 웹과 API를 기동하고, 이전에 워커가 실행 중이었다면 `docker compose up -d worker`로 재개합니다. 백업이 중지 단계 이후 실패해도 `docker compose ps -a`로 상태를 확인한 뒤 필요한 서비스를 재기동합니다. 업데이트나 운영 전환을 바로 이어가면 기존 서비스 재기동을 보류합니다.
+
+Alembic `0021`의 런타임 실행과 이벤트는 동일한 SQLite 파일에 보관되므로 같은 백업에 포함됩니다. 실행 이력이 있는 데이터베이스는 이력 손실을 막기 위해 `0021` 다운그레이드를 중단합니다. 이전 소스와 스키마로 돌아갈 때는 해당 시점의 백업과 작업 기록 범위를 먼저 확인합니다. [런타임 마이그레이션](../../backend/migrations/versions/0021_create_runtime_runs_and_events.py)
+
+Alembic `0023`의 PM 스냅샷 참조·단계 산출물 요약·인계 메시지도 같은 SQLite 백업에 포함됩니다. 스냅샷을 고정한 PM 요청이 등록된 DB는 기록 손실을 방지하기 위해 `0022`로의 다운그레이드를 거절합니다. `config/runtime-profiles.yaml`의 프로젝트 규칙도 같은 시점에 보관합니다. DB의 스냅샷 값은 참조 식별자이며 저장소 파일은 별도 위치에서 관리합니다. [PM 인계 마이그레이션](../../backend/migrations/versions/0023_create_pm_handoffs.py)
+
+Alembic `0024`부터는 PM QA의 전송 승인 자료, 판정 및 사용자 결정도 같은 백업에 포함됩니다. QA를 요청한 계획이 존재하면 `0023`으로의 다운그레이드가 중단됩니다. [PM QA 마이그레이션](../../backend/migrations/versions/0024_create_pm_snapshot_qa.py)
+
+Alembic `0027`의 Preview 콘솔 단계와 진단 코드도 SQLite에 보관됩니다. 각 실행의 전문 출력은 백업에 포함되지 않습니다. [Preview 콘솔 마이그레이션](../../backend/migrations/versions/0027_create_preview_console_events.py)
 
 ## 별도 디렉터리에서 시험 복원
 
@@ -93,9 +110,13 @@ backup_dir='/절대/경로/백업-디렉터리'
 import sqlite3
 import sys
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
+from time import time
+from uuid import UUID
 
 source = Path(sys.argv[1]).resolve(strict=True).as_uri() + "?mode=ro"
+artifact_dir = Path(sys.argv[1]).resolve().parent / "artifacts"
 with closing(sqlite3.connect(source, uri=True)) as database:
     if database.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise SystemExit("SQLite 무결성 검사 실패")
@@ -110,6 +131,19 @@ with closing(sqlite3.connect(source, uri=True)) as database:
         "research_schedules", "research_schedule_runs", "github_review_publications",
     ):
         print(table, database.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+    if database.execute("SELECT 1 FROM sqlite_master WHERE name = 'workspace_artifacts'").fetchone():
+        rows = database.execute("""
+            SELECT artifact_id, size_bytes, sha256 FROM workspace_artifacts WHERE expires_at > ?
+        """, (int(time()),)).fetchall()
+        for artifact_id, size, digest in rows:
+            if str(UUID(artifact_id)) != artifact_id:
+                raise SystemExit("산출물 식별자를 확인해 주세요.")
+            payload = artifact_dir / f"{artifact_id}.blob"
+            if not 0 <= size <= 1048576 or payload.is_symlink() or not payload.is_file() or payload.stat().st_size != size:
+                raise SystemExit("보관 산출물의 크기 또는 파일을 확인해 주세요.")
+            if sha256(payload.read_bytes()).hexdigest() != digest:
+                raise SystemExit("보관 산출물 체크섬 불일치")
+        print("유효 산출물 무결성 확인", len(rows))
 PY
   printf '시험 복원 경로 %s\n' "$restore_dir"
 )

@@ -1,9 +1,12 @@
 import { AlertBanner, Button } from '../../shared/ui'
 import { TaskPlanDetails } from './TaskPlanDetails'
 import { TaskResultViewer } from './TaskResultViewer'
+import { TaskRuntimeCard } from './TaskRuntimeCard'
+import { TaskSnapshotQaCard } from './TaskSnapshotQaCard'
 import { ReviewChangePanel } from '../reviews/ReviewChangePanel'
 import { ReviewPermissionPanel } from '../reviews/ReviewPermissionPanel'
 import { ReviewPublicationCard } from '../reviews/ReviewPublicationCard'
+import { WorkspaceExplorer } from '../workspace'
 import { resolveReviewPublicationVisibility } from './taskDetailValidation'
 import { TaskDetailBreadcrumb, TaskDetailHeader } from './TaskDetailHeader'
 import { TaskPriorityCard } from './TaskPriorityCard'
@@ -106,7 +109,18 @@ export function TaskDetailView({
                         </div>
                     )}
 
-                    {task.error_code && task.error_code !== task.review_publication?.error_code && (
+                    {task.runtime && <TaskRuntimeCard runtime={task.runtime} />}
+                    {task.workspace_project_id && <WorkspaceExplorer projectId={task.workspace_project_id} taskId={task.task_id} />}
+                    {task.snapshot_qa && (
+                        <TaskSnapshotQaCard
+                            key={`${taskId}-${task.snapshot_qa.review_task_id}-${task.snapshot_qa.status}`}
+                            taskId={taskId}
+                            qa={task.snapshot_qa}
+                            onProcessed={refreshAfterDecision}
+                        />
+                    )}
+                    {task.error_code && task.error_code !== task.runtime?.error_code
+                        && task.error_code !== task.review_publication?.error_code && (
                         <AlertBanner tone="danger" title="작업 실행 오류">
                             실패 코드: <code>{task.error_code}</code>
                         </AlertBanner>

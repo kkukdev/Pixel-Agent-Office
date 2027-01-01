@@ -1,0 +1,26 @@
+.workspace-artifacts {
+    min-width: 0;
+    margin-bottom: var(--space-3);
+    padding: var(--space-2);
+    border: var(--border-width) solid var(--border-subtle);
+}
+
+.workspace-artifacts > summary {
+    min-height: 2rem;
+    cursor: pointer;
+}
+
+.workspace-artifacts ul {
+    display: grid;
+    gap: var(--space-2);
+    padding-inline-start: 0;
+}
+
+/* 좁은 상세 패널에서 파일명·만료 시각·다운로드를 줄바꿈 */
+.workspace-artifacts li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+}

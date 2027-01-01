@@ -143,7 +143,7 @@ uv run --no-sync --env-file ../.env python -m app.tasks.unified_worker --watch
 
 ### 3. 프런트엔드 개발 서버 실행 (`frontend/` 디렉토리)
 
-[프런트엔드 로컬 실행 가이드](frontend/README.md#로컬-실행)에 따라 잠금 파일 기준으로 의존성을 설치하고 개발 서버를 실행합니다. 로컬 로그인에는 브라우저에서 GitHub App의 Callback URL과 같은 호스트와 포트를 사용합니다. 기본 접속 주소는 `http://localhost:5173`입니다.
+[프런트엔드 로컬 실행 가이드](frontend/README.md#로컬-실행)에 따라 잠금 파일 기준으로 의존성을 설치하고 개발 서버를 실행합니다. 로컬 GitHub 로그인은 브라우저에서 `http://localhost:5173`으로 접속합니다. 콜백 주소의 호스트와 포트는 `localhost:5173`으로 고정됩니다.
 
 ### 4. 테스트 및 빌드 검증
 

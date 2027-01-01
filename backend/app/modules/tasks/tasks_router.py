@@ -14,8 +14,12 @@ from app.modules.permissions.change_request_repository import (
     choose_change_follow_up,
     decide_requirement_change,
 )
-from app.modules.permissions.permission_repository import decide_review_permission
-from app.modules.orchestration.plan_repository import PlannedTask, TaskPlanRequest, save_task_plan
+from app.modules.permissions.permission_repository import decide_review_permission, runner_request_repo
+from app.modules.orchestration.plan_repository import (
+    PlannedTask, PlanProjectAccessError, TaskPlanRequest, advance_task_plan, save_task_plan,
+)
+from app.modules.orchestration.snapshot_qa_router import snapshot_qa_router
+from app.modules.runtimes.runtime_profiles import RuntimeProfileError
 from app.modules.reviews import publication_service
 from app.modules.tasks import service
 from app.modules.tasks.task_schemas import (
@@ -37,6 +41,7 @@ tasks_router = APIRouter(
         401: {"description": "GitHub 세션이 없거나 유효하지 않음"},
     },
 )
+tasks_router.include_router(snapshot_qa_router)
 
 _MANUAL_PUBLISH_ERRORS: dict[str, tuple[int, str]] = {
     "github_publish_permission_denied": (403, "GitHub App에 리뷰 게시 권한이 없습니다."),
@@ -107,7 +112,7 @@ def read_command_plan(task_id: UUID) -> list[PlannedTask]:
     status_code=201,
     summary="PM 작업 계획 등록",
     responses={
-        403: {"description": "계획 등록 요청을 확인할 수 없음"},
+        403: {"description": "계획 등록 요청을 확인할 수 없거나 고정 프로젝트 접근 권한 없음"},
         409: {"description": "계획을 등록할 수 있는 대기 중인 PM 작업이 아님"},
         422: {"description": "단계 또는 선행 조건이 유효하지 않음"},
         503: {"description": "에이전트 설정을 확인할 수 없음"},
@@ -116,6 +121,7 @@ def read_command_plan(task_id: UUID) -> list[PlannedTask]:
 def register_command_plan(
     task_id: UUID,
     request: TaskPlanRequest,
+    session: Annotated[GitHubSession, Depends(require_github_session)],
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> list[PlannedTask]:
     """검증된 계획을 하위 작업으로 저장하고 부모 작업을 하위 작업 대기로 전환"""
@@ -130,7 +136,14 @@ def register_command_plan(
     if any(step.role_id not in role_ids for step in request.steps):
         raise HTTPException(status_code=422, detail="오피스에 설정된 에이전트 역할을 지정해 주세요.")
 
-    plan = save_task_plan(str(task_id), request)
+    try:
+        plan = save_task_plan(
+            str(task_id), request, authorize_project=lambda project_id: project_id in get_reviewable_repositories(session),
+        )
+    except PlanProjectAccessError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from None
+    except RuntimeProfileError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
     if plan is None:
         raise HTTPException(status_code=409, detail="계획을 등록할 수 있는 대기 중인 PM 작업이 아닙니다.")
     log_event("task_plan_created", task_id=str(task_id), role_id="pm", status="waiting_children")
@@ -150,13 +163,22 @@ def decide_task_permission(
     task_id: UUID,
     request_id: UUID,
     request: TaskPermissionDecision,
+    session: Annotated[GitHubSession, Depends(require_github_session)],
     action: Annotated[str | None, Header(alias="X-Office-Action")] = None,
 ) -> Response:
     """작업에 속한 대기 중인 임시 권한 요청 승인 또는 거절 처리"""
     if action != "task-permission-decision":
         raise HTTPException(status_code=403, detail="권한 결정 요청을 확인할 수 없습니다.")
 
-    if not decide_review_permission(str(task_id), str(request_id), decision=request.decision):
+    runner_repo_id = runner_request_repo(str(task_id), str(request_id))
+    if runner_repo_id is not None and not any(
+        repository.repo_id == runner_repo_id for repository in get_reviewable_repositories(session).values()
+    ):
+        raise HTTPException(status_code=404, detail="접근 가능한 작업 권한 요청이 아닙니다.")
+    if not decide_review_permission(
+        str(task_id), str(request_id), decision=request.decision,
+        runner_repo_id=runner_repo_id, on_runner_denied=advance_task_plan,
+    ):
         raise HTTPException(status_code=409, detail="현재 처리할 수 있는 권한 요청이 아닙니다.")
 
     log_event("permission_request_decided", task_id=str(task_id), status=request.decision)

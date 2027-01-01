@@ -116,6 +116,7 @@ def complete_model_text(
     timeout_seconds: float | None = None,
     direct: bool = False,
     task_id: str | None = None,
+    gemini_response_schema: dict[str, object] | None = None,
 ) -> str:
     """공급자 레지스트리를 통해 텍스트 생성 요청 실행 및 외부 요청 추적
 
@@ -127,10 +128,13 @@ def complete_model_text(
         timeout_seconds: 요청 제한 시간(초), None이면 공급자 기본값 사용
         direct: 추론 최소화 등 직접 응답 옵션 적용 여부
         task_id: 외부 요청 운영 로그에 연결할 작업 ID
+        gemini_response_schema: Gemini 생성 요청에만 적용할 JSON 응답 스키마
 
     Returns:
         모델이 반환한 최종 텍스트 문자열
     """
+    if gemini_response_schema is not None and provider_id != "gemini":
+        raise LLMProviderError("invalid_request", "Gemini 응답 스키마는 Gemini API에만 지정할 수 있습니다.")
     provider = LLM_PROVIDERS[provider_id]
     api_key = require_provider_key(provider_id)
     effective_timeout = (
@@ -147,7 +151,10 @@ def complete_model_text(
         else nullcontext()
     )
     with trace_ctx:
+        options = provider.completion_options(model_id, direct=direct)
+        if gemini_response_schema is not None:
+            options = {**options, "responseMimeType": "application/json", "responseJsonSchema": gemini_response_schema}
         return provider.complete_text(
             model_id, messages, api_key=api_key, max_tokens=max_tokens,
-            timeout_seconds=effective_timeout, options=provider.completion_options(model_id, direct=direct),
+            timeout_seconds=effective_timeout, options=options,
         )

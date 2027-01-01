@@ -7,10 +7,11 @@ import { ProviderKeyCard } from './ProviderKeyCard'
 import { RoleModelForm } from './RoleModelForm'
 import { RoleParallelLimitCard, SchedulerLimitsPanel } from '../scheduler'
 import { WebSearchSettingsPanel } from '../web-search'
+import { RuntimeSettingsPanel } from '../runtime/RuntimeSettingsPanel'
 import './ModelSettings.css'
 
 
-type SettingsSubTab = 'providers' | 'roles' | 'limits' | 'search'
+type SettingsSubTab = 'providers' | 'roles' | 'limits' | 'search' | 'runtime'
 
 
 /**
@@ -76,6 +77,11 @@ export function ModelSettings() {
             value: 'search',
             label: '웹 검색',
             controlsId: 'settings-tabpanel-search',
+        },
+        {
+            value: 'runtime',
+            label: '런타임',
+            controlsId: 'settings-tabpanel-runtime',
         },
     ]
 
@@ -248,6 +254,11 @@ export function ModelSettings() {
                     className="model-settings-tabpanel"
                 >
                     <WebSearchSettingsPanel />
+                </div>
+            )}
+            {activeTab === 'runtime' && (
+                <div id="settings-tabpanel-runtime" role="tabpanel" aria-label="런타임" className="model-settings-tabpanel">
+                    <RuntimeSettingsPanel />
                 </div>
             )}
         </div>

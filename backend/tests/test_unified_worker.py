@@ -37,7 +37,7 @@ from app.modules.tasks import task_repository  # noqa: E402
 from app.modules.reviews import review_runner  # noqa: E402
 from app.modules.scheduling import research_schedule_repository  # noqa: E402
 from app.modules.scheduling import research_scheduler  # noqa: E402
-from app.modules.tasks import command_runner  # noqa: E402
+from app.modules.tasks import command_runner, runtime_execution  # noqa: E402
 from app.workers import command_worker, review_worker, task_leases, unified_dispatch, unified_worker  # noqa: E402
 from app.modules.scheduling.research_schedule_repository import ResearchScheduleRequest  # noqa: E402
 from app.modules.scheduling.scheduler_settings import SchedulerSettings  # noqa: E402
@@ -93,12 +93,14 @@ class UnifiedWorkerTests(unittest.TestCase):
         event.listen(self.test_engine, "connect", app_database.enable_foreign_keys)
         self._stack.callback(self.test_engine.dispose)
 
+        # 구독형 런타임 레인의 만료 복구도 동일한 임시 SQLite에서 수행
         for module in (
             app_database,
             command_runner,
             research_schedule_repository,
             research_scheduler,
             review_runner,
+            runtime_execution,
             task_leases,
             task_repository,
         ):

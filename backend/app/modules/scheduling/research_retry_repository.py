@@ -107,5 +107,6 @@ def finish_research_attempt(
         attempt=attempt_number,
         status=outcome,
         error_code=error_code,
+        retry_at=retry_at,
     )
     return outcome

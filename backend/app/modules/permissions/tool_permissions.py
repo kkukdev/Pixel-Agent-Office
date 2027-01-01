@@ -5,6 +5,14 @@ from typing import Final, Literal
 
 PermissionMode = Literal["A", "B", "C"]
 DEFAULT_PERMISSION_MODE: Final[PermissionMode] = "B"
+RUNNER_READ_ACTION = "runner.workspace_read"
+
+
+def runner_read_requires_approval(mode: PermissionMode) -> bool:
+    """작업 범위 읽기만 허용하고 A 모드에는 명시적 승인 요구"""
+    if mode not in ("A", "B", "C"):
+        raise ValueError("지원하지 않는 Runner 권한 모드입니다.")
+    return mode == "A"
 
 
 class ReviewToolPermissionError(RuntimeError):

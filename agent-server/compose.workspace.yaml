@@ -1,0 +1,29 @@
+name: pixel-agent-office-workspace-check
+
+services:
+  workspace-check:
+    image: pixel-agent-office-agent-server-poc:local
+    pull_policy: never
+    entrypoint: ["python", "-B", "/app/workspace_server.py"]
+    init: true
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    pids_limit: 16
+    mem_limit: 128m
+    cpus: 0.5
+    # 단일 작업의 봉인본과 내부 토큰만 연결. 호스트 소켓이나 운영 상위 경로 연결 금지
+    volumes:
+      - type: bind
+        source: ${AGENT_SERVER_SEALED_WORKSPACE:?작업별 sealed 디렉터리 필요}
+        target: /workspace
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets: [workspace_runner_token]
+
+secrets:
+  workspace_runner_token:
+    file: ${AGENT_SERVER_WORKSPACE_TOKEN_FILE:?내부 검증용 토큰 파일 필요}

@@ -1,0 +1,42 @@
+# 런타임 프로필 선언 예제. 기본 existing-api는 기존 providers.yaml의 역할별 주·예비 모델을 참조
+# CLI 인증은 공급자별 공식 로그인에서 관리하고 이 파일에는 저장하지 않음
+profiles:
+  codex-read:
+    runtime: codex_cli
+    # 선택적 codex.model_id 및 codex.effort는 모델 설정 UI에서 로그인 계정 목록으로 저장
+  antigravity-read:
+    runtime: antigravity_cli
+    antigravity:
+      model_id: gemini-helium
+      # 생략하면 공급자의 모델 기본 추론 강도 사용
+      effort: low
+  # 작업별 봉인본에서 고정 샘플만 읽는 통합 검증 전용 프로필
+  # workspace-check: { runtime: fixture }
+
+# 운영자가 준비한 공급자별 루프백 실행기만 등록 목록에 공개
+# 토큰은 API와 워커의 환경 변수에 두고 이 파일에는 넣지 않음
+# runners:
+#   antigravity-local: { runtime: antigravity_cli, port: 8080 }
+#   codex-local: { runtime: codex_cli, port: 8081 }
+# 환경 변수 이름 예시
+# AGENT_SERVER_RUNNER_ANTIGRAVITY_LOCAL_TOKEN
+# AGENT_SERVER_RUNNER_CODEX_LOCAL_TOKEN
+# 공급자별 등록은 모델 설정 화면에서 관리. null은 명시적 등록 해제
+# runner_bindings:
+#   antigravity_cli: antigravity-local
+#   codex_cli: null
+
+# 키는 repos.yaml의 project_id. 스냅샷은 이미 승인된 읽기 전용 참조만 지정
+# projects:
+#   example-project:
+#     allowed_profiles: [existing-api, codex-read]
+#     automatic:
+#       text: existing-api
+#       workspace_read: codex-read
+#     workspace:
+#       workspace_id: example-snapshot
+#       snapshot_sha: '0123456789abcdef0123456789abcdef01234567'
+#     # 같은 workspace_id에서 이전에 봉인한 커밋의 Explorer 조회·비교 허용 목록
+#     workspace_read_history: ['89abcdef0123456789abcdef0123456789abcdef']
+# 검증용 저장소의 repos.yaml에서 workspace_checkout: true를 지정한 경우 위 프로젝트에서
+# allowed_profiles에 workspace-check를 추가하고 검증 명령에서 직접 지정

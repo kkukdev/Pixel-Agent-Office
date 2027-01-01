@@ -23,6 +23,7 @@
 | 문서 | 적용 범위 |
 | --- | --- |
 | [리팩터링 계획](development/REFACTORING_PLAN.md) | R0~R8의 모듈 정비, 문서 이동, 회귀 검증과 인수 기준 |
-| [멀티 런타임 아키텍처](architecture/MULTI_RUNTIME_ARCHITECTURE.md) | 미구현 확장 계획. Agent Runner, Codex CLI·Gemini CLI 런타임 선택, Preview Manager 도입 |
+| [멀티 런타임 아키텍처](architecture/MULTI_RUNTIME_ARCHITECTURE.md) | 읽기 전용 Runner PoC와 Codex·Antigravity 선택, Preview Manager 확장 설계 |
+| [Agent Server PoC 실행 및 검증](../agent-server/README.md) | 독립 테스트 서비스, 내부 인증, 샘플 읽기 및 컨테이너 격리 점검 |
 
 멀티 런타임 확장은 R0~R8 완료 및 사용자 승인 이후 착수합니다. 현재 작업은 통합 워커와 API 기반 LLM 공급자 연동으로 실행됩니다.

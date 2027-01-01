@@ -69,6 +69,13 @@ def _get_repository_access(
     if read_contents:
         permissions["contents"] = "read"
 
+    return issue_repository_access(client, repository, permissions)
+
+
+def issue_repository_access(
+    client: httpx2.Client, repository: AllowedRepository, permissions: dict[str, str], *, exact: bool = False,
+) -> tuple[str, dict[str, str]]:
+    """요청한 권한과 단일 저장소 범위의 설치 토큰 발급 및 대응 경로 검증"""
     response = client.post(
         f"/app/installations/{repository.installation_id}/access_tokens",
         headers={"Authorization": f"Bearer {create_app_jwt()}"},
@@ -79,7 +86,12 @@ def _get_repository_access(
     )
     response.raise_for_status()
 
-    auth_headers = {"Authorization": f"Bearer {response.json()['token']}"}
+    access = response.json()
+    if exact:
+        granted = access.get("permissions")
+        if not isinstance(granted, dict) or {k: v for k, v in granted.items() if (k, v) != ("metadata", "read")} != permissions:
+            raise RuntimeError("요청한 읽기 전용 설치 권한과 발급 결과가 일치하지 않습니다.")
+    auth_headers = {"Authorization": f"Bearer {access['token']}"}
 
     scope_response = client.get("/installation/repositories", headers=auth_headers)
     scope_response.raise_for_status()

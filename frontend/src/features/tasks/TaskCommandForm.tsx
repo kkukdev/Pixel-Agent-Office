@@ -1,7 +1,9 @@
 import type { OfficeSeatOption } from '../../engine/world/officeSeat'
 import { AlertBanner, Button } from '../../shared/ui'
 import { PermissionModeSelector } from './PermissionModeSelector'
+import { TaskRuntimeSelector } from './TaskRuntimeSelector'
 import { useTaskCommandForm } from './useTaskCommandForm'
+import { useTaskRuntimeChoice } from './useTaskRuntimeChoice'
 import { WebSearchModeSelector } from './WebSearchModeSelector'
 
 
@@ -19,6 +21,8 @@ export function TaskCommandForm({
     onCommandRegistered: (taskId: string) => void
 }) {
     const roleId = selectedSeat?.roleId
+    const runtime = useTaskRuntimeChoice(roleId ?? undefined)
+    const readsWorkspace = runtime.profile?.capability === 'workspace_read'
     const {
         instruction,
         changeInstruction,
@@ -31,7 +35,7 @@ export function TaskCommandForm({
         isSubmitting,
         feedback,
         submitCommand,
-    } = useTaskCommandForm(roleId, onCommandRegistered)
+    } = useTaskCommandForm(roleId, onCommandRegistered, runtime.request)
 
     const placeholder = roleId === 'pm'
         ? 'PM에게 맡길 복합 목표를 입력해 주세요… (Ctrl+Enter로 전송)'
@@ -66,26 +70,31 @@ export function TaskCommandForm({
                 />
             </div>
 
-            <PermissionModeSelector
-                value={permissionMode}
-                onChange={setPermissionMode}
-                disabled={isSubmitting}
-            />
+            <TaskRuntimeSelector selection={runtime} disabled={isSubmitting} />
 
-            <WebSearchModeSelector
-                value={webSearchMode}
-                onChange={selectWebSearchMode}
-                roleDefault={roleId ? roleDefaultSearchMode : undefined}
-                hasConfiguredProvider={hasConfiguredSearchProvider}
-                disabled={!roleId || isSubmitting}
-            />
+            {!readsWorkspace && (
+                <>
+                    <PermissionModeSelector
+                        value={permissionMode}
+                        onChange={setPermissionMode}
+                        disabled={isSubmitting}
+                    />
+                    <WebSearchModeSelector
+                        value={webSearchMode}
+                        onChange={selectWebSearchMode}
+                        roleDefault={roleId ? roleDefaultSearchMode : undefined}
+                        hasConfiguredProvider={hasConfiguredSearchProvider}
+                        disabled={!roleId || isSubmitting}
+                    />
+                </>
+            )}
 
             <Button
                 type="submit"
                 variant="primary"
                 fullWidth
                 isLoading={isSubmitting}
-                disabled={!roleId || !instruction.trim()}
+                disabled={!roleId || !instruction.trim() || runtime.request === null}
             >
                 {isSubmitting ? '접수 중…' : '명령 보내기'}
             </Button>

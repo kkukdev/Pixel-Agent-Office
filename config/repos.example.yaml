@@ -6,6 +6,10 @@
   # internal은 오피스, github는 GitHub PR, both는 양쪽에 게시합니다.
   # GitHub 게시에는 비공개 저장소와 App의 Pull requests 쓰기 권한이 필요합니다.
   review_publish_mode: internal
+  # 작업에 고정한 커밋을 수집하는 Workspace 사용 여부. GitHub App의 Contents 읽기 권한 별도 확인
+  workspace_checkout: false
+  # 정적 Preview 빌드를 허용할 때 운영자가 준비한 로컬 이미지 ID를 지정합니다.
+  # preview_builder_image_id: 'sha256:<docker image inspect --format "{{.Id}}" 출력의 64자리 해시>'
   auto_review:
     # 이 저장소의 PR을 자동으로 리뷰하려면 true로 변경합니다.
     enabled: false

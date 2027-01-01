@@ -1,0 +1,129 @@
+.workspace-explorer {
+    min-width: 0;
+    padding: var(--space-3);
+    border: var(--border-width) solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface-recessed);
+}
+
+.workspace-explorer > summary {
+    align-content: center;
+    min-height: 2.75rem;
+    color: var(--text-primary);
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.workspace-explorer[open] > summary {
+    margin-bottom: var(--space-3);
+    border-bottom: var(--border-width) solid var(--border-subtle);
+}
+
+.workspace-browser,
+.workspace-compare,
+.workspace-tree-panel .ui-panel-body,
+.workspace-preview-panel .ui-panel-body,
+.workspace-preview-body {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    gap: var(--space-2);
+}
+
+.workspace-browser {
+    gap: var(--space-3);
+}
+
+.workspace-versions,
+.workspace-tree-heading,
+.workspace-tree-sides {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.workspace-compare-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.workspace-compare-row input {
+    flex: 1 1 16rem;
+    min-width: 0;
+    min-height: 2.75rem;
+    font: var(--text-xs) var(--font-mono);
+}
+
+.workspace-browser-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: start;
+    gap: var(--space-3);
+}
+
+.workspace-browser-grid > * {
+    min-width: 0;
+}
+
+.workspace-browser-grid h3,
+.workspace-note {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--text-sm);
+}
+
+.workspace-note {
+    color: var(--text-muted);
+}
+
+.workspace-file-list {
+    display: grid;
+    gap: var(--space-1);
+    max-height: 18rem;
+    margin: 0;
+    padding: var(--space-1);
+    overflow: auto;
+    list-style: none;
+}
+
+.workspace-file-entry {
+    justify-content: flex-start;
+    width: 100%;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+
+.workspace-entry-type {
+    flex: 0 0 auto;
+    font-size: var(--text-xs);
+}
+
+.workspace-code {
+    max-height: 24rem;
+    margin: 0;
+    padding: var(--space-3);
+    overflow: auto;
+    border: var(--border-width) solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    font: var(--text-xs)/var(--leading-base) var(--font-mono);
+    tab-size: 4;
+    white-space: pre;
+}
+
+.workspace-code code {
+    color: var(--text-primary);
+    font: inherit;
+}
+
+.workspace-diff-context { color: var(--text-muted); }
+.workspace-diff-added { color: var(--status-success); background: var(--status-success-bg); }
+.workspace-diff-deleted { color: var(--status-danger); background: var(--status-danger-bg); }
+
+/* 작업 모달 안에서 모바일 탐색과 미리보기를 한 열로 유지 */
+@media (max-width: 48rem) {
+    .workspace-browser-grid { grid-template-columns: minmax(0, 1fr); }
+}
