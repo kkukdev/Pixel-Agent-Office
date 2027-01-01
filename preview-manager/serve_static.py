@@ -9,14 +9,17 @@ from pathlib import Path
 from socket import socket
 from sys import stdout
 from time import sleep, time
+from zipfile import BadZipFile
 
-from build_static import OUTPUT_BYTES, prepared_build
+from build_static import OUTPUT_BYTES, BuildError, prepared_build
+from preview_isolation import IsolationError
 
 
 SCRATCH = Path("/scratch")
 RESULT = SCRATCH / "build-result.json"
 PORT = 8080
 TTL_SECONDS = 900
+BUILD_EXIT_CODES = {"isolation": 20, "input": 21, "vite": 22, "build_timeout": 23, "output": 24}
 
 
 class StaticPreview(SimpleHTTPRequestHandler):
@@ -87,7 +90,7 @@ def main() -> int:
     try:
         expires = int(os.environ["PREVIEW_RUN_EXPIRES_AT"])
         if not 0 < expires - time() <= TTL_SECONDS:
-            return 1
+            return BUILD_EXIT_CODES["input"]
         with prepared_build(Path("/approval.json"), Path("/input"), SCRATCH, os.environ["PREVIEW_APPROVED_IMAGE_ID"]) as (output, result):
             staged = RESULT.with_suffix(".partial")
             staged.write_text(json.dumps(result), encoding="utf-8")
@@ -101,6 +104,12 @@ def main() -> int:
                 # HTTP 기동 실패에서도 빌드 증거를 남겨 호스트가 health 실패를 구분하도록 유지
                 sleep(max(0, min(20, expires - time())))
                 return 1
-    except (OSError, ValueError, RuntimeError, KeyError):
-        return 1
+    except IsolationError:
+        return BUILD_EXIT_CODES["isolation"]
+    except BuildError as error:
+        # 코드만 컨테이너 종료 상태에 담아 원시 Vite 출력이나 예외 내용을 노출하지 않음
+        code = {"timeout": "build_timeout", "invalid_output": "output", "output_limit": "output"}.get(str(error), "vite")
+        return BUILD_EXIT_CODES[code]
+    except (OSError, ValueError, RuntimeError, KeyError, BadZipFile):
+        return BUILD_EXIT_CODES["input"]
     return 0

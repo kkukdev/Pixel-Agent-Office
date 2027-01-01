@@ -184,6 +184,8 @@ Artifact: diff, build log, test report, static dist, zip 등의 메타데이터�
 
 P9-01은 승인된 Workspace diff와 정규화된 Preview 리포트의 스냅샷·크기·체크섬·보관 기한을 `workspace_artifacts`에 기록하고 파일은 SQLite와 같은 데이터 볼륨에 보관한다. 조회·다운로드에서 현재 설치와 함께 기준 스냅샷의 접근권도 다시 확인한다. 다운로드 직전에 파일 크기와 SHA-256을 검증하며, 만료된 건은 다운로드를 차단한 뒤 통합 워커나 운영 명령이 파일과 메타데이터를 회수한다. [Workspace 산출물과 보관](../operations/DEPLOYMENT_GUIDE.md#workspace-산출물과-보관)
 
+P9-02는 Preview 상태 전이와 같은 트랜잭션에서 `preview_console_events`에 허용된 진단 코드만 기록한다. 실행·스냅샷을 고정한 SSE에서 커서 이후의 기록을 배치로 재생하며 정적 빌드와 내부 HTTP 검사를 따로 표시한다. Explorer는 승인된 diff·Preview 리포트의 보관과 첨부 다운로드에 기존 Artifact API를 사용한다. [읽기 전용 Preview 콘솔](../operations/DEPLOYMENT_GUIDE.md#읽기-전용-preview-콘솔)
+
 ## 10. 데이터 및 상태
 
 SQLite WAL, SQLAlchemy, Alembic을 유지한다. 대량 CLI/빌드 로그와 결과물은 파일시스템에 저장하고 DB에는 상태 및 메타데이터를 기록한다. PostgreSQL 전환은 측정된 쓰기 경합 또는 분산 운영 요구에 따른 별도 결정이다.
@@ -290,7 +292,7 @@ P4-01 [리비전 `0023`](../../backend/migrations/versions/0023_create_pm_handof
 | [agent-server/](../../agent-server/README.md) | P1-01~P1-03 구현 | 독립 테스트 서비스, 내부 인증, 고정 샘플 읽기, Codex CLI 어댑터 및 샘플 워커 연결 |
 | `preview-manager/` | P8-01~03 | 호스트 런처·컨트롤러·게이트웨이, Linux 격리, 고정 Vite 빌드와 내부 HTTP 중계 |
 | `frontend/src/features/` 하위 `workspace/`, `preview/` | P7-01~P8-03 Explorer와 Preview 실행·인증 진입 | 산출물 화면 연동 |
-| `frontend/src/features/` 하위 `console/`, `artifacts/` | P9-02 예정 | 읽기 전용 콘솔과 산출물 화면 |
+| `frontend/src/features/` 하위 `console/`, `artifacts/` | P9-02 | Preview 콘솔 및 산출물 보관·다운로드 |
 | `frontend/src/features/settings/runtime/` | 미구현 | Runtime 설정 화면 |
 
 신규 기능은 기존 모듈 공개 service/contract를 사용한다. Runner와 Preview Manager는 DB를 직접 읽거나 쓰지 않는다. 기존 SQLite 작업 큐와 lease가 작업 상태의 권위 있는 원천이다. Phase 1은 읽기 전용 PoC만 허용하며 쓰기 및 빌드는 Phase 5 격리 검증을 통과한 뒤 허용한다. R8 이후에도 실제 코드와 문서가 다르면 구현 전에 변경안을 제출한다.

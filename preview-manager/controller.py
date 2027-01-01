@@ -14,6 +14,7 @@ from uuid import UUID
 
 from launch_preview import docker_build_command
 from preview_input import read_approval
+from serve_static import BUILD_EXIT_CODES
 
 
 class ControllerError(RuntimeError):
@@ -115,6 +116,15 @@ def probe_container(name: str) -> dict:
         "import json, sys; sys.path.insert(0, '/app'); from serve_static import probe; print(json.dumps(probe()))"))
 
 
+def build_failure_reason(name: str) -> str:
+    """격리 컨테이너의 고정 종료 코드만 공개 가능한 빌드 원인으로 변환"""
+    try:
+        exit_code = int(docker("inspect", "--type", "container", "--format", "{{.State.ExitCode}}", name))
+    except (ControllerError, ValueError):
+        return "container_exit"
+    return next((reason for reason, code in BUILD_EXIT_CODES.items() if exit_code == code), "container_exit")
+
+
 def reconcile(api: ManagerApi, workspaces: Path) -> None:
     """기존 컨테이너를 먼저 대조하여 재시작 중복 실행·중지와 health 전이 처리"""
     job = api.post("claim", {})
@@ -127,10 +137,13 @@ def reconcile(api: ManagerApi, workspaces: Path) -> None:
     running = inspect_run(name, run)
     status = run["status"]
 
-    def report(outcome: str, digest: str | None = None) -> None:
+    def report(outcome: str, digest: str | None = None, *, diagnostic: str | None = None) -> None:
         """실행과 스냅샷·이미지 식별자를 고정한 상태 전이 보고"""
-        api.post("report", {"run_id": run["run_id"], "content_sha256": run["content_sha256"],
-                            "builder_image_id": run["builder_image_id"], "outcome": outcome, "output_sha256": digest})
+        payload = {"run_id": run["run_id"], "content_sha256": run["content_sha256"],
+                   "builder_image_id": run["builder_image_id"], "outcome": outcome, "output_sha256": digest}
+        if diagnostic is not None:
+            payload["diagnostic"] = diagnostic
+        api.post("report", payload)
 
     if status == "stopping":
         if running is not None:
@@ -139,16 +152,19 @@ def reconcile(api: ManagerApi, workspaces: Path) -> None:
     elif running is None and status == "building":
         now = time()
         if now >= job["approval"]["expires_at"] or now - run["started_at"] >= 120:
-            report("build_failed")
+            report("build_failed", diagnostic="input" if now >= job["approval"]["expires_at"] else "build_timeout")
             return
         try:
             start_container(job, workspaces)
         except (OSError, ValueError, ControllerError):
             # 실행 명령이 중간에 끊겨도 동일 이름 컨테이너를 먼저 찾아 중복 시작 방지
             if inspect_run(name, run) is None:
-                report("build_failed")
+                report("build_failed", diagnostic="container_start")
     elif not running:
-        report("build_failed" if status == "building" else "health_failed")
+        if status == "building":
+            report("build_failed", diagnostic=build_failure_reason(name))
+        else:
+            report("health_failed", diagnostic="container_exit")
     else:
         try:
             observation = probe_container(name)
@@ -158,17 +174,18 @@ def reconcile(api: ManagerApi, workspaces: Path) -> None:
         if result is not None and (result["task_id"], result["content_sha256"], result["builder_image_id"]) != (
             run["task_id"], run["content_sha256"], run["builder_image_id"],
         ):
-            report("build_failed" if status == "building" else "health_failed")
+            report("build_failed" if status == "building" else "health_failed", diagnostic="identity")
         elif status == "building" and result is not None:
             report("built", result["output_sha256"])
         elif status == "checking" and result and observation["healthy"] is True:
             report("healthy", result["output_sha256"])
         elif status == "building" and time() - run["started_at"] >= 120:
-            report("build_failed")
+            report("build_failed", diagnostic="build_timeout")
         elif status == "checking" and time() - run["built_at"] >= 15:
-            report("health_failed")
+            report("health_failed", diagnostic="http_timeout")
         elif status == "ready" and (not observation["healthy"] or not result or result["output_sha256"] != run["output_sha256"]):
-            report("health_failed")
+            diagnostic = "identity" if result and result["output_sha256"] != run["output_sha256"] else "http_unavailable"
+            report("health_failed", diagnostic=diagnostic)
 
 
 def main() -> int:

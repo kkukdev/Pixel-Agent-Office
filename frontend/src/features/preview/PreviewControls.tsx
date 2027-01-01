@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 
 import { getErrorMessage } from '../../shared/api/apiClient'
 import { AlertBanner, Button } from '../../shared/ui'
+import { ArtifactAction, savePreviewArtifact } from '../artifacts'
+import { PreviewConsole } from '../console'
 import { changePreview, previewLabels, readPreview, type PreviewState } from './previewApi'
 import './PreviewControls.css'
 
@@ -11,13 +13,14 @@ interface PreviewControlsProps {
     projectId: string
     taskId: string
     contentSha256: string
+    onArtifactSaved: () => void
 }
 
 const activeStatuses = new Set(['queued', 'building', 'checking', 'ready', 'stopping'])
 const terminalStatuses = new Set(['stopped', 'expired', 'build_failed', 'health_failed'])
 
 /** 스냅샷마다 독립적으로 폴링하고 실행 전이 중에 이전 열기 주소를 숨김 */
-export function PreviewControls({ projectId, taskId, contentSha256 }: PreviewControlsProps) {
+export function PreviewControls({ projectId, taskId, contentSha256, onArtifactSaved }: PreviewControlsProps) {
     const [state, setState] = useState<PreviewState | null>(null)
     const [readError, setReadError] = useState<string | null>(null)
     const [actionError, setActionError] = useState<string | null>(null)
@@ -67,7 +70,8 @@ export function PreviewControls({ projectId, taskId, contentSha256 }: PreviewCon
         } finally {
             if (!controller.signal.aborted) {
                 current.current = null
-                setState(null)
+                // 같은 실행을 중지할 때 콘솔 구독을 유지하고 이전 링크만 제거
+                setState((value) => value && { ...value, open_url: null })
                 setBusy(false)
             }
         }
@@ -99,6 +103,13 @@ export function PreviewControls({ projectId, taskId, contentSha256 }: PreviewCon
                 <p className="workspace-note">Preview 인증 주소를 사용할 수 없습니다.</p>
             )}
             {(actionError || readError) && <AlertBanner compact>{actionError || readError}</AlertBanner>}
+            {run && matches && <>
+                <PreviewConsole key={run.run_id} projectId={projectId} taskId={taskId} contentSha256={contentSha256} runId={run.run_id} />
+                {!busy && !readError && (run.status === 'ready' || terminalStatuses.has(run.status)) && (
+                    <ArtifactAction key={`${run.run_id}/${run.status}`} label="Preview 리포트 보관" onComplete={onArtifactSaved}
+                        execute={(signal) => savePreviewArtifact({ projectId, taskId, contentSha256 }, run.run_id, signal)} />
+                )}
+            </>}
         </section>
     )
 }

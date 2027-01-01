@@ -9,13 +9,13 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, RowMapping
 
 from app.modules.previews.approval import PreviewBuildApproval
+from app.modules.previews.console_events import BUILD_DIAGNOSTICS, HEALTH_DIAGNOSTICS, Diagnostic, Status, append_event
 from app.modules.runtimes.contracts import ExecutionId, RuntimeContract
 from app.modules.workspaces.workspace_store import ContentSha, WorkspaceOwner
 
 
 TTL_SECONDS = 900
 ACTIVE = ("building", "checking", "ready", "stopping")
-Status = Literal["queued", "building", "checking", "ready", "stopping", "stopped", "expired", "build_failed", "health_failed"]
 ImageId = Annotated[str, Field(pattern=r"^sha256:[a-f0-9]{64}$")]
 
 
@@ -57,17 +57,21 @@ class PreviewReport(RuntimeContract):
     builder_image_id: ImageId
     outcome: Literal["built", "healthy", "build_failed", "health_failed", "removed"]
     output_sha256: ContentSha | None = None
+    diagnostic: Diagnostic | None = None
 
 
 def _sweep(connection: Connection, now: int) -> None:
     """상태 결정 앞에 SQLite 쓰기 잠금을 얻고 TTL·승인 만료를 처리"""
-    connection.execute(text("""
+    expired = connection.execute(text("""
         UPDATE preview_runs SET
             terminal_status = CASE WHEN status = 'queued' THEN NULL ELSE 'expired' END,
             status = CASE WHEN status = 'queued' THEN 'expired' ELSE 'stopping' END
         WHERE (status IN ('queued','building','checking','ready') AND expires_at <= :now)
            OR (status = 'queued' AND json_extract(approval_json, '$.expires_at') <= :now)
-    """), {"now": now})
+        RETURNING run_id, status
+    """), {"now": now}).all()
+    for run_id, status in expired:
+        append_event(connection, run_id, status, now)
 
 
 def _get(connection: Connection, run_id: str) -> RowMapping:
@@ -100,6 +104,14 @@ def _owned(connection: Connection, run_id: str, owner: WorkspaceOwner) -> Previe
     if any(getattr(job.approval, field) != value for field, value in owner.model_dump().items()):
         raise LookupError
     return job
+
+
+def read_console_run(connection: Connection, run_id: str, owner: WorkspaceOwner, snapshot_sha: str) -> PreviewRun:
+    """작업·스냅샷과 동일한 실행의 콘솔 조회 범위 반환"""
+    job = _owned(connection, run_id, owner)
+    if job.run.content_sha256 != snapshot_sha:
+        raise LookupError
+    return job.run
 
 
 def read_job_for_repository(
@@ -153,18 +165,23 @@ def start_run(connection: Connection, approval: PreviewBuildApproval, previous_r
         VALUES (:id, :task, :project, :approval, :previous, 'queued', :now, :expires)
     """), {"id": run_id, "task": approval.task_id, "project": approval.project_id, "approval": approval.model_dump_json(),
            "previous": previous_run_id, "now": now, "expires": now + TTL_SECONDS})
+    append_event(connection, run_id, "queued", now)
     return _job(_get(connection, run_id)).run
 
 
 def stop_run(connection: Connection, owner: WorkspaceOwner, run_id: str) -> PreviewRun:
     """예약은 즉시 취소하고 실제 컨테이너가 있을 수 있는 실행은 정리 대기로 전환"""
-    _sweep(connection, int(time()))
+    now = int(time())
+    _sweep(connection, now)
     _owned(connection, run_id, owner)
-    connection.execute(text("""
+    status = connection.execute(text("""
         UPDATE preview_runs SET status = CASE WHEN status = 'queued' THEN 'stopped' ELSE 'stopping' END,
             terminal_status = CASE WHEN status = 'queued' THEN NULL ELSE 'stopped' END
         WHERE run_id = :id AND status IN ('queued','building','checking','ready')
-    """), {"id": run_id})
+        RETURNING status
+    """), {"id": run_id}).scalar_one_or_none()
+    if status is not None:
+        append_event(connection, run_id, status, now)
     return _job(_get(connection, run_id)).run
 
 
@@ -181,6 +198,7 @@ def claim_job(connection: Connection) -> PreviewJob | None:
     if row.status == "queued":
         connection.execute(text("UPDATE preview_runs SET status = 'building', started_at = :now WHERE run_id = :id"),
                            {"id": row.run_id, "now": now})
+        append_event(connection, row.run_id, "building", now)
         row = _get(connection, row.run_id)
     return _job(row)
 
@@ -194,6 +212,11 @@ def report_run(connection: Connection, report: PreviewReport) -> PreviewRun:
     if (run.content_sha256, run.builder_image_id) != (report.content_sha256, report.builder_image_id):
         raise PreviewConflict
     outcome = report.outcome
+    if report.diagnostic is not None and not (
+        (outcome == "build_failed" and report.diagnostic in BUILD_DIAGNOSTICS)
+        or (outcome == "health_failed" and report.diagnostic in HEALTH_DIAGNOSTICS)
+    ):
+        raise PreviewConflict
     status, terminal, built, ready, digest = run.status, row.terminal_status, run.built_at, run.ready_at, run.output_sha256
     if outcome == "built" and status == "building" and report.output_sha256 is not None:
         status, built, digest = "checking", now, report.output_sha256
@@ -212,4 +235,5 @@ def report_run(connection: Connection, report: PreviewReport) -> PreviewRun:
         UPDATE preview_runs SET status = :status, terminal_status = :terminal, built_at = :built,
             ready_at = :ready, output_sha256 = :digest WHERE run_id = :id
     """), {"status": status, "terminal": terminal, "built": built, "ready": ready, "digest": digest, "id": run.run_id})
+    append_event(connection, run.run_id, status, now, report.diagnostic)
     return _job(_get(connection, run.run_id)).run

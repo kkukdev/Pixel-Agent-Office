@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { getErrorMessage } from '../../shared/api/apiClient'
 import { AlertBanner, Badge, Button } from '../../shared/ui'
+import { ArtifactAction, saveDiffArtifact } from '../artifacts'
 import { downloadWorkspaceFile, readWorkspaceDiff, readWorkspaceFile, readWorkspaceTree, type WorkspaceDiff, type WorkspaceSnapshot } from './workspaceApi'
 import { useWorkspaceRead, type WorkspaceRead } from './useWorkspaceRead'
 
@@ -120,7 +121,9 @@ function diffLineTone(line: string): string | undefined {
 }
 
 /** 두 봉인본의 변경 유형과 줄 단위 diff를 읽기 전용으로 표시 */
-export function WorkspaceDiffPanel({ snapshot, base, path }: { snapshot: WorkspaceSnapshot; base: WorkspaceSnapshot; path: string }) {
+export function WorkspaceDiffPanel({ snapshot, base, path, onArtifactSaved }: {
+    snapshot: WorkspaceSnapshot; base: WorkspaceSnapshot; path: string; onArtifactSaved: () => void
+}) {
     const load = useCallback((signal: AbortSignal) => readWorkspaceDiff(snapshot, base, path, signal), [snapshot, base, path])
     const { state, retry } = useWorkspaceRead(load)
     if (state.status !== 'ready') return <WorkspaceReadStatus state={state} loading="변경 사항을 불러오는 중입니다." retry={retry} />
@@ -129,6 +132,12 @@ export function WorkspaceDiffPanel({ snapshot, base, path }: { snapshot: Workspa
     return (
         <>
             <Badge tone={change === 'added' ? 'success' : change === 'deleted' ? 'danger' : 'neutral'}>{changeLabels[change]}</Badge>
+            {patch && <ArtifactAction key={`${snapshot.content_sha256}/${base.task_id}/${base.content_sha256}/${path}`}
+                label="변경 사항 보관" onComplete={onArtifactSaved}
+                execute={(signal) => saveDiffArtifact(
+                    { projectId: snapshot.project_id, taskId: snapshot.task_id, contentSha256: snapshot.content_sha256 },
+                    { projectId: base.project_id, taskId: base.task_id, contentSha256: base.content_sha256 }, path, signal,
+                )} />}
             {patch && (
                 <pre className="workspace-code" tabIndex={0} aria-label="파일 변경 사항"><code>
                     {rows.map((line, index) => (

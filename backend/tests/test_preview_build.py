@@ -98,6 +98,7 @@ class PreviewBuildTests(TestCase):
             result["builder_image_id"] = "sha256:" + "f" * 64
             controller.reconcile(api, self.root)
             self.assertEqual(api.post.call_args.args[1]["outcome"], "health_failed")
+            self.assertEqual(api.post.call_args.args[1]["diagnostic"], "identity")
             start.assert_not_called()
 
             run["status"] = "stopping"
@@ -109,6 +110,22 @@ class PreviewBuildTests(TestCase):
             controller.reconcile(api, self.root)
             docker.assert_called_with("rm", "--force", f"pao-preview-{run['run_id']}")
             self.assertEqual(api.post.call_args.args[1]["outcome"], "removed")
+
+    def test_builder_failure_codes_are_reported_without_exception_text(self) -> None:
+        """분리 실행의 허용 종료 코드로만 빌드 실패 원인 보고"""
+        preview, controller = self.server, self.controller
+        with (patch.dict(os.environ, {"PREVIEW_RUN_EXPIRES_AT": str(int(time()) + 60), "PREVIEW_APPROVED_IMAGE_ID": IMAGE_ID}),
+              patch.object(preview, "prepared_build", side_effect=preview.BuildError("fixture-sensitive-value"))):
+            exit_code = preview.main()
+        self.assertEqual(exit_code, preview.BUILD_EXIT_CODES["vite"])
+        run = {"run_id": str(uuid4()), "task_id": self.snapshot.task_id, "content_sha256": self.snapshot.content_sha256,
+               "builder_image_id": IMAGE_ID, "status": "building"}
+        api = Mock()
+        api.post.return_value = {"run": run}
+        with (patch.object(controller, "inspect_run", return_value=False), patch.object(controller, "docker", return_value=str(exit_code))):
+            controller.reconcile(api, self.root)
+        self.assertEqual(api.post.call_args.args[1]["diagnostic"], "vite")
+        self.assertNotIn("fixture-sensitive-value", str(api.post.call_args))
 
     def test_static_probe_separates_build_result_from_http_health(self) -> None:
         """로컬 루프백 HEAD로 빌드 증거와 정적 인덱스 준비 상태를 개별 확인"""

@@ -24,7 +24,7 @@ from app.infrastructure.github import github_checkout, github_client
 from app.modules.artifacts import artifact_store, artifacts_router, maintenance
 from app.modules.auth import access_auth
 from app.modules.orchestration import snapshot_qa_service
-from app.modules.previews import entry, lifecycle, manager_router
+from app.modules.previews import console_events, console_router, entry, lifecycle, manager_router
 from app.modules.projects.projects_router import get_reviewable_repositories
 from app.modules.projects.repository_settings import AllowedRepository
 from app.modules.runtimes.contracts import RuntimeWorkspace
@@ -379,6 +379,80 @@ class WorkspaceFlowTests(runtime_ui.RuntimeScreenFixture):
             self.assertEqual((payload["status"], payload["run_id"]), ("build_failed", run["run_id"]))
             self.assertNotIn("approval", payload)
             self.assertEqual(self.client.post(report, headers=headers, json=request).json(), meta)
+
+    def test_preview_console_resumes_batched_diagnostics_and_rejects_raw_text(self) -> None:
+        """동일 실행 SSE 승인·배치 제한·이전 커서 재생과 원문 차단 검증"""
+        url, snapshot = self._seal_fixture(self.first, {"index.html": "<p>console</p>"})
+        image = "sha256:" + "c" * 64
+        self.repositories[self.first.project_id] = self.first.model_copy(update={"preview_builder_image_id": image})
+        host = {"Authorization": "Bearer " + "p" * 32}
+        query = {"content_sha256": snapshot["content_sha256"]}
+
+        def read_frames(response: httpx2.Response) -> list[dict]:
+            """브라우저가 받는 SSE의 타입·커서·JSON 묶음 확인"""
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers["x-accel-buffering"], "no")
+            frames = []
+            for record in response.text.split("\n\n"):
+                if not record:
+                    continue
+                self.assertIn("event: preview_console_batch", record)
+                fields = dict(line.split(": ", 1) for line in record.splitlines())
+                frame = json.loads(fields["data"])
+                self.assertEqual(int(fields["id"]), frame["events"][-1]["seq"])
+                frames.append(frame)
+            return frames
+
+        with (patch.dict(environ, {"PREVIEW_MANAGER_TOKEN": "p" * 32}),
+              patch.object(console_router, "WINDOW_SECONDS", 0)):
+            run = self.client.post(f"{url}/preview/runs", json={**query, "profile": "vite-static-v1"},
+                                   headers={"X-Office-Action": "preview-start"}).json()
+            endpoint = f"{url}/preview/runs/{run['run_id']}/console"
+            first = read_frames(self.client.get(endpoint, params=query))[0]
+            self.assertEqual((first["build"], first["http"], first["events"][0]["status"]), ("pending", "not_run", "queued"))
+            cursor = first["events"][-1]["seq"]
+            with patch.object(runtime_ui.app, "dependency_overrides", {}):
+                self.assertEqual(self.client.get(endpoint, params=query).status_code, 401)
+            self.assertEqual(self.client.get(endpoint, params={"content_sha256": "2" * 64}).status_code, 404)
+            self.assertEqual(self.client.get(endpoint, params=query, headers={"Last-Event-ID": "invalid"}).status_code, 422)
+            runtime_ui.app.dependency_overrides[get_reviewable_repositories] = lambda: {}
+            self.assertEqual(self.client.get(endpoint, params=query).status_code, 404)
+            runtime_ui.app.dependency_overrides[get_reviewable_repositories] = lambda: self.repositories
+            self.client.post("/api/internal/preview/claim", headers=host)
+            proof = {**query, "run_id": run["run_id"], "builder_image_id": image}
+            self.assertEqual(self.client.post("/api/internal/preview/report", headers=host,
+                json={**proof, "outcome": "build_failed", "diagnostic": "fixture-secret/" + "x" * 5000}).status_code, 422)
+            self.assertEqual(self.client.post("/api/internal/preview/report", headers=host,
+                json={**proof, "outcome": "build_failed", "diagnostic": "vite"}).status_code, 200)
+            self.assertEqual(self.client.post("/api/internal/preview/report", headers=host,
+                json={**proof, "outcome": "removed"}).status_code, 200)
+            replay = self.client.get(endpoint, params=query, headers={"Last-Event-ID": str(cursor)})
+            self.assertNotIn("fixture-secret", replay.text)
+            frame = read_frames(replay)[0]
+            self.assertEqual((frame["build"], frame["http"]), ("failed", "not_run"))
+            self.assertEqual([(item["status"], item["diagnostic"]) for item in frame["events"]],
+                             [("building", None), ("stopping", "vite"), ("build_failed", None)])
+            cursor = frame["events"][-1]["seq"]
+            self.assertEqual(read_frames(self.client.get(endpoint, params=query, headers={"Last-Event-ID": str(cursor)})), [])
+            with self.engine.begin() as connection:
+                for _ in range(console_events.BATCH_SIZE + 2):
+                    console_events.append_event(connection, run["run_id"], "build_failed", 1)
+            large = read_frames(self.client.get(endpoint, params=query, headers={"Last-Event-ID": str(cursor)}))[0]
+            self.assertEqual(len(large["events"]), console_events.BATCH_SIZE)
+            tail = read_frames(self.client.get(endpoint, params=query, headers={"Last-Event-ID": str(large["events"][-1]["seq"])}))[0]
+            self.assertEqual(len(tail["events"]), 2)
+            self.assertGreater(tail["events"][0]["seq"], large["events"][-1]["seq"])
+            another = self.client.post(f"{url}/preview/runs", json={**query, "profile": "vite-static-v1"},
+                                       headers={"X-Office-Action": "preview-start"}).json()
+            self.client.post("/api/internal/preview/claim", headers=host)
+            proof["run_id"] = another["run_id"]
+            steps = ({"outcome": "built", "output_sha256": "e" * 64},
+                     {"outcome": "health_failed", "diagnostic": "http_timeout"}, {"outcome": "removed"})
+            for step in steps:
+                self.assertEqual(self.client.post("/api/internal/preview/report", headers=host, json={**proof, **step}).status_code, 200)
+            health = read_frames(self.client.get(endpoint.replace(run["run_id"], another["run_id"]), params=query))[0]
+            self.assertEqual((health["build"], health["http"]), ("passed", "failed"))
+            self.assertEqual([item["diagnostic"] for item in health["events"] if item["diagnostic"]], ["http_timeout"])
 
     def test_read_api_rechecks_access_and_rejects_archive_links(self) -> None:
         """실제 엔드포인트의 인증·프로젝트 격리와 링크 포함 봉인본 거절"""

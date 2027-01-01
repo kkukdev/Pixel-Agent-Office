@@ -87,6 +87,8 @@ Alembic `0023`의 PM 스냅샷 참조·단계 산출물 요약·인계 메시지
 
 Alembic `0024`부터는 PM QA의 전송 승인 자료, 판정 및 사용자 결정도 같은 백업에 포함됩니다. QA를 요청한 계획이 존재하면 `0023`으로의 다운그레이드가 중단됩니다. [PM QA 마이그레이션](../../backend/migrations/versions/0024_create_pm_snapshot_qa.py)
 
+Alembic `0027`의 Preview 콘솔 단계와 진단 코드도 SQLite에 보관됩니다. 각 실행의 전문 출력은 백업에 포함되지 않습니다. [Preview 콘솔 마이그레이션](../../backend/migrations/versions/0027_create_preview_console_events.py)
+
 ## 별도 디렉터리에서 시험 복원
 
 `backup_dir`를 신뢰할 수 있는 백업의 출력 경로로 바꿉니다. 체크섬을 먼저 확인한 뒤 생성한 새 디렉터리에 압축을 풀고 SQLite를 읽기 전용으로 검사합니다. 운영 예약 실행이나 GitHub 리뷰 게시를 피하기 위해 시험 복원은 파일 검증까지만 수행합니다.

@@ -9,6 +9,7 @@ from app.modules.artifacts.artifacts_router import artifact_router
 from app.modules.auth.github_auth import github_auth_router
 from app.modules.reviews.github_webhook import github_webhook_router
 from app.modules.office.office_router import office_router
+from app.modules.previews.console_router import console_router
 from app.modules.previews.manager_router import preview_manager_router
 from app.core.operational_log import configure_api_logging, log_event
 from app.modules.operations.operations_router import operations_router
@@ -46,6 +47,7 @@ app.include_router(projects_router)
 app.include_router(workspace_router)
 app.include_router(artifact_router)
 app.include_router(preview_manager_router)
+app.include_router(console_router)
 app.include_router(provider_settings_router)
 app.include_router(search_settings_router)
 app.include_router(runtime_router)

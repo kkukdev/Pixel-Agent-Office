@@ -174,6 +174,28 @@ class RuntimeStorageTests(unittest.TestCase):
             self.assertEqual(set(inspect(connection).get_table_names()), pre_upgrade_tables)
             self.assertEqual(connection.execute(text("SELECT * FROM preview_runs")).all(), preview_baseline)
 
+    def test_preview_console_migration_preserves_legacy_preview_status(self) -> None:
+        """기존 Preview 상태 한 건만 복원하고 신규 전이 이력을 보호"""
+        command.upgrade(self.config, "0026")
+        with self.engine.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO preview_runs (run_id, task_id, project_id, approval_json, status, created_at, expires_at)
+                VALUES ('fixture-run', :task, 'fixture', '{}', 'expired', 1, 2)
+            """), {"task": self.task_id})
+            baseline = connection.execute(text("SELECT * FROM preview_runs")).all()
+        command.upgrade(self.config, "0027")
+        with self.engine.begin() as connection:
+            self.assertEqual(connection.execute(text("SELECT * FROM preview_runs")).all(), baseline)
+            self.assertEqual(connection.execute(text("""
+                SELECT run_id, status, diagnostic FROM preview_console_events
+            """)).all(), [("fixture-run", "expired", None)])
+            connection.execute(text("""
+                INSERT INTO preview_console_events (run_id, status, observed_at)
+                VALUES ('fixture-run', 'stopped', 3)
+            """))
+        with self.assertRaisesRegex(RuntimeError, "콘솔 전이 이력"):
+            command.downgrade(self.config, "0026")
+
     def test_reservation_replays_by_sequence_and_blocks_stale_attempts(self) -> None:
         """동일 임대 예약 멱등, 재생 커서, 새 임대의 시도 추가와 이전 응답 거절 검증"""
         command.upgrade(self.config, "head")

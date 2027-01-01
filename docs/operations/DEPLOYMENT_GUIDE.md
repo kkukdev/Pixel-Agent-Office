@@ -212,6 +212,16 @@ docker compose run --rm --no-deps worker python -m app.modules.artifacts.mainten
 
 같은 Python 환경과 DB를 직접 사용하는 운영에서는 `backend/`에서 `python -m app.modules.artifacts.maintenance --purge-expired`를 실행합니다. 백업 및 복원은 [수동 백업과 복원](BACKUP_AND_RECOVERY.md#백업-만들기)을 따릅니다.
 
+### 읽기 전용 Preview 콘솔
+
+**Workspace Explorer → Live Preview → Preview 콘솔**에서 같은 스냅샷의 실행 단계와 정적 빌드·내부 HTTP 검사 결과를 확인합니다. 빌더의 고정 종료 코드로 격리·입력·Vite·시간 초과·산출물 검증 실패를 구별합니다. 컨트롤러의 HTTP 확인 실패와 실행 식별자 불일치도 별도 진단으로 표시됩니다. 원시 stdout·stderr, 호스트 경로, 자격 증명 및 저장소의 임의 문자열은 콘솔 데이터에 포함하지 않습니다.
+
+콘솔은 해당 실행의 `GET /api/projects/{project_id}/workspaces/{task_id}/preview/runs/{run_id}/console?content_sha256=<봉인 SHA-256>`을 구독합니다. 한 이벤트는 최대 16개의 상태 기록을 포함하며, 재연결은 `Last-Event-ID` 이후부터 재생합니다. 화면은 최대 64줄을 유지합니다. 관리자 세션과 프로젝트·봉인본 접근권은 연결과 재생 과정에서 다시 확인합니다. [SSE 이벤트 형식](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events)
+
+준비 또는 정리 완료 상태에서 **Preview 리포트 보관**, 파일 비교에서 **변경 사항 보관**을 선택합니다. 같은 스냅샷의 **산출물** 목록에서 파일 크기와 만료 시각을 확인하고 내려받을 수 있습니다.
+
+콘솔을 배포할 때는 API DB에 Alembic `0027`을 적용하고 호스트 컨트롤러와 빌더 이미지를 갱신합니다. 이전 실행의 콘솔에는 마이그레이션 시 관측한 최종 상태부터 표시됩니다.
+
 ### 작업별 Runner 승인 검증
 
 1. 전용 검증 저장소의 고정 커밋에 결과에 표시해도 되는 4 KiB 이하 UTF-8 `workspace.txt`를 준비합니다. 프로젝트에 `workspace_checkout: true`를 지정하고 허용 프로필에 `workspace-check` (`runtime: fixture`)를 추가합니다.

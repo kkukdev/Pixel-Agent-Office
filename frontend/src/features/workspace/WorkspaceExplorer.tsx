@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 
 import { AlertBanner, Badge, Button, Panel, Tabs } from '../../shared/ui'
+import { ArtifactPanel } from '../artifacts'
 import { PreviewControls } from '../preview'
 import { readWorkspaceSnapshot, WORKSPACE_TASK_ID, type WorkspaceSnapshot } from './workspaceApi'
 import { useWorkspaceRead } from './useWorkspaceRead'
@@ -24,6 +25,9 @@ export function WorkspaceExplorer({ projectId, taskId }: { projectId: string; ta
 
 /** 작업에 봉인된 스냅샷을 조회하고 없거나 거절된 경우의 안내 표시 */
 function CurrentWorkspace({ projectId, taskId }: { projectId: string; taskId: string }) {
+    const [artifactRevision, setArtifactRevision] = useState(0)
+    /** 보관 성공 뒤 열려 있는 산출물 목록 갱신 */
+    const refreshArtifacts = useCallback(() => setArtifactRevision((value) => value + 1), [])
     const load = useCallback((signal: AbortSignal) => readWorkspaceSnapshot(projectId, taskId, signal), [projectId, taskId])
     const { state, retry } = useWorkspaceRead(load)
     const latest = useWorkspaceSnapshotEvents(projectId, taskId)
@@ -47,9 +51,11 @@ function CurrentWorkspace({ projectId, taskId }: { projectId: string; taskId: st
                     새 스냅샷이 있습니다. 현재 탐색은 선택한 스냅샷에 고정되어 있습니다.
                 </AlertBanner>
             )}
-            <PreviewControls key={state.data.content_sha256} projectId={projectId} taskId={taskId}
-                contentSha256={state.data.content_sha256} />
-            <WorkspaceBrowser snapshot={state.data} />
+            <PreviewControls key={`preview/${state.data.content_sha256}`} projectId={projectId} taskId={taskId}
+                contentSha256={state.data.content_sha256} onArtifactSaved={refreshArtifacts} />
+            <ArtifactPanel key={`artifacts/${state.data.content_sha256}`} projectId={projectId} taskId={taskId}
+                contentSha256={state.data.content_sha256} revision={artifactRevision} />
+            <WorkspaceBrowser snapshot={state.data} onArtifactSaved={refreshArtifacts} />
         </>
     )
 }
@@ -90,7 +96,7 @@ function WorkspaceCompareForm({ taskId, baseTaskId, onCompare }: {
 }
 
 /** 현재·기준 스냅샷과 탐색 중인 폴더·파일·미리보기 조합 관리 */
-function WorkspaceBrowser({ snapshot }: { snapshot: WorkspaceSnapshot }) {
+function WorkspaceBrowser({ snapshot, onArtifactSaved }: { snapshot: WorkspaceSnapshot; onArtifactSaved: () => void }) {
     const { project_id: projectId, task_id: taskId, workspace_id: workspaceId } = snapshot
     const [baseTaskId, setBaseTaskId] = useState<string | null>(null)
     const [treeSide, setTreeSide] = useState<TreeSide>('current')
@@ -186,7 +192,8 @@ function WorkspaceBrowser({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                     <div className="workspace-preview-body" id={previewId} role={base ? 'tabpanel' : undefined}
                         aria-label={base ? preview === 'diff' ? '변경 사항' : '파일' : undefined}>
                         {!source ? null : !file ? <p className="workspace-note">목록에서 파일을 선택해 주세요.</p>
-                            : preview === 'diff' && base ? <WorkspaceDiffPanel snapshot={snapshot} base={base} path={file} />
+                            : preview === 'diff' && base ? <WorkspaceDiffPanel snapshot={snapshot} base={base} path={file}
+                                onArtifactSaved={onArtifactSaved} />
                                 : <WorkspaceFilePanel snapshot={source} path={file} />}
                     </div>
                 </Panel>
