@@ -4,10 +4,14 @@ import ipaddress
 import select
 import socket
 from contextlib import ExitStack, contextmanager
-from socketserver import BaseRequestHandler, TCPServer
-from threading import Thread
+from socketserver import BaseRequestHandler, TCPServer, ThreadingMixIn
+from threading import BoundedSemaphore, Thread
 from time import monotonic
 from typing import Iterator
+
+
+CALLBACK_TIMEOUT_SECONDS = 5
+CALLBACK_MAX_CONNECTIONS = 4
 
 
 def runner_host(alias: str, *, compose_network: bool) -> str:
@@ -20,7 +24,7 @@ def runner_host(alias: str, *, compose_network: bool) -> str:
     return str(host)
 
 
-class CallbackRelay(TCPServer):
+class CallbackRelay(ThreadingMixIn, TCPServer):
     """동시 처리와 실행 시간을 제한하는 고정 포트 콜백 전달 서버"""
 
     allow_reuse_address = True
@@ -28,7 +32,26 @@ class CallbackRelay(TCPServer):
     def __init__(self, address: tuple[str, int], target_port: int) -> None:
         """공식 App Server 루프백의 고정 대상 포트 저장"""
         self.target_port = target_port
+        self.slots = BoundedSemaphore(CALLBACK_MAX_CONNECTIONS)
         super().__init__(address, CallbackHandler)
+
+    def process_request(self, request: socket.socket, client_address: tuple[str, int]) -> None:
+        """브라우저의 선행 연결이 다음 콜백을 지연하지 않도록 제한적으로 병렬 처리"""
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request: socket.socket, client_address: tuple[str, int]) -> None:
+        """연결 정리 뒤 슬롯 반환"""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
     def handle_error(self, request: socket.socket, client_address: tuple[str, int]) -> None:
         """인증 요청의 원문을 서비스 로그에 남기지 않고 연결 종료"""
@@ -41,8 +64,12 @@ class CallbackHandler(BaseRequestHandler):
 
     def handle(self) -> None:
         """양방향 전달과 반쪽 연결 종료를 고정 시간 안에서 처리"""
-        deadline = monotonic() + 5
-        with socket.create_connection(("127.0.0.1", self.server.target_port), timeout=1) as upstream:
+        deadline = monotonic() + CALLBACK_TIMEOUT_SECONDS
+        # 브라우저가 실제 요청을 보낸 뒤 공식 리스너에 연결하여 빈 선행 연결 전달 방지
+        readable, _, _ = select.select([self.request], [], [], CALLBACK_TIMEOUT_SECONDS)
+        if not readable or not self.request.recv(1, socket.MSG_PEEK) or (remaining := deadline - monotonic()) <= 0:
+            return
+        with socket.create_connection(("127.0.0.1", self.server.target_port), timeout=min(1, remaining)) as upstream:
             peers = {self.request: upstream, upstream: self.request}
             while peers and (remaining := deadline - monotonic()) > 0:
                 readable, _, _ = select.select(peers, [], [], remaining)

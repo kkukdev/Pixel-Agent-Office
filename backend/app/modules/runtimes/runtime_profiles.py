@@ -23,6 +23,10 @@ from app.modules.runtimes.contracts import (
 RUNTIME_PROFILES_PATH = PROJECT_ROOT / "config" / "runtime-profiles.yaml"
 DEFAULT_API_PROFILE = "existing-api"
 LEGACY_RUNNER_ID = "legacy"
+COMPOSE_RUNNER_ENDPOINTS: dict[SubscriptionKind, tuple[str, int]] = {
+    "codex_cli": ("pao-codex-internal", 8081),
+    "antigravity_cli": ("pao-antigravity-internal", 8080),
+}
 _write_lock = Lock()
 
 
@@ -77,7 +81,7 @@ class ProjectRuntimeRules(RuntimeContract):
 
 
 class RuntimeRunnerDefinition(RuntimeContract):
-    """운영자가 준비한 공급자별 실행기의 루프백 포트 선언"""
+    """운영자가 준비한 공급자별 루프백 또는 Compose 내부 주소 선언"""
 
     runtime: SubscriptionKind
     port: Annotated[int, Field(ge=1, le=65535)]
@@ -86,8 +90,7 @@ class RuntimeRunnerDefinition(RuntimeContract):
     @model_validator(mode="after")
     def check_compose_endpoint(self) -> "RuntimeRunnerDefinition":
         """운영 Compose에서는 공급자별 내부 DNS와 고정 포트만 선택 허용"""
-        endpoints = {"codex_cli": ("pao-codex-internal", 8081), "antigravity_cli": ("pao-antigravity-internal", 8080)}
-        if self.host != "127.0.0.1" and (self.host, self.port) != endpoints[self.runtime]:
+        if self.host != "127.0.0.1" and (self.host, self.port) != COMPOSE_RUNNER_ENDPOINTS[self.runtime]:
             raise ValueError("공급자에 지정된 내부 실행기 주소를 확인해 주세요.")
         return self
 

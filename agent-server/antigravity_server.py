@@ -147,8 +147,9 @@ class AntigravityRunner(ThreadingHTTPServer):
                 return {"state": "expired"}
             elif action == "cancel" and not self.login.finished.is_set():
                 self.login.cancelled.set()
-            elif action == "submit" and code is not None and not self.login.submit(code):
-                return {"state": "busy"}
+            elif action == "submit" and code is not None:
+                if not self.login.submit(code) and not self.login.finished.is_set():
+                    return {"state": "busy"}
             return self.login.status(include_link=action in ("start", "status"))
         finally:
             self.lock.release()

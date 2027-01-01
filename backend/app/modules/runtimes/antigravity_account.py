@@ -42,8 +42,9 @@ class AntigravityLoginResponse(RuntimeContract):
             url = urlsplit(self.auth_url)
             if (
                 self.state != "pending" or (url.scheme, url.netloc, url.fragment) != ("https", "accounts.google.com", "")
+                or not self.auth_url.startswith("https://accounts.google.com/")
                 or url.path not in ("/o/oauth2/v2/auth", "/o/oauth2/auth") or not url.query
-                or any(not 33 <= ord(char) <= 126 or char == "\\" for char in self.auth_url)
+                or any(not 33 <= ord(char) <= 126 or char in "\\#" for char in self.auth_url)
             ):
                 raise ValueError("공식 Google 동의 주소를 확인할 수 없습니다.")
         return self

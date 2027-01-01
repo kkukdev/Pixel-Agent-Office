@@ -23,7 +23,7 @@ class ComposeLoginTests(unittest.TestCase):
     """인증 공급자 호출 없이 Compose 로그인 제어와 전달 검증"""
 
     def test_callback_reaches_local_upstream(self) -> None:
-        """브라우저 GET과 공식 서버 응답을 동일 포트의 루프백 대상으로 전달"""
+        """브라우저의 선행 연결을 두고도 GET과 공식 서버 응답을 지연 없이 전달"""
         class Callback(BaseHTTPRequestHandler):
             """민감정보 없이 임시 브라우저 콜백에 응답"""
 
@@ -39,17 +39,19 @@ class ComposeLoginTests(unittest.TestCase):
         with HTTPServer(("127.0.0.1", 0), Callback) as upstream:
             with CallbackRelay(("127.0.0.1", 0), upstream.server_port) as relay:
                 worker = Thread(target=upstream.handle_request, daemon=True)
-                forward = Thread(target=relay.handle_request, daemon=True)
-                upstream.timeout = relay.timeout = 2
+                forward = Thread(target=relay.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+                upstream.timeout = 2
                 worker.start()
                 forward.start()
                 client = HTTPConnection("127.0.0.1", relay.server_address[1], timeout=2)
                 try:
-                    client.request("GET", "/auth/callback?state=fixture")
-                    response = client.getresponse()
-                    self.assertEqual((response.status, response.read()), (200, b"callback-verified"))
+                    with socket.create_connection(relay.server_address, timeout=2):
+                        client.request("GET", "/auth/callback?state=fixture")
+                        response = client.getresponse()
+                        self.assertEqual((response.status, response.read()), (200, b"callback-verified"))
                 finally:
                     client.close()
+                    relay.shutdown()
                     worker.join(timeout=2)
                     forward.join(timeout=2)
 
@@ -66,6 +68,9 @@ class ComposeLoginTests(unittest.TestCase):
         self.assertIsNone(login.official_login_url(URL.encode()))
         for source in ("accounts.google.com.example.test", "accounts.google.com:8443", "x@accounts.google.com"):
             self.assertIsNone(login.official_login_url(URL.replace("accounts.google.com", source).encode() + b"\n"))
+        for suffix in (b"#", b"\\broken"):
+            self.assertIsNone(login.official_login_url(URL.encode() + suffix + b"\n"))
+            self.assertEqual(login.official_login_url(URL.encode() + suffix + b"\n" + URL.encode() + b"\n"), URL)
         self.assertEqual(login.official_login_url(b"Go to " + URL.encode() + b"\x1b[0m\r\n"), URL)
 
     def test_login_holds_runner_slot_and_revokes_previous_confirmation(self) -> None:
@@ -84,6 +89,10 @@ class ComposeLoginTests(unittest.TestCase):
             self.assertFalse(session.cancelled.is_set())
             runner.login_request("cancel", session.id, None)
             self.assertTrue(session.cancelled.is_set())
+            session.submit.return_value = False
+            session.finished.set()
+            session.status.return_value = {"state": "cancelled"}
+            self.assertEqual(runner.login_request("submit", session.id, "fixture-code"), {"state": "cancelled"})
 
     @unittest.skipUnless(sys.platform == "linux", "Linux PTY 필요")
     def test_linux_pty_with_synthetic_cli(self) -> None:

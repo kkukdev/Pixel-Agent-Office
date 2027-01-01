@@ -20,10 +20,10 @@ export interface AntigravityLoginState {
 
 /** 현재 계정 연결 응답에 Google 공식 HTTPS 페이지 링크만 허용 */
 function isGoogleLoginUrl(value: unknown): value is string {
-    if (typeof value !== 'string' || value.length > 4096 || /[^!-~]|\\/.test(value)) return false
+    if (typeof value !== 'string' || value.length > 4096 || /[^!-~]|[\\#]/.test(value)) return false
     try {
         const url = new URL(value)
-        return url.origin === 'https://accounts.google.com' && !url.port
+        return value.startsWith('https://accounts.google.com/') && url.origin === 'https://accounts.google.com'
             && (url.pathname === '/o/oauth2/v2/auth' || url.pathname === '/o/oauth2/auth')
             && Boolean(url.search) && !url.username && !url.password && !url.hash
     } catch {

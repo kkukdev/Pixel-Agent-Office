@@ -5,6 +5,7 @@ import re
 import select
 import subprocess
 from contextlib import suppress
+from errno import EIO
 from threading import Event, Lock, Thread
 from time import monotonic
 from urllib.parse import urlsplit
@@ -23,7 +24,7 @@ def official_login_url(output: bytes) -> str | None:
     """제한된 CLI 출력에서 Google 공식 동의 링크만 선택"""
     for match in URL_PATTERN.finditer(output):
         link = match.group().decode("ascii")
-        if len(link) > 4096:
+        if len(link) > 4096 or "\\" in link or "#" in link:
             continue
         try:
             url = urlsplit(link)
@@ -83,7 +84,7 @@ class LoginSession:
         with self.lock:
             if not self.finished.is_set():
                 pending = {"state": "pending", "login_id": self.id}
-                if include_link and self.url and not self.submitted and not self.cancelled.is_set():
+                if include_link and self.url and not self.cancelled.is_set() and monotonic() < self.deadline:
                     pending["auth_url"] = self.url
                 return pending
             return {"state": self.state}
@@ -125,8 +126,10 @@ class LoginSession:
                 chunk = os.read(master, 4096)
             except BlockingIOError:
                 continue
-            except OSError:
+            except OSError as error:
                 # Linux PTY는 자식 종료 직전 EOF 대신 EIO를 반환할 수 있음
+                if error.errno != EIO:
+                    raise
                 self.cancelled.wait(0.05)
                 continue
             total_bytes += len(chunk)

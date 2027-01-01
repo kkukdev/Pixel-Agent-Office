@@ -13,7 +13,7 @@ from app.modules.runtimes.contracts import (
 )
 from app.modules.runtimes.runner_transport import LoopbackRunner, RunnerRequestError
 from app.modules.runtimes.runtime_profiles import (
-    LEGACY_RUNNER_ID, RuntimeProfileSettings, active_runner_id, load_runtime_profiles,
+    COMPOSE_RUNNER_ENDPOINTS, LEGACY_RUNNER_ID, RuntimeProfileSettings, active_runner_id, load_runtime_profiles,
 )
 
 
@@ -67,6 +67,8 @@ class SubscriptionRunner(Protocol):
 
 class SubscriptionRunnerClient(LoopbackRunner):
     """설치 운영자가 연결한 내부 구독 런타임에만 CLI 요청 전달"""
+
+    _allowed_endpoints = frozenset(COMPOSE_RUNNER_ENDPOINTS.values())
 
     def account_status(self, runtime: SubscriptionKind, *, check_account: bool = True) -> RunnerAccountStatus:
         """인증된 루프백 실행기의 공급자와 간단한 로그인 상태 확인"""

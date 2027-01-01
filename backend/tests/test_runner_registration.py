@@ -21,9 +21,11 @@ from app.core import database
 from app.modules.auth.github_auth import require_github_session
 from app.modules.runtimes import runtime_profiles, runtime_router as runtime_routes
 from app.modules.runtimes.contracts import AntigravityModelCatalog, CodexModelCatalog
+from app.modules.runtimes.fixture_client import FixtureRunnerClient
 from app.modules.runtimes.runner_transport import RunnerRequestError
 from app.modules.runtimes.runtime_router import runtime_router
 from app.modules.runtimes.subscription_client import configured_subscription_runner, runner_link
+from app.modules.runtimes.workspace_runner_client import WorkspaceRunnerClient
 
 
 ACTION = {"X-Office-Action": "runtime-runner-update"}
@@ -246,6 +248,8 @@ runners:
         self.assertNotIn("secret", response.text)
         self.agy_account = {"state": "pending", "login_id": login_id, "auth_url": url.replace("accounts.google.com", "example.test")}
         self.assertEqual(self.client.post(path, headers=header, json=start).status_code, 503)
+        self.agy_account["auth_url"] = url + "#"
+        self.assertEqual(self.client.post(path, headers=header, json=start).status_code, 503)
 
     def test_compose_endpoints_are_paired_with_provider_and_fixed_port(self) -> None:
         """운영 설정의 고정 내부 주소와 토큰을 사용하고 임의 호스트 차단"""
@@ -265,6 +269,10 @@ runners:
         for host, port in (("https://example.test", 8081), ("pao-codex-internal", 8080), ("pao-antigravity-internal", 8081)):
             with self.assertRaises(ValueError):
                 runtime_profiles.RuntimeRunnerDefinition(runtime=CODEX, host=host, port=port)
+        # 구독 실행기에서만 Compose 주소를 허용하고 다른 실행기의 기존 루프백 경계 유지
+        for client_type in (FixtureRunnerClient, WorkspaceRunnerClient):
+            with self.assertRaises(ValueError):
+                client_type(port=8081, host="pao-codex-internal", token=CODEX_TOKEN)
 
     def test_codex_account_actions_require_session_header_and_current_binding(self) -> None:
         """관리 세션, 변경 헤더, 요청 형식과 등록된 실행기 일치 검증"""

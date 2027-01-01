@@ -20,35 +20,46 @@ export function AntigravityAccountControls({
     const codeId = useId()
     const codeInput = useRef<HTMLInputElement>(null)
     const activeRequest = useRef<AbortController | null>(null)
+    const actionRevision = useRef(0)
     const [status, setStatus] = useState(initialStatus)
     const [account, setAccount] = useState<AntigravityLoginState | null>(null)
     const [working, setWorking] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [pollError, setPollError] = useState<string | null>(null)
     const loginId = account?.login_id
 
     useEffect(() => () => activeRequest.current?.abort(), [])
 
     useEffect(() => {
-        if (!loginId || working) return
+        if (!loginId) return
         const controller = new AbortController()
         let timer: number
 
         /** 해당 세션만 다시 조회하고 완료 또는 실행기 변경 시 폴링 종료 */
         async function poll() {
+            const revision = actionRevision.current
+            let delay = 1500
             try {
+                if (activeRequest.current) return
                 const latest = await requestAntigravityLogin(runnerId, 'status', controller.signal, loginId)
-                if (controller.signal.aborted) return
+                // 더 최근의 사용자 조작이 시작되면 먼저 보낸 조회 응답은 적용하지 않음
+                if (controller.signal.aborted || revision !== actionRevision.current) return
+                setPollError(null)
                 if (latest.state !== 'busy') setAccount(latest)
-                if (latest.state === 'authenticated') setStatus('authenticated')
-                if (latest.state === 'pending' || latest.state === 'busy') {
-                    timer = window.setTimeout(() => { void poll() }, 1500)
-                } else {
+                if (latest.state === 'authenticated') {
+                    setStatus('authenticated')
+                    setError(null)
+                }
+                if (latest.state !== 'pending' && latest.state !== 'busy') {
+                    delay = 0
                     onAccountChecked()
                 }
             } catch (failure) {
-                if (controller.signal.aborted) return
-                setError(getErrorMessage(failure, 'Google 로그인 상태를 확인하지 못했습니다.'))
-                timer = window.setTimeout(() => { void poll() }, 4000)
+                if (controller.signal.aborted || revision !== actionRevision.current) return
+                setPollError(getErrorMessage(failure, 'Google 로그인 상태를 확인하지 못했습니다.'))
+                delay = 4000
+            } finally {
+                if (!controller.signal.aborted && delay) timer = window.setTimeout(() => { void poll() }, delay)
             }
         }
 
@@ -57,15 +68,17 @@ export function AntigravityAccountControls({
             controller.abort()
             window.clearTimeout(timer)
         }
-    }, [runnerId, loginId, working, onAccountChecked])
+    }, [runnerId, loginId, onAccountChecked])
 
     /** 실행기 변경으로 화면이 해제되면 사용자 조작의 응답 무시 */
     async function run(operation: (signal: AbortSignal) => Promise<void>) {
         if (activeRequest.current || saving) return
         const controller = new AbortController()
         activeRequest.current = controller
+        actionRevision.current += 1
         setWorking(true)
         setError(null)
+        setPollError(null)
         try {
             await operation(controller.signal)
         } catch (failure) {
@@ -140,7 +153,7 @@ export function AntigravityAccountControls({
                 </div>
             )}
             {loginId && !account?.auth_url && <p>공식 로그인 응답을 기다리는 중입니다.</p>}
-            {error && <AlertBanner tone="warning" compact>{error}</AlertBanner>}
+            {(error ?? pollError) && <AlertBanner tone="warning" compact>{error ?? pollError}</AlertBanner>}
         </div>
     )
 }
