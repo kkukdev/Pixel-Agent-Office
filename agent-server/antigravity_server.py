@@ -10,8 +10,11 @@ from pathlib import Path
 from socket import socket
 from threading import Event, Lock
 from time import monotonic, time
+from uuid import UUID
 
 from adapters import antigravity as agy
+from adapters.antigravity_login import CODE_PATTERN, LoginSession
+from compose_connection import runner_host
 from server import ActiveAttempt, FIXTURE_FILE, SOCKET_TIMEOUT_SECONDS, RunnerRequestHandler, attempt_status, parse_attempt
 
 
@@ -20,6 +23,7 @@ STATUS_PATH = "/internal/runtime/status"
 MODELS_PATH = "/internal/runtime/models"
 EXECUTE_PATH = "/internal/runtime/execute"
 CANCEL_PATH = "/internal/runtime/cancel"
+ACCOUNT_PATH = "/internal/runtime/antigravity/account"
 TOKEN_FILE = Path("/run/secrets/agent_server_runtime_token")
 FIXTURE_ID = "poc-fixture"
 FIXTURE_COMMAND = "poc:antigravity-read"
@@ -43,9 +47,12 @@ class AntigravityRunner(ThreadingHTTPServer):
     # 종료 응답 전에 슬롯 정리와 프로세스 종료를 완료
     daemon_threads = False
 
-    def __init__(self, address: tuple[str, int], token: str, expected: str, snapshot_sha: str, *, confirmed: bool) -> None:
+    def __init__(
+        self, address: tuple[str, int], token: str, expected: str, snapshot_sha: str, *,
+        confirmed: bool, compose_network: bool = False,
+    ) -> None:
         """루프백 주소와 내부 인증 및 고정 샘플로 서비스 초기화"""
-        if address[0] != "127.0.0.1" or re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) is None:
+        if (not compose_network and address[0] != "127.0.0.1") or re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) is None:
             raise ValueError("유효한 루프백 주소와 Runner 인증이 필요합니다.")
         self.authorization = f"Bearer {token}"
         self.expected = expected
@@ -53,6 +60,7 @@ class AntigravityRunner(ThreadingHTTPServer):
         self.confirmed = confirmed
         self.lock = Lock()
         self.active: ActiveAttempt | None = None
+        self.login: LoginSession | None = None
         self.attempts: dict[tuple[str, ...], bool] = {}
         self.results: dict[tuple[str, ...], dict] = {}
         self.disabled = False
@@ -69,7 +77,7 @@ class AntigravityRunner(ThreadingHTTPServer):
     def readiness(self, options: agy.ModelOptions) -> dict[str, object]:
         """실행과 동시에 전용 인증 홈을 조회하지 않도록 준비 확인 직렬화"""
         with self.lock:
-            if self.stopping.is_set() or self.active is not None or self.disabled or len(self.attempts) >= MAX_ATTEMPTS:
+            if self._cli_busy() or len(self.attempts) >= MAX_ATTEMPTS:
                 return {"ready": False, "error_code": "configuration"}
             try:
                 state = agy.readiness(options, confirmed=self.confirmed, deadline=monotonic() + PROBE_SECONDS,
@@ -84,7 +92,7 @@ class AntigravityRunner(ThreadingHTTPServer):
     def models(self) -> dict[str, object]:
         """활성 실행과 충돌하지 않는 범위에서 계정의 모델 목록 조회"""
         with self.lock:
-            if self.stopping.is_set() or self.active is not None or self.disabled:
+            if self._cli_busy():
                 return {"models": [], "error_code": "configuration"}
             try:
                 catalog = agy.model_catalog(confirmed=self.confirmed, deadline=monotonic() + PROBE_SECONDS,
@@ -99,7 +107,7 @@ class AntigravityRunner(ThreadingHTTPServer):
     def account_status(self) -> str:
         """공식 로그인 상태를 읽고 작업 중이거나 확인 실패 시 미확인 반환"""
         with self.lock:
-            if self.stopping.is_set() or self.active is not None or self.disabled:
+            if self._cli_busy():
                 return "unknown"
             try:
                 code = agy.login_status(monotonic() + 3, self.stopping)
@@ -114,6 +122,38 @@ class AntigravityRunner(ThreadingHTTPServer):
                 pass
             return "unknown"
 
+    def _cli_busy(self) -> bool:
+        """호출자가 잠근 상태에서 로그인 또는 실행이 전용 홈을 점유하는지 확인"""
+        if self.login is not None:
+            if not self.login.finished.is_set():
+                return True
+            self.disabled |= self.login.cleanup_failed
+        return self.stopping.is_set() or self.active is not None or self.disabled
+
+    def login_request(self, action: str, login_id: str | None, code: str | None) -> dict[str, str]:
+        """동일 실행기에서 로그인 시작과 ID가 일치하는 후속 요청 처리"""
+        if not self.lock.acquire(timeout=0.25):
+            return {"state": "busy"}
+        try:
+            if action == "start":
+                if self.login is not None and not self.login.finished.is_set():
+                    return self.login.status(include_link=True)
+                if self._cli_busy():
+                    return {"state": "busy"}
+                # 계정 변경을 시도한 이후 기존 유료 플랜 수동 확인 재사용 방지
+                self.confirmed = False
+                self.login = LoginSession()
+            elif self.login is None or self.login.id != login_id:
+                return {"state": "expired"}
+            elif action == "cancel" and not self.login.finished.is_set():
+                self.login.cancelled.set()
+            elif action == "submit" and code is not None:
+                if not self.login.submit(code) and not self.login.finished.is_set():
+                    return {"state": "busy"}
+            return self.login.status(include_link=action in ("start", "status"))
+        finally:
+            self.lock.release()
+
     def execute(self, request: dict[str, object], options: agy.ModelOptions) -> dict[str, object]:
         """확정된 샘플을 한 번 읽고 동일 시도에 정규화한 결과 반환"""
         identity = parse_attempt(request["attempt"])
@@ -123,8 +163,7 @@ class AntigravityRunner(ThreadingHTTPServer):
             return {**response, "status": "timed_out", "error_code": "timeout"}
         with self.lock:
             if (
-                self.stopping.is_set() or self.active is not None or self.disabled
-                or identity in self.attempts or len(self.attempts) >= MAX_ATTEMPTS
+                self._cli_busy() or identity in self.attempts or len(self.attempts) >= MAX_ATTEMPTS
             ):
                 return {**response, "status": "failed", "error_code": "configuration"}
             attempt = self.active = ActiveAttempt(identity)
@@ -197,13 +236,15 @@ class AntigravityRequestHandler(RunnerRequestHandler):
     """공통 HTTP 인증 이후 고정 PoC 입력과 명시적 시도만 분배"""
 
     server: AntigravityRunner
-    request_paths = (STATUS_PATH, READINESS_PATH, MODELS_PATH, EXECUTE_PATH, CANCEL_PATH)
+    request_paths = (STATUS_PATH, READINESS_PATH, MODELS_PATH, EXECUTE_PATH, CANCEL_PATH, ACCOUNT_PATH)
     max_request_bytes = 4096
 
     def _dispatch(self, request: object) -> None:
         """경로별 승인된 형태만 받아 실행기에 전달"""
         try:
-            if self.path == STATUS_PATH and isinstance(request, dict) and set(request) == {"attempt"}:
+            if self.path == ACCOUNT_PATH:
+                result = self._account(request)
+            elif self.path == STATUS_PATH and isinstance(request, dict) and set(request) == {"attempt"}:
                 result = self.server.status(request["attempt"])
             elif self.path == STATUS_PATH:
                 if request != {} and (
@@ -242,18 +283,37 @@ class AntigravityRequestHandler(RunnerRequestHandler):
                 result = {"attempt": request["attempt"], "status": "failed", "error_code": error.code}
         self._respond(HTTPStatus.OK, result)
 
+    def _account(self, request: object) -> dict[str, str]:
+        """공식 로그인 조작의 인자만 수용하고 승인 코드 원문은 응답에서 제외"""
+        if not isinstance(request, dict):
+            raise ValueError
+        action = request.get("action")
+        if action == "start" and set(request) == {"action"}:
+            return self.server.login_request(action, None, None)
+        login_id = request.get("login_id")
+        if not isinstance(login_id, str) or str(UUID(login_id)) != login_id:
+            raise ValueError
+        if action in ("status", "cancel") and set(request) == {"action", "login_id"}:
+            return self.server.login_request(action, login_id, None)
+        code = request.get("code")
+        if action == "submit" and set(request) == {"action", "login_id", "code"} and isinstance(code, str) and CODE_PATTERN.fullmatch(code):
+            return self.server.login_request(action, login_id, code)
+        raise ValueError
+
 
 def main() -> None:
     """전용 환경과 계정 소유자 확인 옵션으로 루프백 서버 시작"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--confirm-subscription-only", action="store_true")
+    parser.add_argument("--compose-network", action="store_true")
     args = parser.parse_args()
     try:
         expected = agy.check_isolation()
         snapshot_sha = sha256(FIXTURE_FILE.read_bytes()).hexdigest()
         token = TOKEN_FILE.read_text(encoding="ascii").strip()
-        server = AntigravityRunner(("127.0.0.1", 8080), token, expected, snapshot_sha,
-                                    confirmed=args.confirm_subscription_only)
+        host = runner_host("pao-antigravity-internal", compose_network=args.compose_network)
+        server = AntigravityRunner((host, 8080), token, expected, snapshot_sha,
+                                    confirmed=args.confirm_subscription_only, compose_network=args.compose_network)
     except (OSError, ValueError, agy.AgyError):
         raise SystemExit("Antigravity PoC의 Linux 격리, 샘플 및 내부 토큰 설정을 확인해 주세요.") from None
     for stop_signal in (signal.SIGINT, signal.SIGTERM):
@@ -264,6 +324,11 @@ def main() -> None:
         with server.lock:
             if server.active is not None:
                 server.active.cancelled.set()
+            login = server.login
+            if login is not None:
+                login.cancelled.set()
+        if login is not None and (not login.finished.wait(timeout=5) or login.cleanup_failed):
+            raise SystemExit("Antigravity 공식 로그인 프로세스 종료를 확인하지 못했습니다.")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""외부 리디렉션 없이 인증된 루프백 Runner에 제한된 JSON 전달"""
+"""외부 리디렉션 없이 고정된 내부 Runner에 제한된 JSON 전달"""
 
 import json
 import re
@@ -6,6 +6,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.client import HTTPConnection, HTTPException
+from typing import ClassVar
 
 from pydantic import ValidationError
 
@@ -33,17 +34,21 @@ class RunnerRequestError(RuntimeError):
 
 @dataclass(frozen=True)
 class LoopbackRunner:
-    """외부 호스트나 시스템 프록시를 사용하지 않는 내부 HTTP 연결"""
+    """기본 루프백과 하위 클라이언트가 명시한 주소만 사용하는 내부 HTTP 전송"""
 
+    _allowed_endpoints: ClassVar[frozenset[tuple[str, int]]] = frozenset()
     token: str = field(repr=False)
     port: int
+    host: str = "127.0.0.1"
 
     def __post_init__(self) -> None:
-        """작업 실행 전 내부 Bearer 토큰 형식과 포트 범위 확인"""
+        """작업 실행 전 내부 Bearer 토큰과 신뢰된 주소 확인"""
         if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", self.token) is None:
             raise ValueError("유효한 Agent Server 내부 토큰을 설정해 주세요.")
         if not 1 <= self.port <= 65535:
-            raise ValueError("Agent Server 루프백 포트는 1~65535 범위여야 합니다.")
+            raise ValueError("Agent Server 포트는 1~65535 범위여야 합니다.")
+        if self.host != "127.0.0.1" and (self.host, self.port) not in self._allowed_endpoints:
+            raise ValueError("Agent Server 내부 주소를 확인해 주세요.")
 
     def read_attempt_status(
         self, path: str, attempt: RuntimeAttempt, runtime: RuntimeKind, *, timeout: float,
@@ -61,7 +66,7 @@ class LoopbackRunner:
     def post(self, path: str, payload: dict[str, object], *, timeout: float) -> object:
         """인증된 JSON 요청을 한 번 보내고 제한된 응답 본문만 읽어 반환"""
         try:
-            with closing(HTTPConnection("127.0.0.1", self.port, timeout=timeout)) as client:
+            with closing(HTTPConnection(self.host, self.port, timeout=timeout)) as client:
                 client.request("POST", path, body=json.dumps(payload), headers={
                     "Authorization": f"Bearer {self.token}",
                     "Content-Type": "application/json",

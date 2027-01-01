@@ -13,14 +13,19 @@ profiles:
   # 작업별 봉인본에서 고정 샘플만 읽는 통합 검증 전용 프로필
   # workspace-check: { runtime: fixture }
 
-# 운영자가 준비한 공급자별 루프백 실행기만 등록 목록에 공개
+# 운영자가 준비한 공급자별 내부 실행기만 등록 목록에 공개
 # 토큰은 API와 워커의 환경 변수에 두고 이 파일에는 넣지 않음
 # runners:
 #   antigravity-local: { runtime: antigravity_cli, port: 8080 }
 #   codex-local: { runtime: codex_cli, port: 8081 }
+# 운영 Compose에서 두 실행기를 연결할 때 사용하는 고정 주소
+#   codex-compose: { runtime: codex_cli, host: pao-codex-internal, port: 8081 }
+#   antigravity-compose: { runtime: antigravity_cli, host: pao-antigravity-internal, port: 8080 }
 # 환경 변수 이름 예시
 # AGENT_SERVER_RUNNER_ANTIGRAVITY_LOCAL_TOKEN
 # AGENT_SERVER_RUNNER_CODEX_LOCAL_TOKEN
+# AGENT_SERVER_RUNNER_CODEX_COMPOSE_TOKEN
+# AGENT_SERVER_RUNNER_ANTIGRAVITY_COMPOSE_TOKEN
 # 공급자별 등록은 모델 설정 화면에서 관리. null은 명시적 등록 해제
 # runner_bindings:
 #   antigravity_cli: antigravity-local

@@ -51,7 +51,7 @@ export async function readRunnerSettings(signal: AbortSignal): Promise<RunnerSet
     return data
 }
 
-/** 로그인·로그아웃은 CLI에서 처리한 뒤 현재 Antigravity 실행기 상태만 확인 */
+/** 등록된 Antigravity 실행기의 공식 CLI 로그인 상태 확인 */
 export async function readAntigravityAccountStatus(runnerId: string, signal: AbortSignal): Promise<AntigravityAccountStatus> {
     const query = new URLSearchParams({ runner_id: runnerId })
     const result = await requestJson<{ status?: unknown }>('/api/runtime/runners/antigravity/account?' + query, {

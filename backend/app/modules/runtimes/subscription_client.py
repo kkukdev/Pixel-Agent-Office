@@ -13,7 +13,7 @@ from app.modules.runtimes.contracts import (
 )
 from app.modules.runtimes.runner_transport import LoopbackRunner, RunnerRequestError
 from app.modules.runtimes.runtime_profiles import (
-    LEGACY_RUNNER_ID, RuntimeProfileSettings, active_runner_id, load_runtime_profiles,
+    COMPOSE_RUNNER_ENDPOINTS, LEGACY_RUNNER_ID, RuntimeProfileSettings, active_runner_id, load_runtime_profiles,
 )
 
 
@@ -67,6 +67,8 @@ class SubscriptionRunner(Protocol):
 
 class SubscriptionRunnerClient(LoopbackRunner):
     """설치 운영자가 연결한 내부 구독 런타임에만 CLI 요청 전달"""
+
+    _allowed_endpoints = frozenset(COMPOSE_RUNNER_ENDPOINTS.values())
 
     def account_status(self, runtime: SubscriptionKind, *, check_account: bool = True) -> RunnerAccountStatus:
         """인증된 루프백 실행기의 공급자와 간단한 로그인 상태 확인"""
@@ -136,13 +138,13 @@ class SubscriptionRunnerClient(LoopbackRunner):
 
 
 def runner_link(settings: RuntimeProfileSettings, runtime: SubscriptionKind, runner_id: str) -> SubscriptionRunnerClient:
-    """운영자 포트와 프로세스 환경의 토큰으로 루프백 연결 구성"""
+    """운영자가 허용한 주소와 프로세스 환경의 토큰으로 내부 연결 구성"""
     if runner_id != LEGACY_RUNNER_ID:
         definition = settings.runners.get(runner_id)
         if definition is None or definition.runtime != runtime:
             raise RunnerRequestError("configuration")
         token = getenv(f"AGENT_SERVER_RUNNER_{runner_id.upper().replace('-', '_')}_TOKEN")
-        return SubscriptionRunnerClient(port=definition.port, token=token or "")
+        return SubscriptionRunnerClient(port=definition.port, token=token or "", host=definition.host)
 
     port = getenv("AGENT_SERVER_RUNTIME_PORT")
     token = getenv("AGENT_SERVER_RUNTIME_TOKEN")

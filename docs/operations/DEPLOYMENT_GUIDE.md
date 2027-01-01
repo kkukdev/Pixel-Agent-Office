@@ -82,6 +82,51 @@ LLM과 웹 검색은 [공용 공급자 키 저장소](../../backend/app/infrastr
 
 웹 검색 키는 Tavily 또는 Brave 테스트 검색으로 확인한 뒤 같은 키 파일에 저장합니다. 역할별 검색 모드는 `config/agents.yaml`에 정의된 역할을 기준으로 검증합니다. 본문 추출의 총 문자 예산은 URL 하나의 상한 이상이어야 하며, 총 검색 쿼리 상한은 최대 검색 회전 수 이상이어야 합니다. [검색 설정 서비스](../../backend/app/modules/research/service.py)
 
+### 구독 실행기와 오피스 로그인
+
+[운영 실행기 구성](../../compose.runners.yaml)을 추가하면 관리자 화면에서 공식 계정 로그인을 시작할 수 있습니다. API와 워커가 전용 내부 네트워크로 실행기를 확인합니다. 두 공식 CLI의 패키지와 전용 인증 홈은 실행기에만 마운트됩니다.
+
+1. Linux x86-64 서버에서 [Codex CLI 0.180.0](../../agent-server/README.md#codex-cli-실계정-읽기-검증), [Antigravity CLI 1.6.4](../../agent-server/README.md#antigravity-cli-개인-구독-읽기-poc)를 각각 준비합니다. 각 실행기에 별도 UID/GID `1000:1000`, 권한 `0700`의 전용 홈과 실행 UID가 읽을 수 있는 내부 토큰 파일을 준비합니다. 토큰 값은 서로 다른 URL-safe 문자열(32~128자)을 사용합니다. 공급자별 송신을 허용하는 별도 Docker 네트워크를 준비합니다.
+2. 루트 `.env`에 아래 설정을 추가합니다. 각 환경 변수의 토큰 값은 같은 공급자의 토큰 파일 내용과 일치해야 합니다. 패키지·홈·토큰 파일에는 서버의 실제 절대경로를 사용합니다.
+
+   | 공급자 | 설정 |
+   | --- | --- |
+   | Codex | `AGENT_SERVER_CODEX_PACKAGE`, `AGENT_SERVER_CODEX_HOME`, `AGENT_SERVER_CODEX_TOKEN_FILE`, `AGENT_SERVER_CODEX_NETWORK`, `AGENT_SERVER_RUNNER_CODEX_COMPOSE_TOKEN` |
+   | Antigravity | `AGENT_SERVER_AGY_PACKAGE`, `AGENT_SERVER_AGY_HOME`, `AGENT_SERVER_AGY_TOKEN_FILE`, `AGENT_SERVER_AGY_NETWORK`, `AGENT_SERVER_RUNNER_ANTIGRAVITY_COMPOSE_TOKEN` |
+
+3. 기존 `config/runtime-profiles.yaml`의 `runners:` 아래에 두 실행기를 추가합니다. 파일을 처음 만들면 [프로필 예제](../../config/runtime-profiles.example.yaml)의 `profiles:`도 함께 참고하세요. 같은 공급자의 로컬 ID와 이미 등록된 항목은 화면에서 운영용 ID로 변경할 수 있습니다.
+
+   ```yaml
+   runners:
+     codex-compose: { runtime: codex_cli, host: pao-codex-internal, port: 8081 }
+     antigravity-compose: { runtime: antigravity_cli, host: pao-antigravity-internal, port: 8080 }
+   ```
+
+4. 기존 독립 Codex 실행기를 쓰던 서버에서는 해당 실행기를 먼저 중지해 콜백 포트 1455·1457을 비웁니다. 저장소 루트에서 구성 확인 및 기동을 수행합니다. 운영 실행기 사용 중 업데이트할 때도 같은 두 파일을 지정합니다.
+
+   ```bash
+   docker compose -f compose.yaml -f compose.runners.yaml config --quiet
+   docker compose -f compose.yaml -f compose.runners.yaml up -d --build
+   docker compose -f compose.yaml -f compose.runners.yaml ps
+   ```
+
+5. 브라우저에서 **모델 설정 → 런타임 → 구독 실행기**로 이동한 뒤 `codex-compose`와 `antigravity-compose`를 각각 등록합니다.
+   - **Codex** — 브라우저가 서버와 다른 PC에서 실행 중이면 그 PC에서 아래 SSH 터널을 먼저 열고 **ChatGPT로 로그인**을 누릅니다. 공식 동의 탭에서 로그인하면 Codex App Server가 루프백 콜백을 처리합니다. 콜백 게시 주소는 운영 서버의 `127.0.0.1`입니다. Docker Engine 28 미만에서는 같은 L2 네트워크에서 루프백 게시 포트에 접근할 수 있으므로 호스트 방화벽에서 외부 접근 차단을 확인하세요. [Docker 포트 게시와 루프백](https://docs.docker.com/engine/network/port-publishing/)
+
+     ```bash
+     ssh -N -L 127.0.0.1:1455:127.0.0.1:1455 -L 127.0.0.1:1457:127.0.0.1:1457 user@linux-host
+     ```
+
+   - **Antigravity** — **Google로 로그인**을 누르고, 준비되면 **Google 공식 동의 페이지 열기**를 선택합니다. Google이 표시하는 일회용 승인 코드를 오피스에 입력하면 같은 공식 CLI 세션으로 전달됩니다. 요청은 5분 후 만료됩니다. 계정을 변경할 때는 아래 명령으로 전용 홈에서 로그아웃한 뒤 오피스에서 **Google 연결 확인**을 누릅니다. 공식 링크가 나타나지 않을 때는 같은 절차에서 `logout`을 `login --no-browser`로 바꿔 터미널에서 확인할 수 있습니다. [Google 공식 CLI 명령](https://antigravity.google/docs/cli/reference/)
+
+     ```bash
+     docker compose -f compose.yaml -f compose.runners.yaml stop antigravity-read
+     docker compose -f compose.yaml -f compose.runners.yaml run --rm --entrypoint /opt/agy/agy antigravity-read logout
+     docker compose -f compose.yaml -f compose.runners.yaml up -d antigravity-read
+     ```
+
+계정 연결과 구독 실행 준비는 별도로 표시됩니다. 이 운영 구성은 로그인 확인용이며 Codex의 추가 비용 검증 차단 및 Antigravity의 별도 유료 플랜·크레딧 확인 절차가 적용됩니다. [구독 준비 상태 검증](../../agent-server/README.md#런타임-선택과-구독-준비-상태-검증)
+
 ### 프로젝트 Workspace checkout
 
 기본값은 `workspace_checkout: false`입니다. 검증용 저장소만 [허용 목록](../../config/repos.example.yaml)에서 활성화하고, 대상 프로젝트의 [런타임 프로필](../../config/runtime-profiles.example.yaml)에 `workspace.workspace_id`와 고정할 40자리 커밋의 `workspace.snapshot_sha`를 선언합니다. 관리자 계정이 저장소에 접근할 수 있고 GitHub App 설치에 **Contents 읽기** 권한이 있어야 합니다. 과거 PR 리뷰 권한으로 checkout을 승인하지 않습니다. [GitHub 아카이브 권한](https://docs.github.com/en/rest/repos/contents#download-a-repository-archive-zip)
